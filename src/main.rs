@@ -365,6 +365,8 @@ struct Session {
     profile: String,
     sram_path: PathBuf,
     sram_last: Vec<u8>,
+    /// Where the save came from, when it was brought over from another emulator.
+    pub imported_from: Option<&'static str>,
     sram_check: Instant,
     state_path: PathBuf,
     started: Instant,
@@ -429,16 +431,16 @@ impl Session {
         let stem = rom.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let sram_path = profiles::sram_path(game, profile);
         let mut sram_last = Vec::new();
+        let mut imported_from = None;
         if let Some(sram) = core.sram() {
-            // No Lantern save yet: bring over a DeSmuME save for the same ROM (read only).
-            let dsv = config::home()
-                .join(".var/app/org.desmume.DeSmuME/config/desmume")
-                .join(format!("{stem}.dsv"));
-            let imported = (!sram_path.exists() && game.system == "nds" && profile == profiles::MAIN)
-                .then(|| std::fs::read(&dsv).ok())
-                .flatten();
-            if let Some(bytes) = &imported {
-                eprintln!("lantern: imported DeSmuME save {}", dsv.display());
+            // No Lantern save yet: bring over the newest save another emulator left for
+            // the same ROM (RetroArch, DeSmuME, mGBA…). It's only read; Lantern keeps
+            // its own copy from now on.
+            let ext = (!sram_path.exists() && profile == profiles::MAIN).then(|| profiles::external_save(game)).flatten();
+            let imported = ext.as_ref().and_then(|p| std::fs::read(p).ok());
+            if let (Some(bytes), Some(p)) = (&imported, &ext) {
+                eprintln!("lantern: imported save {}", p.display());
+                imported_from = Some(profiles::external_source(p));
                 let n = bytes.len().min(sram.len());
                 sram[..n].copy_from_slice(&bytes[..n]);
             } else if let Ok(bytes) = std::fs::read(&sram_path) {
@@ -456,6 +458,7 @@ impl Session {
         audio.resume();
         eprintln!("lantern: {} running {} at {:.2} fps, {} Hz", core.name, game.title, core.av.timing.fps, rate);
         Ok(Session {
+            imported_from,
             core,
             gl,
             idx,
@@ -1706,7 +1709,12 @@ impl App {
                 }
             }
             _ => match Session::start(&game, idx, &self.lib, audio, self.gfx.canvas.window(), &self.profile_of(&game)) {
-                Ok(s) => Some(Mode::Playing(Box::new(s))),
+                Ok(s) => {
+                    if let Some(from) = s.imported_from {
+                        self.toast(format!("Continuing your save from {from}"));
+                    }
+                    Some(Mode::Playing(Box::new(s)))
+                }
                 Err(e) => {
                     eprintln!("lantern: {e}");
                     if e.len() > 90 {
@@ -2204,6 +2212,14 @@ fn run() -> Result<(), String> {
     if args.iter().any(|a| a == "--setup") {
         for g in &lib.games {
             println!("{}\n   {}", g.title, auto::describe(g).join("\n   "));
+            if profiles::supported(g) {
+                let own = profiles::sram_path(g, profiles::MAIN);
+                match profiles::external_save(g) {
+                    _ if own.exists() => println!("   ✓ Save: Lantern's own ({})", own.display()),
+                    Some(p) => println!("   ✓ Save: continues from {} ({}) on first launch", profiles::external_source(&p), p.display()),
+                    None => println!("   · Save: none yet (starts a new game)"),
+                }
+            }
         }
         let waiting = auto::pending(&lib);
         println!("\nWaiting for automatic setup: {}", if waiting.is_empty() { "nothing".to_string() } else { waiting.iter().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect::<Vec<_>>().join(", ") });
