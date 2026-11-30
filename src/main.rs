@@ -2207,6 +2207,19 @@ fn run() -> Result<(), String> {
                 println!("{}{} — {}{}", if x.special { "★ " } else { "  " }, x.title, x.what, if waiting.contains(&x.card_id) { "  [waiting]" } else { "" });
             }
             println!("{} cards", list.len());
+            // Get every gift Pokémon's sprite ready (from this game, another one, or
+            // PokéSprite) and say how many have one: works for any game added later.
+            let wants: Vec<sprites::Want> = list
+                .iter()
+                .filter_map(|x| x.mon.as_ref())
+                .map(|m| sprites::Want { national: m.national, species: m.species.clone(), shiny: m.shiny == gifts::GiftShiny::Always })
+                .collect();
+            if let Some(h) = sprites::warm_wants(&lib, wants.iter().map(|w| (g.title.clone(), w.clone())).collect()) {
+                let _ = h.join();
+            }
+            let have = wants.iter().filter(|w| sprites::find(&lib, &g.title, w).is_some()).count();
+            let shiny = list.iter().filter(|x| x.mon.as_ref().is_some_and(|m| m.shiny == gifts::GiftShiny::Always)).count();
+            println!("{} Pokémon gifts ({shiny} always shiny): {have} with a sprite", wants.len());
             return Ok(());
         }
         let want = args.get(i + 2).ok_or("give part of the card's title")?.to_lowercase();
