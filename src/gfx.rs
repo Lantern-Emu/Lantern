@@ -29,6 +29,9 @@ pub struct Gfx {
     bold: fontdue::Font,
     /// Used per character when the main font lacks a glyph (♂ ♀ ★ ✓ …).
     fallback: Option<fontdue::Font>,
+    /// A Japanese / Korean font from the system, loaded the first time a character
+    /// needs it (None inside: looked for, not there). Lantern doesn't ship one.
+    cjk: Option<Option<fontdue::Font>>,
     text: HashMap<(String, u32, bool), Texture>,
     grad_v: Texture,
     grad_h: Texture,
@@ -50,6 +53,39 @@ static FONT_REGULAR: &[u8] = include_bytes!("../assets/fonts/NotoSans-Regular.tt
 static FONT_BOLD: &[u8] = include_bytes!("../assets/fonts/NotoSans-Bold.ttf");
 /// Used per character when Noto Sans lacks a glyph (♂ ♀ ★ ✓ …).
 static FONT_FALLBACK: &[u8] = include_bytes!("../assets/fonts/DejaVuSans.ttf");
+
+/// A font installed on the system that has Japanese and Korean (Noto Sans CJK, Source
+/// Han Sans, Yu Gothic, Malgun Gothic, Hiragino…): fontconfig's pick on Linux, else the
+/// usual places. Font collections (.ttc) use their first face.
+fn system_cjk_font() -> Option<fontdue::Font> {
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(o) = std::process::Command::new("fc-match").args(["-f", "%{file}", "sans-serif:lang=ja"]).output() {
+        let p = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        if !p.is_empty() {
+            paths.push(p.into());
+        }
+    }
+    for p in [
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/adobe-source-han-sans/SourceHanSans-Regular.ttc",
+        "C:\\Windows\\Fonts\\YuGothR.ttc",
+        "C:\\Windows\\Fonts\\msgothic.ttc",
+        "C:\\Windows\\Fonts\\malgun.ttf",
+        "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+    ] {
+        paths.push(p.into());
+    }
+    paths.into_iter().find_map(|p| {
+        let bytes = std::fs::read(&p).ok()?;
+        let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings { collection_index: 0, ..Default::default() }).ok()?;
+        // Only worth keeping if it really has kana and Hangul.
+        (font.lookup_glyph_index('あ') != 0).then_some(font)
+    })
+}
 
 fn load_font(bytes: &'static [u8]) -> Result<fontdue::Font, String> {
     fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).map_err(|e| e.to_string())
@@ -84,7 +120,7 @@ impl Gfx {
             image::Rgba([255, 255, 255, (a * 255.0) as u8])
         });
         let circle = texture_from_rgba(&tc, &circle_img).ok_or("texture")?;
-        let mut g = Gfx { hits: Vec::new(), canvas, tc, regular, bold, fallback, text: HashMap::new(), grad_v, grad_h, circle, s: 1.0 };
+        let mut g = Gfx { hits: Vec::new(), canvas, tc, regular, bold, fallback, cjk: None, text: HashMap::new(), grad_v, grad_h, circle, s: 1.0 };
         g.update_scale();
         Ok(g)
     }
@@ -214,18 +250,36 @@ impl Gfx {
                     unsafe { t.destroy() };
                 }
             }
+            // Characters neither bundled font has (Japanese, Korean): load the
+            // system's CJK font the first time one turns up.
+            let missing = |f: &fontdue::Font, ch: char| f.lookup_glyph_index(ch) == 0 && !ch.is_whitespace();
+            if self.cjk.is_none() && s.chars().any(|ch| missing(&self.regular, ch) && self.fallback.as_ref().is_none_or(|f| missing(f, ch))) {
+                self.cjk = Some(system_cjk_font());
+            }
             let font = if bold { &self.bold } else { &self.regular };
             let mut fonts: Vec<&fontdue::Font> = vec![font];
-            if let Some(f) = &self.fallback {
+            let dejavu = self.fallback.as_ref().map(|f| {
                 fonts.push(f);
-            }
+                fonts.len() - 1
+            });
+            let cjk = self.cjk.as_ref().and_then(|c| c.as_ref()).map(|f| {
+                fonts.push(f);
+                fonts.len() - 1
+            });
             let mut layout =
                 fontdue::layout::Layout::new(fontdue::layout::CoordinateSystem::PositiveYDown);
             // Split into runs: main font where it has the glyph, fallback otherwise.
             let mut run = String::new();
             let mut run_font = 0usize;
             for ch in s.chars() {
-                let fi = if fonts.len() > 1 && font.lookup_glyph_index(ch) == 0 && !ch.is_whitespace() { 1 } else { 0 };
+                // The first font that has the character: Noto Sans, DejaVu, then CJK.
+                let fi = if !missing(font, ch) {
+                    0
+                } else if let Some(i) = dejavu.filter(|&i| !missing(fonts[i], ch)) {
+                    i
+                } else {
+                    cjk.filter(|&i| !missing(fonts[i], ch)).unwrap_or(0)
+                };
                 if fi != run_font && !run.is_empty() {
                     layout.append(&fonts, &fontdue::layout::TextStyle::new(&run, size as f32, run_font));
                     run.clear();
@@ -370,4 +424,20 @@ pub fn backdrop(img: &RgbaImage) -> RgbaImage {
         p.0[3] = 255;
     }
     b
+}
+
+#[cfg(test)]
+mod tests {
+    /// The system's CJK font (if there is one) is found and covers kana and Hangul.
+    /// Skipped unless run with --ignored, since it depends on the machine's fonts.
+    #[test]
+    #[ignore]
+    fn system_cjk_font_found() {
+        let t = std::time::Instant::now();
+        let f = super::system_cjk_font().expect("no CJK font installed");
+        println!("loaded in {:.2}s", t.elapsed().as_secs_f32());
+        for ch in ['あ', 'ポ', '갑', 'Ｖ'] {
+            assert!(f.lookup_glyph_index(ch) != 0, "missing {ch}");
+        }
+    }
 }
