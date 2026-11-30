@@ -9,6 +9,9 @@
 //!  3. libretro-thumbnails on GitHub (no key) — box art for official ROMs, matched by
 //!     the ROM's No-Intro file name.
 //!
+//! Add Game's "Search the internet" also looks in the Bulbagarden Archives (no key):
+//! box art of the official Pokémon games, every region.
+//!
 //! Downloads go to <art_dir>/<game folder>/ and the chosen paths to
 //! ~/.config/lantern/art.toml. Art already set in library.toml is never replaced.
 
@@ -272,6 +275,53 @@ impl Tgdb {
     }
 }
 
+/// Sent to the Bulbagarden Archives, which ask API clients to say what they are.
+const USER_AGENT: &str = "Lantern-game-launcher/0.1 (open-source emulator front end)";
+
+/// Box art of a Pokémon game from the Bulbagarden Archives (no key): files named
+/// "<game> <region> boxart" ("File:Black 2 EN boxart.png"), English first. Only that
+/// exact name counts, so a search for FireRed never returns LeafGreen's box or other
+/// files that merely mention box art. Returns (label, image URL).
+fn bulbagarden(title: &str) -> Vec<(String, String)> {
+    let name = tgdb_name(title);
+    let name = name.trim_start_matches("Pokémon ").trim_start_matches("Pokemon ").replace(" Version", "");
+    if name.is_empty() {
+        return Vec::new();
+    }
+    let url = format!(
+        "https://archives.bulbagarden.net/w/api.php?action=query&format=json&formatversion=2&generator=search&gsrnamespace=6&gsrlimit=20&prop=imageinfo&iiprop=url&gsrsearch={}",
+        pct(&format!("{name} boxart"))
+    );
+    let Ok(resp) = ureq::get(&url).set("User-Agent", USER_AGENT).timeout(std::time::Duration::from_secs(20)).call() else { return Vec::new() };
+    let Ok(v) = resp.into_json::<serde_json::Value>() else { return Vec::new() };
+    let prefix = format!("file:{} ", name.to_lowercase());
+    let mut found: Vec<(u8, String, String)> = v["query"]["pages"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|p| {
+                    let t = p["title"].as_str()?;
+                    let low = t.to_lowercase();
+                    let region = low.strip_prefix(&prefix)?.strip_suffix(" boxart.png").or_else(|| low.strip_prefix(&prefix)?.strip_suffix(" boxart.jpg"))?;
+                    // A region code, nothing else ("EN", "JP", "EU"…), so other editions
+                    // and similarly named games are left out.
+                    if region.len() > 3 || !region.chars().all(|c| c.is_ascii_alphabetic()) {
+                        return None;
+                    }
+                    let rank = match region {
+                        "en" => 0,
+                        "us" | "uk" | "eu" => 1,
+                        _ => 2,
+                    };
+                    Some((rank, region.to_uppercase(), p["imageinfo"][0]["url"].as_str()?.to_string()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    found.into_iter().take(PER_KIND).map(|(_, r, u)| (format!("Bulbagarden box art ({r}): {name}"), u)).collect()
+}
+
 /// How many of each kind of image the online search takes from one source, and in all.
 const PER_KIND: usize = 8;
 const MOST: usize = 64;
@@ -291,6 +341,9 @@ pub fn online_candidates(g: &Game) -> Vec<crate::addgame::ArtCand> {
                 ));
             }
         }
+    }
+    if crate::game_kind(g) == "official" {
+        urls.extend(bulbagarden(&g.title));
     }
     if let Some(key) = key_from("STEAMGRIDDB_API_KEY", "steamgriddb-key.txt") {
         let s = Sgdb { key };
@@ -685,11 +738,21 @@ mod tests {
     /// --ignored): the candidates it offers for one game, by source.
     #[test]
     #[ignore]
+    fn bulbagarden_live() {
+        for t in ["Pokémon FireRed", "Pokémon Platinum", "Pokémon Black 2", "Pokémon Ultra Sun", "Pokémon Unbound"] {
+            let found = bulbagarden(t);
+            println!("{t}: {:?}", found.iter().map(|f| f.0.clone()).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    #[ignore]
     fn online_search_live() {
         let g = Game {
             title: "Pokémon Black 2".into(),
             system: "nds".into(),
             path: "/nonexistent/black2.nds".into(),
+            kind: Some("official".into()),
             ..Default::default()
         };
         let t0 = std::time::Instant::now();
