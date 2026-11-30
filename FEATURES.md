@@ -123,6 +123,7 @@ Last updated: 2026-11-30
 | Art: offline scan and picker with previews | ✅ | |
 | Art picker: Cover / Background / Logo buttons on each image (one image can fill several) | ✅ | Click, or ◀ ▶ and A |
 | Art: online search (SteamGridDB, box art) | 🟡 | Not confirmed end to end |
+| TheGamesDB artwork (optional free API key: Settings → TheGamesDB key) | ✅ | Box art (front), fan art and clear logos for GB / GBC / GBA / DS / 3DS games, searched by title on that console; used after SteamGridDB and before libretro-thumbnails, in Fetch Art and Add Game's online search. Parsing unit-tested; not yet tried with a live key |
 | Settings (themes, SteamGridDB key, speeds, panel) with dropdowns | ✅ | 8 rows instead of 10; Add Game's Shelf and Copy / Move are dropdowns too |
 | Settings → Import console files…: pick a zip, 7z, folder or single file | ✅ | Finds aes_keys.txt, seeddb.bin, boot9 / boot11 (3DS), bios7, bios9, firmware (DS) and gba_bios (GBA) by name, checks each by its contents (size / layout), and copies it into Lantern's folder and ~/Games/System Files (SHA1SUMS refreshed). A different file already there is kept as `.old-<date>`; other files in the zip are left alone; key values are never shown. Tested with a zip of copies of your files: checksums match, and importing it again changes nothing |
 | Pause menu tidy-up (fewer rows, Speed as a dropdown, Controls for this game) | ❌ | Not done yet |

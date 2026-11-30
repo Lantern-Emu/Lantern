@@ -217,7 +217,7 @@ Lantern stands on a lot of community work:
 - **[PokeAPI](https://github.com/PokeAPI/pokeapi)**: encounter tables and map names for the route guide.
 - **[PokeDaisy](https://github.com/keewhi/pokedaisy-brick)** (GPL-3.0): memory locations for live tracking and Unbound's species table.
 - **[libretro](https://www.libretro.com)** cores: mGBA, melonDS, Azahar and others.
-- **[libretro-thumbnails](https://github.com/libretro-thumbnails)** and **[SteamGridDB](https://www.steamgriddb.com)**: artwork.
+- **[libretro-thumbnails](https://github.com/libretro-thumbnails)**, **[SteamGridDB](https://www.steamgriddb.com)** and **[TheGamesDB](https://thegamesdb.net)**: artwork.
 - **[PokéSprite](https://github.com/msikma/pokesprite)** (code MIT; images © Nintendo / Creatures / GAME FREAK): optional box icons you can import from your own download. Not included with Lantern.
 - **Noto Sans** and **DejaVu Sans** fonts ([licenses](assets/fonts)).
 
