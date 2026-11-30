@@ -202,25 +202,34 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 /// After a Bank scan: decodes, in the background, every sprite the scanned Pokémon need
 /// and that isn't cached yet. Does nothing while an earlier run is still going.
 pub fn warm(lib: &Library, reports: &[GameReport]) -> Option<std::thread::JoinHandle<()>> {
+    let wants = reports
+        .iter()
+        .flat_map(|r| r.mons.iter().map(|m| (r.title.clone(), Want { national: m.national, species: m.species.clone(), shiny: m.shiny })))
+        .collect();
+    warm_wants(lib, wants)
+}
+
+/// Decodes, in the background, the sprites for these (game title, species) pairs that
+/// aren't cached yet: from that game when it has sprites, plus a borrowed copy from the
+/// best other game. Used by the Bank scan and by a game's gift list, so any game added
+/// later is covered the first time either screen shows it. Does nothing while an
+/// earlier run is still going.
+pub fn warm_wants(lib: &Library, wants: Vec<(String, Want)>) -> Option<std::thread::JoinHandle<()>> {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return None;
     }
     // (game title, sprites it should provide)
     let mut jobs: HashMap<String, HashSet<Want>> = HashMap::new();
-    for r in reports {
-        let has_source = lib.games.iter().any(|g| g.title == r.title && source(g).is_some());
-        for m in &r.mons {
-            let w = Want { national: m.national, species: m.species.clone(), shiny: m.shiny };
-            if has_source {
-                jobs.entry(r.title.clone()).or_default().insert(w.clone());
-            }
-            // Borrowed copies: the best other game that can have this species.
-            if let Some(n) = w.national {
-                if let Some(t) = fallbacks(lib, &r.title).into_iter().find(|t| {
-                    lib.games.iter().find(|g| &g.title == t).and_then(source).is_some_and(|s| reach(&s) >= n)
-                }) {
-                    jobs.entry(t).or_default().insert(w);
-                }
+    for (title, w) in wants {
+        if lib.games.iter().any(|g| g.title == title && source(g).is_some()) {
+            jobs.entry(title.clone()).or_default().insert(w.clone());
+        }
+        // Borrowed copies: the best other game that can have this species.
+        if let Some(n) = w.national {
+            if let Some(t) = fallbacks(lib, &title).into_iter().find(|t| {
+                lib.games.iter().find(|g| &g.title == t).and_then(source).is_some_and(|s| reach(&s) >= n)
+            }) {
+                jobs.entry(t).or_default().insert(w);
             }
         }
     }

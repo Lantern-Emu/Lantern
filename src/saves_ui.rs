@@ -52,6 +52,8 @@ pub struct SavesView {
     pub changed: bool,
     /// Opened on one page from the library's game menu: leaving it closes the screen.
     direct: bool,
+    /// Gift sprites loaded for the details panel (None = the file couldn't be read).
+    sprite_tex: std::collections::HashMap<PathBuf, Option<sdl2::render::Texture>>,
 }
 
 fn ext(p: &Path) -> String {
@@ -197,7 +199,7 @@ fn export(lib: &Library) -> Result<PathBuf, String> {
 
 impl SavesView {
     pub fn new(lib: Library, game: Option<Game>) -> Self {
-        SavesView { lib, game, page: Page::Home, sel: 0, scroll: 0.0, toast: None, changed: false, direct: false }
+        SavesView { lib, game, page: Page::Home, sel: 0, scroll: 0.0, toast: None, changed: false, direct: false, sprite_tex: Default::default() }
     }
 
     /// Opens straight on this game's save profiles.
@@ -219,6 +221,16 @@ impl SavesView {
     }
 
     fn go(&mut self, p: Page) {
+        // A game's gift list: get its gift Pokémon's sprites ready in the background
+        // (from that game, or borrowed), whatever game it is.
+        if let (Page::Gifts(list, _), Some(g)) = (&p, &self.game) {
+            let wants = list
+                .iter()
+                .filter_map(|gift| gift.mon.as_ref())
+                .map(|m| (g.title.clone(), crate::sprites::Want { national: m.national, species: m.species.clone(), shiny: m.shiny == crate::gifts::GiftShiny::Always }))
+                .collect();
+            crate::sprites::warm_wants(&self.lib, wants);
+        }
         self.page = p;
         self.sel = 0;
         self.scroll = 0.0;
@@ -581,7 +593,9 @@ impl SavesView {
         let visible = ((1080.0 - top - 110.0) / row_h).floor().max(1.0) as usize;
         let target = (self.sel as f32 - visible as f32 / 2.0 + 1.0).clamp(0.0, items.len().saturating_sub(visible) as f32);
         self.scroll += (target - self.scroll) * (1.0 - (-dt * 14.0).exp());
-        let w = (lw - 2.0 * m).min(1300.0);
+        // The gift list leaves room on the right for the highlighted gift's details.
+        let panel_w = if matches!(self.page, Page::Gifts(..)) { 520.0f32.min(lw * 0.36) } else { 0.0 };
+        let w = (lw - 2.0 * m - if panel_w > 0.0 { panel_w + 40.0 } else { 0.0 }).min(1300.0);
         gfx.canvas.set_clip_rect(Some(gfx.r(m - 30.0, top - 10.0, w + 60.0, visible as f32 * row_h + 10.0)));
         for (i, (label, detail, enabled)) in items.iter().enumerate() {
             let y = top + (i as f32 - self.scroll) * row_h;
@@ -604,6 +618,95 @@ impl SavesView {
             }
         }
         gfx.canvas.set_clip_rect(None);
+        if panel_w > 0.0 {
+            let gift = if let Page::Gifts(list, _) = &self.page { list.get(self.sel).cloned() } else { None };
+            if let Some(gift) = gift {
+                self.gift_panel(gfx, &gift, m + w + 40.0, top - 6.0, panel_w);
+            }
+        }
         crate::hints(gfx, &[("A", "Choose"), ("B", "Back")], xbox);
+    }
+
+    /// The highlighted gift: what it is, and for a Pokémon its sprite (from this game,
+    /// another of the player's games, or their PokéSprite icons), shininess, level,
+    /// trainer, held item, nature, ball and moves.
+    fn gift_panel(&mut self, gfx: &mut Gfx, gift: &crate::gifts::Gift, x: f32, y: f32, w: f32) {
+        use crate::gifts::GiftShiny;
+        let h = 1080.0 - y - 130.0;
+        crate::rounded_rect(gfx, x, y, w, h, 18.0, settings::theme().panel);
+        let (px, mut yy) = (x + 28.0, y + 24.0);
+        let dim = with_alpha(WHITE, 140);
+        for (k, l) in crate::wrap(gfx, &gift.title, 24.0, w - 56.0).iter().enumerate().take(2) {
+            gfx.text(l, 24.0, true, px, yy + k as f32 * 30.0, WHITE, Align::Left);
+        }
+        yy += if gfx.measure(&gift.title, 24.0, true).0 > w - 56.0 { 64.0 } else { 36.0 };
+        gfx.text(&gift.what, 18.0, false, px, yy, dim, Align::Left);
+        yy += 36.0;
+        let Some(mon) = &gift.mon else {
+            gfx.text(&format!("Gen {} Wonder Card · {}", gift.gen, gift.source), 17.0, false, px, yy, with_alpha(WHITE, 110), Align::Left);
+            return;
+        };
+        // Sprite on the right of the facts block, sized to the space that's left.
+        let size = 140.0f32.min(w * 0.32);
+        let (sx, sy) = (x + w - 28.0 - size, yy);
+        let want = crate::sprites::Want { national: mon.national, species: mon.species.clone(), shiny: mon.shiny == GiftShiny::Always };
+        let title = self.game.as_ref().map(|g| g.title.clone()).unwrap_or_default();
+        if let Some(path) = crate::sprites::find(&self.lib, &title, &want) {
+            let tex = self.sprite_tex.entry(path.clone()).or_insert_with(|| {
+                let img = image::open(&path).ok()?.to_rgba8();
+                let k = (size as u32 / img.width().max(img.height()).max(1)).max(1);
+                let big = image::imageops::resize(&img, img.width() * k, img.height() * k, image::imageops::FilterType::Nearest);
+                crate::gfx::texture_from_rgba(&gfx.tc, &big)
+            });
+            if let Some(t) = tex {
+                gfx.image_fit(t, sx, sy, size, size, 255);
+            }
+        }
+        let text_w = sx - px - 16.0;
+        let mut line = |gfx: &mut Gfx, label: &str, value: &str, color: Color, yy: &mut f32| {
+            gfx.text(label, 14.0, true, px, *yy + 4.0, with_alpha(WHITE, 110), Align::Left);
+            let v: String = if gfx.measure(value, 19.0, false).0 > text_w - 90.0 {
+                let mut s = value.to_string();
+                while !s.is_empty() && gfx.measure(&format!("{s}…"), 19.0, false).0 > text_w - 90.0 {
+                    s.pop();
+                }
+                format!("{s}…")
+            } else {
+                value.to_string()
+            };
+            gfx.text(&v, 19.0, false, px + 90.0, *yy, color, Align::Left);
+            *yy += 30.0;
+        };
+        let name = if mon.egg { format!("Egg ({})", mon.species) } else { mon.species.clone() };
+        let lv = mon.level.map(|l| format!("  ·  Lv {l}")).unwrap_or_default();
+        line(gfx, "POKÉMON", &format!("{name}{lv}"), WHITE, &mut yy);
+        let (shiny, color) = match mon.shiny {
+            GiftShiny::Always => ("Always shiny", Color::RGBA(250, 190, 40, 255)),
+            GiftShiny::Never => ("Never shiny", WHITE),
+            GiftShiny::Random => ("Usual odds", WHITE),
+            GiftShiny::Unknown => ("Decided when received", dim),
+        };
+        line(gfx, "SHINY", shiny, color, &mut yy);
+        let ot = match &mon.ot {
+            Some((n, id)) => format!("{n} ({id:05})"),
+            None => "Your trainer".into(),
+        };
+        line(gfx, "TRAINER", &ot, WHITE, &mut yy);
+        line(gfx, "ITEM", mon.item.as_deref().unwrap_or("None"), WHITE, &mut yy);
+        line(gfx, "NATURE", mon.nature.as_deref().unwrap_or("Random"), WHITE, &mut yy);
+        if let Some(b) = mon.ball {
+            line(gfx, "BALL", b, WHITE, &mut yy);
+        }
+        yy = yy.max(sy + size + 10.0) + 10.0;
+        gfx.text("MOVES", 14.0, true, px, yy, with_alpha(WHITE, 110), Align::Left);
+        yy += 24.0;
+        for mv in &mon.moves {
+            if yy > y + h - 60.0 {
+                break;
+            }
+            gfx.text(mv, 19.0, false, px, yy, WHITE, Align::Left);
+            yy += 28.0;
+        }
+        gfx.text(&format!("Gen {} Wonder Card · {}", gift.gen, gift.source), 15.0, false, px, y + h - 34.0, with_alpha(WHITE, 100), Align::Left);
     }
 }

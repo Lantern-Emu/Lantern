@@ -27,6 +27,160 @@ pub struct Gift {
     pub source: String,
     /// Unlocks a special event (shown first)
     pub special: bool,
+    /// What the card's Pokémon is like, for Pokémon and egg gifts.
+    pub mon: Option<GiftMon>,
+}
+
+/// Whether a gift Pokémon will be shiny, as its card sets it.
+#[derive(Clone, Copy, PartialEq)]
+pub enum GiftShiny {
+    Always,
+    Never,
+    /// The usual odds, rolled when it's received.
+    Random,
+    /// Gen 4 cards don't say: the game decides when it's received.
+    Unknown,
+}
+
+/// The Pokémon a Wonder Card gives, read from the card.
+#[derive(Clone)]
+pub struct GiftMon {
+    pub national: Option<u16>,
+    pub species: String,
+    pub level: Option<u8>,
+    pub shiny: GiftShiny,
+    pub egg: bool,
+    /// Original trainer and ID; None when the card gives it the receiving player's.
+    pub ot: Option<(String, u16)>,
+    pub item: Option<String>,
+    /// None when it's rolled when received.
+    pub nature: Option<String>,
+    pub ball: Option<&'static str>,
+    pub moves: Vec<String>,
+}
+
+const NATURES: [&str; 25] = [
+    "Hardy", "Lonely", "Brave", "Adamant", "Naughty", "Bold", "Docile", "Relaxed", "Impish", "Lax", "Timid", "Hasty", "Serious", "Jolly", "Naive",
+    "Modest", "Mild", "Quiet", "Bashful", "Rash", "Calm", "Gentle", "Sassy", "Careful", "Quirky",
+];
+
+fn ball_name(b: u8) -> Option<&'static str> {
+    Some(match b {
+        1 => "Master Ball",
+        2 => "Ultra Ball",
+        3 => "Great Ball",
+        4 => "Poké Ball",
+        5 => "Safari Ball",
+        6 => "Net Ball",
+        7 => "Dive Ball",
+        8 => "Nest Ball",
+        9 => "Repeat Ball",
+        10 => "Timer Ball",
+        11 => "Luxury Ball",
+        12 => "Premier Ball",
+        13 => "Dusk Ball",
+        14 => "Heal Ball",
+        15 => "Quick Ball",
+        16 => "Cherish Ball",
+        _ => return None,
+    })
+}
+
+fn u16at(b: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes([b[o], b[o + 1]])
+}
+
+fn item_name(id: u16) -> Option<String> {
+    (id != 0).then(|| dex().item4(id).unwrap_or_else(|| format!("Item #{id}")))
+}
+
+fn move_names(b: &[u8], at: usize) -> Vec<String> {
+    (0..4).map(|k| u16at(b, at + 2 * k)).filter(|&m| m != 0).map(|m| dex().move_name(m)).collect()
+}
+
+fn species_mon(national: u16) -> (Option<u16>, String) {
+    let d = dex();
+    (d.species.contains_key(&national).then_some(national), d.name(national))
+}
+
+/// Gen 5 (PGF): shiny setting 0 never, 1 usual odds, 2 always.
+fn pgf_mon(c: &[u8]) -> GiftMon {
+    let (national, species) = species_mon(u16at(c, 0x1A));
+    let ot = utf16(&c[0x4A..0x5A]);
+    GiftMon {
+        national,
+        species,
+        level: Some(c[0x5B]).filter(|l| *l > 0),
+        shiny: match c[0x37] {
+            2 => GiftShiny::Always,
+            1 => GiftShiny::Random,
+            _ => GiftShiny::Never,
+        },
+        egg: c[0x5C] != 0,
+        ot: (!ot.is_empty()).then(|| (ot, u16at(c, 0x00))),
+        item: item_name(u16at(c, 0x10)),
+        nature: NATURES.get(c[0x34] as usize).map(|n| n.to_string()),
+        ball: ball_name(c[0x0E]),
+        moves: move_names(c, 0x12),
+    }
+}
+
+/// Gen 6 / 7 (WC6 / WC7): shiny setting 0 fixed (by the card's own PID and IDs),
+/// 1 usual odds, 2 always, 3 never.
+fn wc_mon(c: &[u8]) -> GiftMon {
+    let (national, species) = species_mon(u16at(c, 0x82));
+    let ot = utf16(&c[0xB6..0xD0]);
+    let (tid, sid) = (u16at(c, 0x68), u16at(c, 0x6A));
+    let pid = u32::from_le_bytes([c[0xD4], c[0xD5], c[0xD6], c[0xD7]]);
+    let fixed_shiny = (tid ^ sid ^ (pid >> 16) as u16 ^ pid as u16) < 16;
+    GiftMon {
+        national,
+        species,
+        level: Some(c[0xD0]).filter(|l| *l > 0),
+        shiny: match c[0xA3] {
+            0 if fixed_shiny => GiftShiny::Always,
+            0 | 3 => GiftShiny::Never,
+            2 => GiftShiny::Always,
+            _ => GiftShiny::Random,
+        },
+        egg: c[0xD1] != 0,
+        ot: (!ot.is_empty()).then(|| (ot, tid)),
+        item: item_name(u16at(c, 0x78)),
+        nature: NATURES.get(c[0xA0] as usize).map(|n| n.to_string()),
+        ball: ball_name(c[0x76]),
+        moves: move_names(c, 0x7A),
+    }
+}
+
+/// Gen 4 (PCD): the card holds a whole Pokémon; its identity (and so shininess) is
+/// rolled again when it's received, so that part isn't claimed.
+fn pcd_mon(c: &[u8]) -> Option<GiftMon> {
+    let gift = &c[8..8 + 236];
+    let p = if u32::from_le_bytes([gift[0x64], gift[0x65], gift[0x66], gift[0x67]]) != 0 {
+        crate::bank::convert::pk4_plain(gift)?
+    } else {
+        gift.to_vec()
+    };
+    let n = u16at(&p, 0x08);
+    if n == 0 {
+        return None;
+    }
+    let (national, species) = species_mon(n);
+    let ot = g4_text(&p[0x68..0x78]);
+    let exp = u32::from_le_bytes([p[0x10], p[0x11], p[0x12], p[0x13]]);
+    let ivs = u32::from_le_bytes([p[0x38], p[0x39], p[0x3A], p[0x3B]]);
+    Some(GiftMon {
+        national,
+        species,
+        level: national.map(|n| dex().level(n, exp)),
+        shiny: GiftShiny::Unknown,
+        egg: ivs & (1 << 30) != 0,
+        ot: (!ot.is_empty()).then(|| (ot, u16at(&p, 0x0C))),
+        item: item_name(u16at(&p, 0x0A)),
+        nature: None,
+        ball: ball_name(p[0x83]),
+        moves: move_names(&p, 0x28),
+    })
 }
 
 /// Which gifts a game takes: (generation, the game's bit in the cards' compatibility).
@@ -120,7 +274,8 @@ fn describe_pcd(c: &[u8], source: String) -> Gift {
         5 => ("Accessory / seal / backdrop".into(), false),
         _ => ("Gift".into(), false),
     };
-    Gift { english: english_like(&title), title, what, gen: 4, bytes: c.to_vec(), card_id: u16::from_le_bytes([c[0x150], c[0x151]]), source, special }
+    let mon = if matches!(kind, 1 | 2 | 7) { pcd_mon(c) } else { None };
+    Gift { english: english_like(&title), title, what, gen: 4, bytes: c.to_vec(), card_id: u16::from_le_bytes([c[0x150], c[0x151]]), source, special, mon }
 }
 
 fn describe_pgf(c: &[u8], source: String) -> Gift {
@@ -135,7 +290,8 @@ fn describe_pgf(c: &[u8], source: String) -> Gift {
         3 => ("Entralink Pass Power".into(), false),
         _ => ("Gift".into(), false),
     };
-    Gift { english: english_like(&title), title, what, gen: 5, bytes: c.to_vec(), card_id: u16::from_le_bytes([c[0xB0], c[0xB1]]), source, special }
+    let mon = (c[0xB3] == 1).then(|| pgf_mon(c));
+    Gift { english: english_like(&title), title, what, gen: 5, bytes: c.to_vec(), card_id: u16::from_le_bytes([c[0xB0], c[0xB1]]), source, special, mon }
 }
 
 /// A 3DS Wonder Card (WC6 / WC7, 264 bytes).
@@ -150,7 +306,8 @@ fn describe_wc(c: &[u8], gen: u8, source: String) -> Gift {
         2 => ("Battle Points".into(), false),
         _ => ("Gift".into(), false),
     };
-    Gift { english: english_like(&title), title, what, gen, bytes: c[..0x108].to_vec(), card_id: u16::from_le_bytes([c[0], c[1]]), source, special }
+    let mon = (c[0x51] == 0).then(|| wc_mon(c));
+    Gift { english: english_like(&title), title, what, gen, bytes: c[..0x108].to_vec(), card_id: u16::from_le_bytes([c[0], c[1]]), source, special, mon }
 }
 
 /// Every gift this game can receive, special events first, English cards first.
@@ -294,5 +451,36 @@ pub fn waiting(g: &Game) -> Vec<u16> {
         b"ADA" | b"APA" | b"CPU" => crate::bank::gen4::waiting_cards(&b, Some(&code)),
         b"IPK" | b"IPG" => crate::bank::gen4::waiting_cards(&b, None),
         _ => crate::bank::gen5::waiting_cards(&b),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every card titled "Shiny…" in the bundled Gen 5 / 6 databases reads as always
+    /// shiny, and the sample fields decode to real moves and names.
+    #[test]
+    fn gift_details_decode() {
+        let pgf: Vec<&[u8]> = PGF.chunks_exact(204).take(PGF.len() / 205).collect();
+        let wc6: Vec<&[u8]> = WC6.chunks_exact(264).collect();
+        let mut shiny_titles = 0;
+        for c in &pgf {
+            let g = describe_pgf(c, String::new());
+            if g.title.to_lowercase().contains("shiny") && g.mon.is_some() {
+                shiny_titles += 1;
+                assert!(g.mon.as_ref().unwrap().shiny == GiftShiny::Always, "{}", g.title);
+            }
+        }
+        for c in &wc6 {
+            let g = describe_wc(c, 6, String::new());
+            if g.title.to_lowercase().contains("shiny") && g.mon.is_some() {
+                shiny_titles += 1;
+                assert!(g.mon.as_ref().unwrap().shiny == GiftShiny::Always, "{}", g.title);
+            }
+        }
+        assert!(shiny_titles >= 10);
+        let any = wc6.iter().map(|c| describe_wc(c, 6, String::new())).find_map(|g| g.mon).unwrap();
+        assert!(any.moves.iter().all(|m| !m.starts_with("Move #")));
     }
 }
