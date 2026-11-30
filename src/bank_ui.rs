@@ -56,6 +56,21 @@ const TYPE_COLORS: [(u8, u8, u8); 18] = [
     (247, 208, 44), (249, 85, 135), (150, 217, 214), (111, 53, 252), (112, 87, 70), (214, 133, 173),
 ];
 
+/// The picture without its see-through margins.
+fn trim(img: &image::RgbaImage) -> image::RgbaImage {
+    let (w, h) = img.dimensions();
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for (x, y, p) in img.enumerate_pixels() {
+        if p[3] > 0 {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+    }
+    if x1 < x0 || y1 < y0 {
+        return img.clone();
+    }
+    image::imageops::crop_imm(img, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image()
+}
+
 /// A type badge: a rounded chip in the type's colour with its name, dark text on the
 /// light colours. Returns its width.
 fn type_badge(gfx: &mut Gfx, t: usize, x: f32, y: f32) -> f32 {
@@ -1317,8 +1332,12 @@ impl BankView {
         let Some(path) = crate::sprites::find(&self.lib, title, &want) else { return };
         let tex = self.sprite_tex.entry(path.clone()).or_insert_with(|| {
             let img = image::open(&path).ok()?.to_rgba8();
-            // Pixel art: scale up by whole steps without smoothing.
-            let k = (size as u32).div_ceil(img.width().max(img.height()).max(1)).max(1);
+            // Every source frames its art differently (box icons are small in a wide
+            // box, battle sprites fill theirs): cut the see-through margins, then scale
+            // up by the largest whole step that fits, without smoothing, so all of
+            // them show at about the same size and stay crisp.
+            let img = trim(&img);
+            let k = (size as u32 / img.width().max(img.height()).max(1)).max(1);
             let big = image::imageops::resize(&img, img.width() * k, img.height() * k, image::imageops::FilterType::Nearest);
             crate::gfx::texture_from_rgba(&gfx.tc, &big)
         });
