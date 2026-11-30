@@ -162,10 +162,44 @@ impl Gfx {
 
     /// Pill: a rectangle with fully rounded ends.
     pub fn pill(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color) {
-        let rad = h / 2.0;
-        self.circle(x + rad, y + rad, rad, c);
-        self.circle(x + w - rad, y + rad, rad, c);
-        self.fill(x + rad, y, (w - h).max(0.0), h, c);
+        self.rounded(x, y, w, h, h / 2.0, c);
+    }
+
+    /// Rounded rectangle. Drawn as nine pieces that tile without overlapping (four
+    /// corner quarter-circles, a centre column and two side strips), all snapped to
+    /// the same whole-pixel edges, so a translucent colour is blended exactly once
+    /// everywhere and no seams show.
+    pub fn rounded(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32, c: Color) {
+        let s = self.s;
+        let (x0, y0) = ((x * s).round() as i32, (y * s).round() as i32);
+        let (x1, y1) = (((x + w) * s).round() as i32, ((y + h) * s).round() as i32);
+        let (pw, ph) = (x1 - x0, y1 - y0);
+        if pw <= 0 || ph <= 0 {
+            return;
+        }
+        let r = ((rad * s).round() as i32).clamp(0, pw.min(ph) / 2);
+        self.canvas.set_blend_mode(BlendMode::Blend);
+        self.canvas.set_draw_color(c);
+        let rect = |x: i32, y: i32, w: i32, h: i32| Rect::new(x, y, w as u32, h as u32);
+        if r == 0 {
+            let _ = self.canvas.fill_rect(rect(x0, y0, pw, ph));
+            return;
+        }
+        // Corners: one quadrant of the circle texture each.
+        let q = (self.circle.query().width / 2) as i32;
+        self.circle.set_color_mod(c.r, c.g, c.b);
+        self.circle.set_alpha_mod(c.a);
+        for (sx, sy, dx, dy) in [(0, 0, x0, y0), (q, 0, x1 - r, y0), (0, q, x0, y1 - r), (q, q, x1 - r, y1 - r)] {
+            let _ = self.canvas.copy(&self.circle, rect(sx, sy, q, q), rect(dx, dy, r, r));
+        }
+        // Centre column (full height) and the strips between the corners.
+        if pw > 2 * r {
+            let _ = self.canvas.fill_rect(rect(x0 + r, y0, pw - 2 * r, ph));
+        }
+        if ph > 2 * r {
+            let _ = self.canvas.fill_rect(rect(x0, y0 + r, r, ph - 2 * r));
+            let _ = self.canvas.fill_rect(rect(x1 - r, y0 + r, r, ph - 2 * r));
+        }
     }
 
     fn text_tex(&mut self, s: &str, px: f32, bold: bool) -> Option<&Texture> {
