@@ -1348,8 +1348,6 @@ impl BankView {
 
     fn detail(&mut self, gfx: &mut Gfx, x: f32, y: f32, ri: usize, mi: usize, w: f32) {
         crate::rounded_rect(gfx, x - 24.0, y - 18.0, w, 760.0, 18.0, crate::settings::theme().panel);
-        // Beside the moves list, where the lines are short (the name can be long).
-        self.draw_sprite(gfx, x + w - 24.0 - 150.0, y + 150.0, 130.0, ri, mi);
         let r = &self.reports[ri];
         let mon: &Mon = &r.mons[mi];
         let vx = x + (w * 0.3).min(150.0);
@@ -1382,12 +1380,16 @@ impl BankView {
         let label = |gfx: &mut Gfx, t: &str, y: f32| {
             gfx.text(t, 15.0, true, x, y, rgba(255, 255, 255, 120), Align::Left);
         };
+        // The sprite goes beside the moves list: measured so it never touches its text.
+        let moves_top = yy;
+        let mut widest = gfx.measure("MOVES", 15.0, true).0;
         label(gfx, "MOVES", yy);
         yy += 26.0;
         for mv in &mon.moves {
-            gfx.text(mv, 21.0, false, x, yy, WHITE, Align::Left);
+            widest = widest.max(gfx.text(mv, 21.0, false, x, yy, WHITE, Align::Left));
             yy += 30.0;
         }
+        let sprite_at = sprite_box(x, w, widest, moves_top, yy);
         yy += 14.0;
         if let Some(item) = &mon.item {
             label(gfx, "HELD ITEM", yy);
@@ -1440,7 +1442,22 @@ impl BankView {
         if let Some(p) = &mon.problem {
             gfx.text(&format!("! {p}"), 18.0, false, x, y + 700.0, rgba(255, 140, 120, 255), Align::Left);
         }
+        if let Some((sx, sy, size)) = sprite_at {
+            self.draw_sprite(gfx, sx, sy, size, ri, mi);
+        }
     }
+}
+
+/// Where the detail panel's sprite goes, as (x, y, size): a square at the panel's right
+/// edge, level with the moves list, left of nothing but empty space. It's never wider
+/// than the gap after the longest move name (plus a margin), never taller than the
+/// moves list (so it stays clear of the held item and IV lines below), and at most 130
+/// px. None when the gap is too small to show anything useful.
+fn sprite_box(x: f32, w: f32, widest: f32, top: f32, bottom: f32) -> Option<(f32, f32, f32)> {
+    let right = x - 24.0 + w - 20.0;
+    let left = x + widest + 24.0;
+    let size = (right - left).min(bottom - top).min(130.0);
+    (size >= 40.0).then(|| (right - size, top, size))
 }
 
 /// A thin scroll indicator: where the visible part sits in the whole list.
@@ -1450,4 +1467,30 @@ fn scroll_bar(gfx: &mut Gfx, x: f32, y: f32, h: f32, scroll: f32, total: usize, 
     let bh = (h * frac).max(30.0);
     let by = y + (h - bh) * (scroll / (total - visible).max(1) as f32).clamp(0.0, 1.0);
     gfx.fill(x, by, 4.0, bh, rgba(255, 255, 255, 150));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sprite_box;
+
+    /// The sprite's square never overlaps the moves text or leaves the panel, at any
+    /// panel width the layout uses and with move names up to the longest there are.
+    #[test]
+    fn sprite_clears_the_text() {
+        let (x, top) = (1000.0, 300.0);
+        for w in [360.0, 400.0, 480.0] {
+            for widest in [60.0, 120.0, 180.0, 240.0] {
+                for moves in 0..=4 {
+                    let bottom = top + 26.0 + moves as f32 * 30.0;
+                    if let Some((sx, sy, size)) = sprite_box(x, w, widest, top, bottom) {
+                        assert!(sx >= x + widest + 24.0, "touches the text: w {w} widest {widest}");
+                        assert!(sx + size <= x - 24.0 + w, "past the panel edge");
+                        assert!(sy >= top && sy + size <= bottom, "outside the moves rows");
+                    }
+                }
+            }
+        }
+        // The usual case still gets a full-size sprite.
+        assert_eq!(sprite_box(1000.0, 480.0, 150.0, 300.0, 446.0).map(|b| b.2), Some(130.0));
+    }
 }
