@@ -100,16 +100,16 @@ fn reach(s: &Source) -> u16 {
 
 /// The sprite to show for a Pokémon from `title`: its own game's, else another game's
 /// copy of the species (official games first). None until the scan has made one.
+/// The order follows Settings → Poké Bank pictures: the game's sprite or the
+/// PokéSprite icon first; a copy borrowed from another game always comes last.
 pub fn find(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
     let own = cached(title, w);
-    if own.exists() {
-        return Some(own);
+    let icon = w.national.map(|n| pokesprite_dir().join(if w.shiny { "shiny" } else { "regular" }).join(format!("{n:04}.png")));
+    let order = if crate::settings::get().pokesprite_first { [icon, Some(own)] } else { [Some(own), icon] };
+    if let Some(p) = order.into_iter().flatten().find(|p| p.exists()) {
+        return Some(p);
     }
-    let n = w.national?;
-    let icon = pokesprite_dir().join(if w.shiny { "shiny" } else { "regular" }).join(format!("{n:04}.png"));
-    if icon.exists() {
-        return Some(icon);
-    }
+    w.national?;
     fallbacks(lib, title).into_iter().map(|t| cached(&t, w)).find(|p| p.exists())
 }
 
