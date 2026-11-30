@@ -32,7 +32,8 @@ Last updated: 2026-11-30
 | Settings → Controls: rebind anything by pressing it | 🟡 | Clashes shown as you set them; "none" and "default" per row. Built and screenshotted; rebinding not yet tried with your controller |
 | Controls for a single game | 🟡 | "Settings for" dropdown on the Controls screen; game changes override All games. Applied when the game starts |
 | Button hints use your controller's names (Circle, +, Home…) | ✅ | |
-| Windows packaging | ❌ | Needs Windows builds of the emulator cores |
+| Windows packaging | 🟠 | Groundwork in (simaanc): built-in fonts, cross-platform folders and Trash, PC games run directly on Windows, SDL linked in for release builds. Still needs Windows builds of the emulator cores |
+| Self-updates from GitHub Releases | 🟡 | Module in (simaanc, `--features updater`, signed updates; Linux only as an AppImage). Not wired into Settings yet |
 
 ## Route guide and in-game panel
 
