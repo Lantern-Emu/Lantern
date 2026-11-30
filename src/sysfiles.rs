@@ -217,6 +217,10 @@ fn refresh_sums(root: &Path) {
 /// Imports every console file found in `src` (zip, 7z, folder or one file). Returns the
 /// report, one line per file.
 pub fn import(src: &Path) -> Result<String, String> {
+    // The player's PokéSprite zip goes to the Poké Bank's sprites instead.
+    if src.is_file() && crate::sprites::is_pokesprite(src) {
+        return crate::sprites::import_pokesprite(src);
+    }
     import_into(src, &config_dir(), &system_files_dir())
 }
 

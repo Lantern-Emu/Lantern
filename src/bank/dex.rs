@@ -8,6 +8,8 @@ pub struct Species {
     pub growth: usize,
     /// -1 genderless, else chance of female in eighths
     pub gender_rate: i8,
+    /// PokeAPI's identifier ("nidoran-f", "mr-mime"), as file names use it.
+    pub slug: String,
 }
 
 pub struct Dex {
@@ -58,6 +60,7 @@ pub fn dex() -> &'static Dex {
                     name: r[1].to_string(),
                     growth: r[2].parse().unwrap_or(2),
                     gender_rate: r[3].parse().unwrap_or(-1),
+                    slug: r.get(4).map(|s| s.trim().to_string()).unwrap_or_default(),
                 },
             );
         }
