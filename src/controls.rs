@@ -359,9 +359,27 @@ fn ch(mut v: Vec<Inp>) -> Chord {
     v
 }
 
+/// Running on a Steam Deck? (Valve hardware per the firmware, or Steam's own flag.)
+pub fn steam_deck() -> bool {
+    static DECK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *DECK.get_or_init(|| {
+        let read = |f: &str| std::fs::read_to_string(format!("/sys/devices/virtual/dmi/id/{f}")).unwrap_or_default();
+        std::env::var("SteamDeck").map(|v| v == "1").unwrap_or(false)
+            || (read("board_vendor").trim() == "Valve" && matches!(read("product_name").trim(), "Jupiter" | "Galileo"))
+    })
+}
+
 /// Built-in bindings. Controller hotkeys use only buttons no game sees (Home / Guide,
 /// stick clicks, and on GBA / DS the triggers), so they never press anything in-game.
 pub fn defaults(id: &str, dev: Dev, letters: bool) -> Vec<Chord> {
+    defaults_for(id, dev, letters, steam_deck())
+}
+
+/// `defaults`, for a Steam Deck or not. In Steam's Game Mode the Steam button (Guide)
+/// never reaches Lantern, so on a Deck the pause menu is both stick clicks together;
+/// one stick click alone still works, on release (R3 fast-forward, L3 route guide).
+/// Save / load state are in the pause menu.
+fn defaults_for(id: &str, dev: Dev, letters: bool, deck: bool) -> Vec<Chord> {
     use PadB::*;
     use Scancode as S;
     let one = |i: Inp| vec![vec![i]];
@@ -411,6 +429,10 @@ pub fn defaults(id: &str, dev: Dev, letters: bool) -> Vec<Chord> {
                 "zr" => one(p(RT)),
                 "start" => one(p(Start)),
                 "select" => one(p(Back)),
+                "menu" if deck => vec![vec![p(Guide)], ch(vec![p(L3), p(R3)])],
+                "ff_toggle" if deck => one(p(R3)),
+                "route_panel" if deck => one(p(L3)),
+                "swap_screens" if deck => vec![],
                 "menu" => one(p(Guide)),
                 "ff_toggle" => vec![ch(vec![p(L3), p(R3)])],
                 "reset" => vec![ch(vec![p(Guide), p(Start)])],
@@ -699,6 +721,20 @@ mod tests {
                     let c = conflicts(&st, None, sys, dev, letters, Family::Xbox);
                     assert!(c.is_empty(), "{sys} {dev:?} {letters}: {c:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn steam_deck_defaults() {
+        let d = |id| defaults_for(id, Dev::Pad, true, true);
+        // The pause menu works without the Steam button, and nothing clashes.
+        assert!(d("menu").contains(&ch(vec![p(PadB::L3), p(PadB::R3)])));
+        let mut seen: Vec<Chord> = Vec::new();
+        for h in HOTKEYS.iter() {
+            for c in d(h.id) {
+                assert!(!seen.contains(&c), "{} reuses {c:?}", h.id);
+                seen.push(c);
             }
         }
     }

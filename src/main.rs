@@ -25,6 +25,7 @@ mod routes;
 mod saves_ui;
 mod settings;
 mod settings_ui;
+mod firstrun;
 mod sysfiles;
 mod update;
 
@@ -176,6 +177,13 @@ fn nav_from_event(ev: &Event, pads: &mut Pads, xbox: bool) -> Option<Nav> {
                         .iter()
                         .any(|p| p.instance_id() == *which && p.button(Button::Back));
                     Some(if back_held { Nav::Menu } else { Nav::Settings })
+                }
+                // Both stick clicks: the menu button on a Steam Deck, whose Steam button
+                // Steam keeps for itself.
+                Button::LeftStick | Button::RightStick => {
+                    let other = if *button == Button::LeftStick { Button::RightStick } else { Button::LeftStick };
+                    let held = pads.list.iter().any(|p| p.instance_id() == *which && p.button(other));
+                    held.then_some(Nav::Menu)
                 }
                 b if *b == accept => Some(Nav::Accept),
                 b if *b == back => Some(Nav::Back),
@@ -2073,16 +2081,21 @@ fn run() -> Result<(), String> {
     let windowed = std::env::args().any(|a| a == "--windowed");
     let mut lib = Library::load()?;
     let args: Vec<String> = std::env::args().collect();
-    const FLAGS: [&str; 25] = [
+    const FLAGS: [&str; 26] = [
         "--detect", "--scan-art",
         "--windowed", "--fetch-art", "--bank", "--bank-dump", "--analyze-save", "--import", "--rom", "--bank-selftest", "--bank-crosstest", "--pc-unhook", "--setup", "--gifts", "--send-gift", "--patch", "--build", "--doctor",
-        "--decrypt", "--decrypt-inspect", "--decrypt-help", "--decrypt-selftest", "--help", "-h", "--version",
+        "--decrypt", "--decrypt-inspect", "--decrypt-help", "--decrypt-selftest", "--import-console-files", "--help", "-h", "--version",
     ];
     if let Some(bad) = args.iter().skip(1).find(|a| a.starts_with('-') && !FLAGS.contains(&a.as_str())) {
         return Err(format!("unknown option {bad}. Options: {}", FLAGS.join(" ")));
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("lantern [--windowed]\n\nTools:\n  --doctor            check games, patches, cores, saves\n  --build             build ROM hacks from clean ROM + patch\n  --fetch-art         fill in missing artwork\n  --bank              list every Pokémon in every save\n  --analyze-save FILE work out any Pokémon save on its own (add --import to copy its Pokémon into the bank, --rom FILE for a hack's ROM)\n  --decrypt [FILES]   decrypt 3DS CIAs with your console's keys\n  --decrypt-inspect   show what each CIA is (no keys needed)\n  --decrypt-help      how to get the key files from your 3DS\n  --decrypt-selftest  check the decryptor with made-up keys");
+        println!("lantern [--windowed]\n\nTools:\n  --doctor            check games, patches, cores, saves\n  --build             build ROM hacks from clean ROM + patch\n  --fetch-art         fill in missing artwork\n  --bank              list every Pokémon in every save\n  --analyze-save FILE work out any Pokémon save on its own (add --import to copy its Pokémon into the bank, --rom FILE for a hack's ROM)\n  --decrypt [FILES]   decrypt 3DS CIAs with your console's keys\n  --decrypt-inspect   show what each CIA is (no keys needed)\n  --decrypt-help      how to get the key files from your 3DS\n  --decrypt-selftest  check the decryptor with made-up keys\n  --import-console-files FILE  import 3DS keys / DS BIOS / firmware from a zip, 7z, folder or file (like Settings → Import console files)");
+        return Ok(());
+    }
+    if let Some(i) = args.iter().position(|a| a == "--import-console-files") {
+        let src = args.get(i + 1).ok_or("--import-console-files needs a zip, 7z, folder or file")?;
+        println!("{}", sysfiles::import(Path::new(src))?);
         return Ok(());
     }
     if let Some(i) = args.iter().position(|a| a == "--decrypt-selftest") {
@@ -2414,7 +2427,7 @@ fn run() -> Result<(), String> {
                 }
                 let n = nav_from_event(&ev, &mut pads, xbox);
                 if overlay.is_none() {
-                    // Guide (or Back + Start) on the controller opens Lantern's menu over the game.
+                    // Guide (or Back + Start, or both stick clicks) opens Lantern's menu over the game.
                     open |= n == Some(Nav::Menu);
                 } else if let Some(n) = n {
                     navs.push(n);

@@ -718,7 +718,7 @@ pub fn offline(game: &Game) -> Result<&'static [Location], String> {
         return Ok(locations(v));
     }
     if matches!(game.system.as_str(), "wine" | "native") {
-        return Err("PC fan games have no list Lantern can read ahead of time. Start the game and open Lantern's menu (Guide, or Back + Start): it shows where you are and, for Essentials games, what can appear there.".into());
+        return Err("PC fan games have no list Lantern can read ahead of time. Start the game and open Lantern's menu (Guide, Back + Start, or click both sticks): it shows where you are and, for Essentials games, what can appear there.".into());
     }
     let path = expand(&game.path);
     match base_version(game) {
