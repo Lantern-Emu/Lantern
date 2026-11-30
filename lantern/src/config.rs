@@ -1,0 +1,348 @@
+//! Library file (~/.config/lantern/library.toml) and play stats.
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+
+pub fn home() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into())
+}
+
+pub fn expand(p: &str) -> PathBuf {
+    if let Some(rest) = p.strip_prefix("~/") {
+        home().join(rest)
+    } else {
+        PathBuf::from(p)
+    }
+}
+
+pub fn config_dir() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".config"))
+        .join("lantern")
+}
+
+pub fn data_dir() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".local/share"))
+        .join("lantern")
+}
+
+#[derive(Deserialize, Serialize, Clone, Default)]
+pub struct Library {
+    /// "xbox": the bottom face button is the game's A (labels match).
+    /// "nintendo": positions match a Nintendo pad (bottom button is B).
+    #[serde(default = "default_layout")]
+    pub button_layout: String,
+    /// libretro core per system (gba, gbc, nds, 3ds).
+    #[serde(default)]
+    pub cores: HashMap<String, String>,
+    /// Folders scanned for ROMs not listed below.
+    #[serde(default)]
+    pub rom_dirs: Vec<String>,
+    /// Core option overrides, e.g. [core_options] "melonds_screen_layout" = "Left/Right"
+    #[serde(default)]
+    pub core_options: HashMap<String, String>,
+    /// Wine prefix for "wine" games. Set explicitly so a stale WINEPREFIX in the
+    /// environment can't break launches. A game can override it with `prefix`.
+    #[serde(default = "default_prefix")]
+    pub wine_prefix: String,
+    /// DS screens: "side_by_side" (Lantern splits them across a wide screen) or "stacked".
+    #[serde(default = "default_ds_screens")]
+    pub ds_screens: String,
+    /// Where `lantern --fetch-art` saves artwork.
+    #[serde(default = "default_art_dir")]
+    pub art_dir: String,
+    #[serde(default, rename = "game")]
+    pub games: Vec<Game>,
+}
+
+fn default_art_dir() -> String {
+    "~/Games/Game Art".into()
+}
+
+fn default_ds_screens() -> String {
+    "side_by_side".into()
+}
+
+fn default_prefix() -> String {
+    "~/.wine".into()
+}
+
+fn default_layout() -> String {
+    "xbox".into()
+}
+
+#[derive(Deserialize, Serialize, Clone, Default)]
+pub struct Game {
+    pub title: String,
+    /// gba | gbc | gb | nds | 3ds | wine | native
+    pub system: String,
+    pub path: String,
+    #[serde(default)]
+    pub cover: Option<String>,
+    #[serde(default)]
+    pub hero: Option<String>,
+    #[serde(default)]
+    pub logo: Option<String>,
+    #[serde(default)]
+    pub subtitle: Option<String>,
+    /// Wine prefix for this game only.
+    #[serde(default)]
+    pub prefix: Option<String>,
+    /// "official", "hack" or "fan". Guessed from the system and ROM when left out.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// ROM hack built by Lantern: clean ROM + patch -> `path`.
+    #[serde(default)]
+    pub base: Option<String>,
+    #[serde(default)]
+    pub patch: Option<String>,
+    /// Set false to apply an xdelta patch to a ROM dump other than the exact one it was
+    /// made from (its checksum won't match). Only for patches known to work that way.
+    #[serde(default)]
+    pub patch_checksum: Option<bool>,
+}
+
+pub fn system_for_ext(ext: &str) -> Option<&'static str> {
+    Some(match ext.to_ascii_lowercase().as_str() {
+        "gba" => "gba",
+        "gbc" => "gbc",
+        "gb" => "gb",
+        "nds" => "nds",
+        "3ds" | "cci" | "cia" | "cxi" | "zcci" | "z3dsx" | "3dsx" => "3ds",
+        _ => return None,
+    })
+}
+
+pub fn system_label(s: &str) -> &'static str {
+    match s {
+        "gba" => "GAME BOY ADVANCE",
+        "gbc" | "gb" => "GAME BOY COLOR",
+        "nds" => "NINTENDO DS",
+        "3ds" => "NINTENDO 3DS",
+        "wine" => "PC · WINDOWS",
+        _ => "PC",
+    }
+}
+
+impl Library {
+    pub fn path() -> PathBuf {
+        config_dir().join("library.toml")
+    }
+
+    pub fn load() -> Result<Library, String> {
+        let p = Self::path();
+        let text = std::fs::read_to_string(&p)
+            .map_err(|e| format!("could not read {}: {e}", p.display()))?;
+        let mut lib: Library =
+            toml::from_str(&text).map_err(|e| format!("{} is not valid: {e}", p.display()))?;
+        lib.scan();
+        Ok(lib)
+    }
+
+    /// Add ROMs from rom_dirs that the file does not list yet.
+    fn scan(&mut self) {
+        let known: Vec<PathBuf> = self.games.iter().map(|g| expand(&g.path)).collect();
+        for dir in self.rom_dirs.clone() {
+            let Ok(rd) = std::fs::read_dir(expand(&dir)) else { continue };
+            let mut found: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+            found.sort();
+            for p in found {
+                let Some(sys) = p.extension().and_then(|e| e.to_str()).and_then(system_for_ext)
+                else {
+                    continue;
+                };
+                // .cia packages aren't playable until decrypted (Lantern does that itself).
+                if p.extension().map(|e| e.eq_ignore_ascii_case("cia")).unwrap_or(false) {
+                    continue;
+                }
+                if known.contains(&p) {
+                    continue;
+                }
+                let title = p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let (title, kind) = crate::addgame::header_info(&p).unwrap_or((clean_title(&title), "official"));
+                self.games.push(Game {
+                    title,
+                    kind: Some(kind.into()),
+                    system: sys.into(),
+                    path: p.to_string_lossy().into_owned(),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+}
+
+/// "Pokemon - HeartGold Version (USA)" -> "Pokemon - HeartGold Version"
+fn clean_title(s: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    for c in s.chars() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out.trim().to_string()
+}
+
+#[derive(Deserialize, Serialize, Default)]
+pub struct Stats {
+    #[serde(default)]
+    pub games: BTreeMap<String, GameStat>,
+}
+
+#[derive(Deserialize, Serialize, Default, Clone, Copy)]
+pub struct GameStat {
+    pub seconds: u64,
+    pub last_played: i64,
+}
+
+impl Stats {
+    fn path() -> PathBuf {
+        data_dir().join("stats.toml")
+    }
+    pub fn load() -> Stats {
+        std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|t| toml::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+    pub fn add(&mut self, key: &str, seconds: u64) {
+        let e = self.games.entry(key.to_string()).or_default();
+        e.seconds += seconds;
+        e.last_played = chrono::Local::now().timestamp();
+        if let Ok(t) = toml::to_string(self) {
+            let _ = write_atomic(&Self::path(), t.as_bytes());
+        }
+    }
+}
+
+pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(tmp, path)
+}
+
+/// Changes keys of one game's `[[game]]` entry in library.toml, keeping the rest of the
+/// file (comments, order) as it is. Values are TOML literals (quote strings with
+/// `toml_str`); `None` removes a key.
+pub fn edit_game(title: &str, set: &[(&str, Option<String>)]) -> Result<(), String> {
+    let p = Library::path();
+    let text = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let key_of = |l: &str| l.split_once('=').map(|(k, _)| k.trim().to_string());
+    let title_of = |l: &str| -> Option<String> {
+        let (k, v) = l.split_once('=')?;
+        if k.trim() != "title" {
+            return None;
+        }
+        #[derive(Deserialize)]
+        struct T {
+            t: String,
+        }
+        toml::from_str::<T>(&format!("t = {}", v.trim())).ok().map(|x| x.t)
+    };
+    // Find the entry: from its [[game]] line to the next table header.
+    let mut start = None;
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].trim() == "[[game]]" {
+            let mut j = i + 1;
+            while j < lines.len() && !lines[j].trim_start().starts_with('[') {
+                if title_of(&lines[j]).as_deref() == Some(title) {
+                    start = Some((i, j));
+                }
+                j += 1;
+            }
+            if start.is_some() {
+                let (s, title_line) = start.unwrap();
+                let end = j;
+                let mut block: Vec<String> = lines[s + 1..end].to_vec();
+                for (key, val) in set {
+                    let pos = block.iter().position(|l| key_of(l).as_deref() == Some(*key));
+                    match (pos, val) {
+                        (Some(k), Some(v)) => block[k] = format!("{key} = {v}"),
+                        (Some(k), None) => {
+                            block.remove(k);
+                        }
+                        (None, Some(v)) => {
+                            let after = block.iter().position(|l| title_of(l).is_some()).map(|x| x + 1).unwrap_or(0);
+                            block.insert(after, format!("{key} = {v}"));
+                        }
+                        (None, None) => {}
+                    }
+                }
+                let _ = title_line;
+                lines.splice(s + 1..end, block);
+                return write_atomic(&p, (lines.join("\n") + "\n").as_bytes()).map_err(|e| e.to_string());
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    Err(format!("{title} isn't in library.toml"))
+}
+
+/// A string as a TOML literal.
+pub fn toml_str(s: &str) -> String {
+    toml::Value::String(s.to_string()).to_string()
+}
+
+/// Removes one game's `[[game]]` entry from library.toml (the rest of the file stays as
+/// it is). A copy of the file from before is kept as library.toml.bak.
+pub fn remove_game(title: &str) -> Result<(), String> {
+    let p = Library::path();
+    let text = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
+    let lines: Vec<&str> = text.lines().collect();
+    #[derive(Deserialize)]
+    struct T {
+        t: String,
+    }
+    let title_of = |l: &str| -> Option<String> {
+        let (k, v) = l.split_once('=')?;
+        (k.trim() == "title").then(|| toml::from_str::<T>(&format!("t = {}", v.trim())).ok().map(|x| x.t)).flatten()
+    };
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].trim() == "[[game]]" {
+            let mut j = i + 1;
+            while j < lines.len() && !lines[j].trim_start().starts_with('[') {
+                j += 1;
+            }
+            if lines[i + 1..j].iter().any(|l| title_of(l).as_deref() == Some(title)) {
+                // Take the blank line before the entry with it.
+                let start = if i > 0 && lines[i - 1].trim().is_empty() { i - 1 } else { i };
+                let mut out: Vec<&str> = lines[..start].to_vec();
+                out.extend_from_slice(&lines[j..]);
+                let _ = std::fs::copy(&p, p.with_extension("toml.bak"));
+                return write_atomic(&p, (out.join("\n") + "\n").as_bytes()).map_err(|e| e.to_string());
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    Err(format!("{title} isn't in library.toml"))
+}
+
+/// The user's own console files, kept together for any emulator: ~/Games/System Files
+/// (3DS/aes_keys.txt, 3DS/seeddb.bin, DS/bios7.bin, DS/bios9.bin). Lantern looks here
+/// after its own config folder.
+pub fn system_files_dir() -> PathBuf {
+    home().join("Games/System Files")
+}

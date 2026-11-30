@@ -1,0 +1,3202 @@
+mod add_ui;
+mod addgame;
+mod art;
+mod auto;
+mod bank;
+mod bank_ui;
+mod config;
+mod controls;
+mod controls_ui;
+mod ui;
+mod ctr3ds;
+mod gfx;
+mod gifts;
+mod ndscrypt;
+mod patch;
+mod patchset;
+mod pchook;
+mod vcdiff;
+mod profiles;
+mod retro;
+mod romguide;
+mod routes;
+mod saves_ui;
+mod settings;
+mod settings_ui;
+mod sysfiles;
+
+use config::{expand, system_label, Game, Library, Stats};
+use gfx::{Align, Gfx, Hit};
+use sdl2::audio::{AudioQueue, AudioSpecDesired};
+use sdl2::controller::{Axis, Button, GameController};
+use sdl2::event::Event;
+use sdl2::keyboard::Keycode;
+use sdl2::mouse::MouseButton;
+use sdl2::pixels::{Color, PixelFormatEnum};
+use sdl2::render::Texture;
+use sdl2::video::FullscreenType;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
+
+const BG: Color = Color::RGB(9, 11, 16);
+const WHITE: Color = Color::RGBA(255, 255, 255, 255);
+const CARD_W: f32 = 196.0;
+const CARD_H: f32 = 294.0;
+const CARD_GAP: f32 = 28.0;
+/// Vertical distance between console shelves.
+const ROW_PITCH: f32 = 400.0;
+/// Where the focused shelf's heading sits.
+const ROW_TOP: f32 = 420.0;
+
+/// "official", "hack" or "fan": from the library entry, else guessed.
+fn game_kind(g: &Game) -> &str {
+    if let Some(k) = g.kind.as_deref() {
+        return k;
+    }
+    match g.system.as_str() {
+        "wine" | "native" => "fan",
+        _ if g.patch.is_some() || g.path.contains("patched") => "hack",
+        "gba" => {
+            // Official GBA carts are at most 16 MB; bigger files are hacks.
+            let big = std::fs::metadata(expand(&g.path)).map(|m| m.len() > 16 << 20).unwrap_or(false);
+            if big { "hack" } else { "official" }
+        }
+        _ => "official",
+    }
+}
+
+/// Console a system belongs to: (sort order, name).
+fn shelf(system: &str) -> (u8, &'static str) {
+    match system {
+        "3ds" => (0, "Nintendo 3DS"),
+        "nds" => (1, "Nintendo DS"),
+        "gba" => (2, "Game Boy Advance"),
+        "gbc" | "gb" => (3, "Game Boy Color"),
+        _ => (4, "PC"),
+    }
+}
+const MARGIN: f32 = 120.0;
+/// Width of the route guide panel beside the game (logical px).
+const HUD_W: f32 = 440.0;
+
+/// `s` cut with an ellipsis to fit `max_w`.
+fn fit_text(gfx: &mut Gfx, s: &str, px: f32, bold: bool, max_w: f32) -> String {
+    if gfx.measure(s, px, bold).0 <= max_w {
+        return s.to_string();
+    }
+    let mut t: String = s.to_string();
+    while !t.is_empty() && gfx.measure(&format!("{t}…"), px, bold).0 > max_w {
+        t.pop();
+    }
+    format!("{}…", t.trim_end())
+}
+
+fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
+    Color::RGBA(r, g, b, a)
+}
+
+fn accent(system: &str) -> Color {
+    match system {
+        "gba" => rgba(124, 92, 255, 255),
+        "gbc" | "gb" => rgba(64, 196, 140, 255),
+        "nds" => rgba(80, 150, 255, 255),
+        "3ds" => rgba(240, 70, 80, 255),
+        _ => rgba(255, 170, 60, 255),
+    }
+}
+
+// ---- navigation ------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Nav {
+    Up,
+    Down,
+    Left,
+    Right,
+    Accept,
+    Back,
+    Menu,
+    /// North face button (Y on Xbox pads) / P: opens the Poké Bank.
+    Alt,
+    /// West face button (X on Xbox pads) / N: Add Game.
+    Add,
+    /// Start (alone) / S / F1: Settings.
+    Settings,
+    /// Back/View / V: Saves.
+    Saves,
+    /// LB / RB, [ / ]: previous / next save profile.
+    PrevSave,
+    NextSave,
+}
+
+struct Pads {
+    list: Vec<GameController>,
+    stick_x: i8,
+    stick_y: i8,
+}
+
+fn nav_from_event(ev: &Event, pads: &mut Pads, xbox: bool) -> Option<Nav> {
+    match ev {
+        Event::KeyDown { keycode: Some(k), repeat, .. } => match *k {
+            Keycode::Left => Some(Nav::Left),
+            Keycode::Right => Some(Nav::Right),
+            Keycode::Up => Some(Nav::Up),
+            Keycode::Down => Some(Nav::Down),
+            Keycode::Return | Keycode::KpEnter | Keycode::X if !repeat => Some(Nav::Accept),
+            Keycode::Backspace | Keycode::Z if !repeat => Some(Nav::Back),
+            Keycode::Escape if !repeat => Some(Nav::Menu),
+            Keycode::P if !repeat => Some(Nav::Alt),
+            Keycode::N if !repeat => Some(Nav::Add),
+            Keycode::S | Keycode::F1 if !repeat => Some(Nav::Settings),
+            Keycode::V if !repeat => Some(Nav::Saves),
+            Keycode::LeftBracket if !repeat => Some(Nav::PrevSave),
+            Keycode::RightBracket if !repeat => Some(Nav::NextSave),
+            _ => None,
+        },
+        Event::ControllerButtonDown { button, which, .. } => {
+            let (accept, back) = if xbox { (Button::A, Button::B) } else { (Button::B, Button::A) };
+            match button {
+                Button::DPadLeft => Some(Nav::Left),
+                Button::DPadRight => Some(Nav::Right),
+                Button::DPadUp => Some(Nav::Up),
+                Button::DPadDown => Some(Nav::Down),
+                Button::Guide => Some(Nav::Menu),
+                Button::Y => Some(Nav::Alt),
+                Button::X => Some(Nav::Add),
+                Button::Back => Some(Nav::Saves),
+                Button::LeftShoulder => Some(Nav::PrevSave),
+                Button::RightShoulder => Some(Nav::NextSave),
+                Button::Start => {
+                    let back_held = pads
+                        .list
+                        .iter()
+                        .any(|p| p.instance_id() == *which && p.button(Button::Back));
+                    Some(if back_held { Nav::Menu } else { Nav::Settings })
+                }
+                b if *b == accept => Some(Nav::Accept),
+                b if *b == back => Some(Nav::Back),
+                _ => None,
+            }
+        }
+        Event::ControllerAxisMotion { axis, value, .. } => {
+            let dir = if *value > 20000 { 1 } else if *value < -20000 { -1 } else if value.abs() < 8000 { 0 } else { return None };
+            match axis {
+                Axis::LeftX => {
+                    let prev = pads.stick_x;
+                    pads.stick_x = dir;
+                    (prev != dir && dir != 0).then(|| if dir > 0 { Nav::Right } else { Nav::Left })
+                }
+                Axis::LeftY => {
+                    let prev = pads.stick_y;
+                    pads.stick_y = dir;
+                    (prev != dir && dir != 0).then(|| if dir > 0 { Nav::Down } else { Nav::Up })
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+// ---- artwork ---------------------------------------------------------------
+
+struct Art {
+    card: Option<Texture>,
+    backdrop: Option<Texture>,
+    hero: Option<Texture>,
+    logo: Option<Texture>,
+}
+
+fn load_art(gfx: &Gfx, g: &Game) -> Art {
+    let open = |p: &Option<String>| p.as_ref().and_then(|p| gfx::open_image(&expand(p)));
+    let cover = open(&g.cover);
+    let hero = open(&g.hero);
+    let logo = open(&g.logo);
+    let card = cover.as_ref().map(|c| {
+        let aspect = c.width() as f32 / c.height() as f32;
+        let mut img = if (aspect / (2.0 / 3.0) - 1.0).abs() < 0.15 {
+            gfx::crop_to(c, 480, 720)
+        } else {
+            // Square icons, DS boxes, wide banners: show the whole image over a
+            // blurred, darkened fill of itself instead of cropping it.
+            let mut bg = image::imageops::blur(&gfx::crop_to(c, 160, 240), 6.0);
+            for p in bg.pixels_mut() {
+                for ch in 0..3 {
+                    p.0[ch] = (p.0[ch] as f32 * 0.5) as u8;
+                }
+                p.0[3] = 255;
+            }
+            let mut bg = image::imageops::resize(&bg, 480, 720, image::imageops::FilterType::Triangle);
+            let scale = (480.0 / c.width() as f32).min(720.0 / c.height() as f32);
+            let (w, h) = ((c.width() as f32 * scale) as u32, (c.height() as f32 * scale) as u32);
+            let fg = image::imageops::resize(c, w, h, image::imageops::FilterType::Lanczos3);
+            image::imageops::overlay(&mut bg, &fg, ((480 - w) / 2) as i64, ((720 - h) / 2) as i64);
+            bg
+        };
+        gfx::round_corners(&mut img, 26.0);
+        img
+    });
+    let back_src = hero.as_ref().or(cover.as_ref());
+    let backdrop = back_src.map(gfx::backdrop);
+    let hero = hero.map(|h| {
+        // Wide art across the top, fading out toward its bottom edge.
+        let w = 1920u32;
+        let hgt = ((h.height() as f32 * w as f32 / h.width() as f32) as u32).clamp(300, 1080);
+        let mut img = gfx::crop_to(&h, w, hgt);
+        let fade_start = hgt as f32 * 0.35;
+        for (_, y, p) in img.enumerate_pixels_mut() {
+            let t = ((y as f32 - fade_start) / (hgt as f32 - fade_start)).clamp(0.0, 1.0);
+            let a = 1.0 - t * t * (3.0 - 2.0 * t);
+            p.0[3] = (p.0[3] as f32 * a) as u8;
+        }
+        img
+    });
+    let tex = |i: Option<image::RgbaImage>| i.and_then(|i| gfx::texture_from_rgba(&gfx.tc, &i));
+    Art { card: tex(card), backdrop: tex(backdrop), hero: tex(hero), logo: tex(logo) }
+}
+
+// ---- playing a libretro game ----------------------------------------------
+
+/// OpenGL context + framebuffer for cores that render on the GPU (3DS).
+struct GlState {
+    window: sdl2::video::Window,
+    ctx: sdl2::video::GLContext,
+    fbo: u32,
+    tex: u32,
+    rb: u32,
+}
+
+impl GlState {
+    fn create(window: &sdl2::video::Window, hw: retro::HwRequest, w: u32, h: u32) -> Result<GlState, String> {
+        let video = window.subsystem();
+        let attr = video.gl_attr();
+        if hw.context_type == 3 {
+            attr.set_context_profile(sdl2::video::GLProfile::Core);
+            attr.set_context_version(hw.major.max(3) as u8, hw.minor as u8);
+        } else {
+            attr.set_context_profile(sdl2::video::GLProfile::Compatibility);
+        }
+        attr.set_share_with_current_context(false);
+        let ctx = window.gl_create_context().map_err(|e| format!("OpenGL {}.{} context: {e}", hw.major, hw.minor))?;
+        window.gl_make_current(&ctx)?;
+        gl::load_with(|s| video.gl_get_proc_address(s) as *const _);
+        let (w, h) = (w.clamp(1, 8192) as i32, h.clamp(1, 8192) as i32);
+        let (mut fbo, mut tex, mut rb) = (0, 0, 0);
+        unsafe {
+            gl::GenFramebuffers(1, &mut fbo);
+            gl::BindFramebuffer(gl::FRAMEBUFFER, fbo);
+            gl::GenTextures(1, &mut tex);
+            gl::BindTexture(gl::TEXTURE_2D, tex);
+            gl::TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as i32, w, h, 0, gl::RGBA, gl::UNSIGNED_BYTE, std::ptr::null());
+            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR as i32);
+            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::LINEAR as i32);
+            gl::FramebufferTexture2D(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, tex, 0);
+            if hw.depth || hw.stencil {
+                gl::GenRenderbuffers(1, &mut rb);
+                gl::BindRenderbuffer(gl::RENDERBUFFER, rb);
+                gl::RenderbufferStorage(gl::RENDERBUFFER, gl::DEPTH24_STENCIL8, w, h);
+                gl::FramebufferRenderbuffer(gl::FRAMEBUFFER, gl::DEPTH_STENCIL_ATTACHMENT, gl::RENDERBUFFER, rb);
+            }
+            let status = gl::CheckFramebufferStatus(gl::FRAMEBUFFER);
+            gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+            if status != gl::FRAMEBUFFER_COMPLETE {
+                return Err(format!("framebuffer incomplete ({status:#x})"));
+            }
+        }
+        eprintln!("lantern: GL {}.{} context, {w}x{h} framebuffer", hw.major, hw.minor);
+        Ok(GlState { window: window.clone(), ctx, fbo, tex, rb })
+    }
+
+    fn make_current(&self) {
+        let _ = self.window.gl_make_current(&self.ctx);
+    }
+}
+
+impl Drop for GlState {
+    fn drop(&mut self) {
+        self.make_current();
+        unsafe {
+            gl::DeleteFramebuffers(1, &self.fbo);
+            gl::DeleteTextures(1, &self.tex);
+            if self.rb != 0 {
+                gl::DeleteRenderbuffers(1, &self.rb);
+            }
+        }
+    }
+}
+
+struct Session {
+    core: retro::Core,
+    gl: Option<GlState>,
+    idx: usize,
+    audio: AudioQueue<i16>,
+    tex: Option<Texture>,
+    tex_size: (u32, u32, bool),
+    /// (part of the frame, where it is drawn) — one entry, or two for split DS screens.
+    views: Vec<(sdl2::rect::Rect, sdl2::rect::Rect)>,
+    /// DS only: show the two screens side by side instead of stacked.
+    ds_side_by_side: Option<bool>,
+    /// Whether the core's current frame really is its stacked layout (not the
+    /// Companion or another full-frame view), with a little hysteresis.
+    ds_stacked_now: bool,
+    ds_votes: u32,
+    /// The "Swap DS screens" hotkey: which DS screen is on the left.
+    ds_swap: bool,
+    menu: Option<usize>,
+    /// Fast-forward switched on from the pause menu: Some(speed), 0 = as fast as possible.
+    ff: Option<u32>,
+    ff_acc: f64,
+    last_step: Instant,
+    /// Generation / engine notes for the pause-menu descriptions.
+    era: &'static str,
+    /// Save profile in use.
+    profile: String,
+    sram_path: PathBuf,
+    sram_last: Vec<u8>,
+    sram_check: Instant,
+    state_path: PathBuf,
+    started: Instant,
+    xbox: bool,
+    /// Keyboard / controller → game buttons and Lantern hotkeys.
+    mapper: controls::Mapper,
+    /// Fast-forward hotkey held this frame.
+    ff_hold: bool,
+    /// Route guide: live location + party, and the built-in encounter tables.
+    guide: routes::Tracker,
+    /// The guide panel beside the game.
+    hud: bool,
+    /// Pause → Route guide is open: (location shown, scroll).
+    browse: Option<(usize, usize)>,
+    /// The location picked in the guide, for games Lantern can't follow live.
+    pinned: Option<usize>,
+}
+
+
+impl Session {
+    fn start(
+        game: &Game,
+        idx: usize,
+        lib: &Library,
+        audio_sys: &sdl2::AudioSubsystem,
+        window: &sdl2::video::Window,
+        profile: &str,
+    ) -> Result<Session, String> {
+        let core_path = lib
+            .cores
+            .get(&game.system)
+            .or_else(|| if game.system == "gb" { lib.cores.get("gbc") } else { None })
+            .map(|p| expand(p))
+            .ok_or_else(|| format!("No core set for {} in library.toml", system_label(&game.system)))?;
+        if !core_path.exists() {
+            return Err(format!("{} core not installed yet", system_label(&game.system)));
+        }
+        let rom = expand(&game.path);
+        if !rom.exists() {
+            return Err(format!("Game file missing: {}", rom.display()));
+        }
+        // Raw DS dumps with a still-encrypted secure area boot to a white screen:
+        // unscramble them (with the user's own BIOS) or say what's needed.
+        if game.system == "nds" && ndscrypt::fix_rom(&rom)? {
+            eprintln!("lantern: decrypted the secure area of {}", rom.display());
+        }
+        let data = config::data_dir();
+        let (sys_dir, save_dir, state_dir) = (data.join("system"), data.join("saves"), data.join("states"));
+        for d in [&sys_dir, &save_dir, &state_dir] {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let mut core = retro::Core::load(&core_path, &rom, &sys_dir, &save_dir, lib.core_options.clone())?;
+        let gl = match core.hw {
+            Some(hw) => {
+                let g = core.av.geometry;
+                let st = GlState::create(window, hw, g.max_width, g.max_height)?;
+                core.context_ready(st.fbo);
+                Some(st)
+            }
+            None => None,
+        };
+        let stem = rom.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let sram_path = profiles::sram_path(game, profile);
+        let mut sram_last = Vec::new();
+        if let Some(sram) = core.sram() {
+            // No Lantern save yet: bring over a DeSmuME save for the same ROM (read only).
+            let dsv = config::home()
+                .join(".var/app/org.desmume.DeSmuME/config/desmume")
+                .join(format!("{stem}.dsv"));
+            let imported = (!sram_path.exists() && game.system == "nds" && profile == profiles::MAIN)
+                .then(|| std::fs::read(&dsv).ok())
+                .flatten();
+            if let Some(bytes) = &imported {
+                eprintln!("lantern: imported DeSmuME save {}", dsv.display());
+                let n = bytes.len().min(sram.len());
+                sram[..n].copy_from_slice(&bytes[..n]);
+            } else if let Ok(bytes) = std::fs::read(&sram_path) {
+                let _ = std::fs::copy(&sram_path, save_dir.join(format!("{stem}.srm.bak")));
+                let n = bytes.len().min(sram.len());
+                sram[..n].copy_from_slice(&bytes[..n]);
+            }
+            sram_last = if imported.is_some() { Vec::new() } else { sram.to_vec() };
+        }
+        let rate = core.av.timing.sample_rate.round().max(8000.0) as i32;
+        let audio = audio_sys.open_queue::<i16, _>(
+            None,
+            &AudioSpecDesired { freq: Some(rate), channels: Some(2), samples: Some(1024) },
+        )?;
+        audio.resume();
+        eprintln!("lantern: {} running {} at {:.2} fps, {} Hz", core.name, game.title, core.av.timing.fps, rate);
+        Ok(Session {
+            core,
+            gl,
+            idx,
+            audio,
+            tex: None,
+            tex_size: (0, 0, false),
+            views: Vec::new(),
+            ds_side_by_side: (game.system == "nds").then(|| lib.ds_screens != "stacked"),
+            ds_stacked_now: true,
+            ds_votes: 0,
+            ds_swap: false,
+            menu: None,
+            ff: None,
+            ff_acc: 0.0,
+            last_step: Instant::now(),
+            era: game_era(game),
+            sram_path,
+            sram_last,
+            sram_check: Instant::now(),
+            state_path: profiles::state_path(game, profile),
+            profile: profile.to_string(),
+            started: Instant::now(),
+            guide: routes::Tracker::new(game),
+            hud: settings::get().route_hud,
+            browse: None,
+            pinned: None,
+            xbox: controls::by_letter(&lib.button_layout, controls::pad_family()),
+            mapper: controls::Mapper::new(Some(&game.title), &game.system, controls::by_letter(&lib.button_layout, controls::pad_family())),
+            ff_hold: false,
+        })
+    }
+
+    fn flush_sram(&mut self, force: bool) {
+        if !force && self.sram_check.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        self.sram_check = Instant::now();
+        let path = self.sram_path.clone();
+        if let Some(sram) = self.core.sram() {
+            if sram != self.sram_last.as_slice() {
+                let data = sram.to_vec();
+                if config::write_atomic(&path, &data).is_ok() {
+                    self.sram_last = data;
+                }
+            }
+        }
+    }
+
+    fn save_state(&mut self) -> String {
+        match self.core.save_state() {
+            Some(d) => match config::write_atomic(&self.state_path, &d) {
+                Ok(_) => "State saved".into(),
+                Err(e) => format!("Could not save state: {e}"),
+            },
+            None => "This core cannot save states".into(),
+        }
+    }
+
+    fn load_state(&mut self) -> String {
+        match std::fs::read(&self.state_path) {
+            Ok(d) if self.core.load_state(&d) => "State loaded".into(),
+            Ok(_) => "State could not be loaded".into(),
+            Err(_) => "No saved state yet".into(),
+        }
+    }
+
+    /// Reads the keyboard and controllers for the game. Returns the Lantern hotkeys
+    /// pressed this frame (the caller acts on them).
+    fn sample_input(&mut self, kb: &sdl2::keyboard::KeyboardState, pads: &Pads, mouse: (i32, i32, bool)) -> Vec<&'static str> {
+        let f = self.mapper.sample(kb, &pads.list);
+        let mut b = f.buttons;
+        let analog = f.analog;
+        self.ff_hold = f.ff_hold;
+        // Map the mouse to frame coordinates through whichever view it is over.
+        let (mx, my, down) = mouse;
+        let (fw, fh, _) = self.tex_size;
+        let mut pointer = (-32768i16, -32768i16, false);
+        for (src, dst) in &self.views {
+            if fw > 0 && dst.contains_point((mx, my)) {
+                let fx = src.x() as f32 + (mx - dst.x()) as f32 / dst.width() as f32 * src.width() as f32;
+                let fy = src.y() as f32 + (my - dst.y()) as f32 / dst.height() as f32 * src.height() as f32;
+                pointer = (
+                    ((fx / fw as f32 * 2.0 - 1.0) * 32767.0) as i16,
+                    ((fy / fh as f32 * 2.0 - 1.0) * 32767.0) as i16,
+                    down,
+                );
+            }
+        }
+        // Test hook: LANTERN_TEST_BTN=<retro id> pressed at LANTERN_TEST_AT seconds for 0.2 s.
+        if let (Ok(id), Ok(at)) = (std::env::var("LANTERN_TEST_BTN"), std::env::var("LANTERN_TEST_AT")) {
+            if let Ok(id) = id.parse::<u16>() {
+                let t = self.started.elapsed().as_secs_f32();
+                for at in at.split(',').filter_map(|v| v.parse::<f32>().ok()) {
+                    if t >= at && t < at + 0.2 {
+                        b |= 1 << id;
+                    }
+                }
+            }
+        }
+        retro::with_host(|h| {
+            h.buttons = b;
+            h.analog = analog;
+            h.pointer = pointer;
+        });
+        f.fired
+    }
+
+    /// Runs as many frames as the audio queue needs. Returns frames run.
+    fn step(&mut self, ff_held: bool) -> u32 {
+        let speed = self.ff.or(ff_held.then(|| settings::get().ff_speed));
+        let rate = self.core.av.timing.sample_rate.max(8000.0);
+        let target = (rate * 4.0 * 0.05) as u32; // 50 ms of stereo i16
+        let budget = Instant::now();
+        let since = self.last_step.elapsed().as_secs_f64().min(0.1);
+        self.last_step = Instant::now();
+        if let Some(g) = &self.gl {
+            g.make_current();
+        }
+        // How many frames this pass: audio-paced normally; time-paced at a fixed speed;
+        // as many as fit in ~12 ms at Max.
+        let paced = match speed {
+            Some(v) if v > 0 => {
+                self.ff_acc += since * self.core.av.timing.fps.max(1.0) * v as f64;
+                let n = self.ff_acc.floor().min(24.0);
+                self.ff_acc -= n;
+                Some(n as u32)
+            }
+            _ => None,
+        };
+        let mut n = 0;
+        loop {
+            match (speed, paced) {
+                (Some(_), Some(k)) => {
+                    if n >= k {
+                        break;
+                    }
+                }
+                (Some(_), None) => {
+                    if n >= 12 || budget.elapsed() > Duration::from_millis(12) {
+                        break;
+                    }
+                }
+                _ => {
+                    if self.audio.size() >= target || n >= 4 {
+                        break;
+                    }
+                }
+            }
+            self.core.run();
+            n += 1;
+            let samples = retro::with_host(|h| std::mem::take(&mut h.audio)).unwrap_or_default();
+            if speed.is_none() || self.audio.size() < target / 2 {
+                if speed.is_none() {
+                    let _ = self.audio.queue_audio(&samples);
+                }
+            }
+            retro::with_host(|h| {
+                if h.audio.capacity() < samples.capacity() {
+                    h.audio = samples;
+                    h.audio.clear();
+                }
+            });
+        }
+        if speed.is_some() {
+            self.audio.clear(); // muted while fast-forwarding
+        }
+        self.flush_sram(false);
+        n
+    }
+
+    fn upload(&mut self, gfx: &mut Gfx) {
+        retro::with_host(|h| {
+            if !h.frame_dirty || h.frame_w == 0 {
+                return;
+            }
+            h.frame_dirty = false;
+            let size = (h.frame_w, h.frame_h, h.frame_32bit);
+            if self.tex.is_none() || self.tex_size != size {
+                if let Some(t) = self.tex.take() {
+                    unsafe { t.destroy() };
+                }
+                sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "0");
+                let fmt = if size.2 { PixelFormatEnum::ARGB8888 } else { PixelFormatEnum::RGB565 };
+                self.tex = gfx.tc.create_texture_streaming(fmt, size.0, size.1).ok();
+                sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "1");
+                self.tex_size = size;
+                if std::env::var_os("LANTERN_DEBUG").is_some() {
+                    eprintln!("lantern: frame {}x{} geometry {:?}", size.0, size.1, self.core.av.geometry);
+                }
+            }
+            if let Some(t) = &mut self.tex {
+                let bpp = if size.2 { 4 } else { 2 };
+                let _ = t.update(None, &h.frame, size.0 as usize * bpp);
+            }
+            if self.ds_side_by_side == Some(true) {
+                if let Some(v) = ds_frame_is_stacked(&h.frame, size.0, size.1, size.2) {
+                    if v != self.ds_stacked_now {
+                        self.ds_votes += 1;
+                        if self.ds_votes >= 12 {
+                            self.ds_stacked_now = v;
+                            self.ds_votes = 0;
+                        }
+                    } else {
+                        self.ds_votes = 0;
+                    }
+                }
+            }
+        });
+    }
+
+    fn draw(&mut self, gfx: &mut Gfx, title: &str) {
+        gfx.canvas.set_draw_color(Color::RGB(0, 0, 0));
+        gfx.canvas.clear();
+        let (ow, oh) = gfx.canvas.output_size().unwrap_or((1920, 1080));
+        let (fw, fh, _) = self.tex_size;
+        self.views.clear();
+        // The route guide takes a column on the right; the game fits in the rest.
+        let hud_on = self.hud && self.menu.is_none() && self.guide.has_panel();
+        let panel_px = if hud_on { (HUD_W * oh as f32 / 1080.0).round() as u32 } else { 0 };
+        if fw > 0 {
+            use sdl2::rect::Rect;
+            let (owf, ohf) = ((ow - panel_px.min(ow / 2)) as f32, oh as f32);
+            // DS with the core's stacked layout: both screens sit in a column in the
+            // middle of the frame (256x384 on its own, or centred in a 512x384 canvas).
+            // Cut them out and place them side by side, each as large as possible.
+            let stacked_w = fh * 2 / 3;
+            if self.ds_side_by_side == Some(true) && self.ds_stacked_now && stacked_w <= fw && fh % 2 == 0 {
+                let sh = fh / 2;
+                let sx = ((fw - stacked_w) / 2) as i32;
+                let fw = stacked_w;
+                let gap = (owf * 0.012).round();
+                let sc = ((owf - gap) / (2.0 * fw as f32)).min(ohf / sh as f32);
+                let (dw, dh) = (fw as f32 * sc, sh as f32 * sc);
+                let x0 = (owf - (2.0 * dw + gap)) / 2.0;
+                let y0 = (ohf - dh) / 2.0;
+                self.views.push((Rect::new(sx, 0, fw, sh), Rect::new(x0 as i32, y0 as i32, dw as u32, dh as u32)));
+                self.views.push((
+                    Rect::new(sx, sh as i32, fw, sh),
+                    Rect::new((x0 + dw + gap) as i32, y0 as i32, dw as u32, dh as u32),
+                ));
+            } else {
+                let g = self.core.av.geometry;
+                let aspect = if g.aspect_ratio > 0.0 && self.ds_side_by_side.is_none() {
+                    g.aspect_ratio
+                } else {
+                    fw as f32 / fh as f32
+                };
+                let (mut w, mut h) = (owf, owf / aspect);
+                if h > ohf {
+                    h = ohf;
+                    w = h * aspect;
+                }
+                self.views.push((
+                    Rect::new(0, 0, fw, fh),
+                    Rect::new(((owf - w) / 2.0) as i32, ((ohf - h) / 2.0) as i32, w as u32, h as u32),
+                ));
+            }
+            if self.ds_swap && self.views.len() == 2 {
+                let (a, b) = (self.views[0].1, self.views[1].1);
+                self.views[0].1 = b;
+                self.views[1].1 = a;
+            }
+            if let Some(t) = &self.tex {
+                for (src, dst) in &self.views {
+                    let _ = gfx.canvas.copy(t, *src, *dst);
+                }
+            }
+        }
+        if hud_on {
+            let lw = gfx.lw();
+            self.draw_guide(gfx, lw - HUD_W, HUD_W, false);
+        }
+        if self.browse.is_some() {
+            let lw = gfx.lw();
+            gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 200));
+            let w = 1100.0f32.min(lw - 120.0);
+            self.draw_guide(gfx, (lw - w) / 2.0, w, true);
+            return;
+        }
+        if let Some(sel) = self.menu {
+            let lw = gfx.lw();
+            gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 190));
+            gfx.grad_h(0.0, 0.0, 900.0, 1080.0, rgba(5, 6, 10, 255), 240, 0);
+            gfx.text("PAUSED", 22.0, true, MARGIN, 210.0, rgba(255, 255, 255, 140), Align::Left);
+            let tw = gfx.text(title, 52.0, true, MARGIN, 245.0, WHITE, Align::Left);
+            if self.profile != profiles::MAIN {
+                gfx.text(&format!("Save: {}", self.profile), 22.0, true, MARGIN + tw + 24.0, 268.0, rgba(255, 255, 255, 170), Align::Left);
+            }
+            let n_items = self.menu_items().len();
+            let (top, step, fs) = if n_items > 8 { (330.0, 50.0, 27.0) } else { (360.0, 60.0, 30.0) };
+            for (i, item) in self.menu_items().iter().enumerate() {
+                let y = top + i as f32 * step;
+                gfx.hit(MARGIN - 28.0, y - 8.0, 560.0, step - 4.0, Hit::Item(2, i));
+                let label = match *item {
+                    "Fast forward" => format!("{item}: {}", self.ff.map(settings::ff_label).unwrap_or_else(|| "Off".into())),
+                    "Route guide panel" => format!("{item}: {}", if self.hud { "Shown" } else { "Hidden" }),
+                    "Screens" => format!(
+                        "{item}: {}",
+                        if self.ds_side_by_side == Some(true) { "Side by side" } else { "Stacked" }
+                    ),
+                    _ => item.to_string(),
+                };
+                if i == sel {
+                    let (tw, _) = gfx.measure(&label, fs, true);
+                    gfx.pill(MARGIN - 28.0, y - 8.0, tw + 56.0, step - 6.0, WHITE);
+                    gfx.text(&label, fs, true, MARGIN, y, rgba(12, 14, 20, 255), Align::Left);
+                } else {
+                    gfx.text(&label, fs, false, MARGIN, y, rgba(255, 255, 255, 200), Align::Left);
+                }
+            }
+            if let Some(item) = self.menu_items().get(sel) {
+                let d = describe_option(item, self.era);
+                // Beside the list on a wide window, under it otherwise.
+                let side = lw >= 1500.0;
+                let (bx, y0, w) = if side {
+                    let bx = MARGIN + 600.0;
+                    (bx, top + 14.0, 720.0f32.min(lw - bx - MARGIN))
+                } else {
+                    (MARGIN - 28.0, top + n_items as f32 * step + 30.0, 1000.0f32.min(lw - 2.0 * MARGIN))
+                };
+                let lines = wrap(gfx, &d, 19.0, w - 56.0);
+                let bh = if side { lines.len() as f32 * 27.0 + 40.0 } else { 1060.0 - y0 - 60.0 };
+                rounded_rect(gfx, bx, y0 - 14.0, w, bh, 16.0, settings::with_alpha(settings::theme().panel, 235));
+                for (k, l) in lines.iter().enumerate() {
+                    if y0 + k as f32 * 27.0 > 960.0 {
+                        break;
+                    }
+                    gfx.text(l, 19.0, false, bx + 28.0, y0 + 6.0 + k as f32 * 27.0, rgba(255, 255, 255, 210), Align::Left);
+                }
+            }
+            hints(gfx, &[("A", "Select"), ("B", "Resume")], self.xbox);
+        }
+    }
+
+    fn menu_items(&self) -> Vec<&'static str> {
+        let mut v = vec!["Resume", "Save state", "Load state", "Fast forward"];
+        if !self.guide.locs().is_empty() {
+            v.push("Route guide");
+        }
+        if self.guide.has_panel() {
+            v.push("Route guide panel");
+        }
+        v.push("Set as artwork");
+        if self.ds_side_by_side.is_some() {
+            v.push("Screens");
+        }
+        v.extend(["Reset", "Quit to library"]);
+        v
+    }
+
+    /// Closes Lantern's pause menu and goes back to the game.
+    fn close_menu(&mut self) {
+        self.menu = None;
+        self.audio.resume();
+        // Buttons still held from the menu aren't new presses in the game.
+        self.mapper.resync();
+    }
+
+    fn toggle_hud(&mut self) {
+        if !self.guide.has_panel() {
+            return;
+        }
+        self.hud = !self.hud;
+        let mut st = settings::get();
+        st.route_hud = self.hud;
+        settings::save(&st);
+    }
+
+    /// The location the guide is about: where the player is, else the one picked.
+    fn guide_location(&self) -> Option<usize> {
+        self.guide.location.or(self.pinned)
+    }
+
+    /// Opens Pause → Route guide on the current location.
+    fn open_browse(&mut self) {
+        let n = self.guide.locs().len();
+        let at = self.guide_location().unwrap_or(0).min(n.saturating_sub(1));
+        self.browse = Some((at, 0));
+    }
+
+    /// Route guide controls. Returns false when it closes.
+    fn browse_nav(&mut self, nav: Nav) -> bool {
+        let Some((loc, scroll)) = self.browse else { return false };
+        let n = self.guide.locs().len();
+        self.browse = Some(match nav {
+            Nav::Up => (loc, scroll.saturating_sub(1)),
+            Nav::Down => (loc, scroll + 1),
+            Nav::Left if n > 0 => ((loc + n - 1) % n, 0),
+            Nav::Right if n > 0 => ((loc + 1) % n, 0),
+            Nav::Alt => (self.guide_location().unwrap_or(loc), 0),
+            Nav::Accept => {
+                // Pin this location for the panel (games Lantern can't follow live), and show it.
+                self.pinned = Some(loc);
+                if !self.hud {
+                    self.toggle_hud();
+                }
+                (loc, scroll)
+            }
+            Nav::Back | Nav::Menu => {
+                self.browse = None;
+                return false;
+            }
+            _ => (loc, scroll),
+        });
+        true
+    }
+
+    /// The route guide: the panel beside the game (`full` false) or the Pause → Route guide view.
+    fn draw_guide(&mut self, gfx: &mut Gfx, x: f32, w: f32, full: bool) {
+        let th = settings::theme();
+        rounded_rect(gfx, x, 0.0, w + 30.0, 1080.0, if full { 0.0 } else { 18.0 }, settings::with_alpha(th.panel, if full { 250 } else { 238 }));
+        let pad = if full { 44.0 } else { 26.0 };
+        let (x0, iw) = (x + pad, w - 2.0 * pad);
+        let mut y = if full { 60.0 } else { 30.0 };
+        let dim = rgba(255, 255, 255, 150);
+        let locs = self.guide.locs();
+        let shown = if full { self.browse.map(|b| b.0) } else { self.guide_location() };
+        let following = self.guide.location.is_some() && shown == self.guide.location;
+        // Header: where you are.
+        let tag = if following {
+            "YOU ARE HERE"
+        } else if full {
+            "ROUTE GUIDE"
+        } else if self.guide.live {
+            "ROUTE GUIDE · FOLLOWING YOU"
+        } else {
+            "ROUTE GUIDE · PICKED IN PAUSE MENU"
+        };
+        gfx.text(tag, 16.0, true, x0, y, settings::with_alpha(th.accent, 255), Align::Left);
+        y += 26.0;
+        let title = match shown {
+            Some(i) => locs[i].name.to_string(),
+            None => self.guide.place.clone().unwrap_or_else(|| if self.guide.live { "Waiting for your save to load…".into() } else { "No route picked".into() }),
+        };
+        let tsize = if full { 40.0 } else { 30.0 };
+        let fit = fit_text(gfx, &title, tsize, true, iw);
+        gfx.text(&fit, tsize, true, x0, y, WHITE, Align::Left);
+        y += tsize + 14.0;
+        if full {
+            if let Some(i) = shown {
+                gfx.text(&format!("{} of {}  ·  ◀ ▶ other places", i + 1, locs.len()), 18.0, false, x0, y, dim, Align::Left);
+                y += 34.0;
+            }
+        }
+        // Party (live games), as a compact grid.
+        if !full && !self.guide.party.is_empty() {
+            let cols = 2;
+            let cw = iw / cols as f32;
+            for (k, m) in self.guide.party.iter().enumerate() {
+                let cx = x0 + (k % cols) as f32 * cw;
+                let cy = y + (k / cols) as f32 * 50.0;
+                let name = if m.egg { "Egg".to_string() } else { self.guide.species_label(m.species) };
+                let name = if m.shiny { format!("★ {name}") } else { name };
+                let name = fit_text(gfx, &name, 18.0, true, cw - 70.0);
+                gfx.text(&name, 18.0, true, cx, cy, WHITE, Align::Left);
+                if !m.egg {
+                    gfx.text(&format!("Lv {}", m.level), 16.0, false, cx + cw - 12.0, cy + 2.0, dim, Align::Right);
+                    let frac = if m.max_hp > 0 { (m.hp as f32 / m.max_hp as f32).clamp(0.0, 1.0) } else { 0.0 };
+                    let bw = cw - 14.0;
+                    gfx.fill(cx, cy + 28.0, bw, 6.0, rgba(255, 255, 255, 40));
+                    let c = if frac > 0.5 { rgba(90, 210, 120, 255) } else if frac > 0.2 { rgba(240, 200, 70, 255) } else { rgba(235, 80, 70, 255) };
+                    gfx.fill(cx, cy + 28.0, bw * frac, 6.0, c);
+                }
+            }
+            y += ((self.guide.party.len() + cols - 1) / cols) as f32 * 50.0 + 10.0;
+        }
+        gfx.fill(x0, y, iw, 1.0, rgba(255, 255, 255, 40));
+        y += 16.0;
+        // Encounter list, as lines so it can scroll.
+        enum L {
+            Head(String),
+            Sub(String),
+            Row(String, String, String, &'static str),
+            Text(String),
+        }
+        let mut lines: Vec<L> = Vec::new();
+        match shown {
+            Some(i) => {
+                let loc = &locs[i];
+                for a in &loc.areas {
+                    if loc.areas.len() > 1 && !a.name.is_empty() {
+                        lines.push(L::Sub(a.name.to_string()));
+                    }
+                    let mut last = "";
+                    for e in &a.encs {
+                        let m = routes::method_label(e.method);
+                        if m != last {
+                            lines.push(L::Head(m.to_string()));
+                            last = m;
+                        }
+                        let lv = if e.min == e.max { format!("Lv {}", e.min) } else { format!("Lv {}–{}", e.min, e.max) };
+                        let rate = if e.rate == "100" && matches!(e.method, "gift" | "gift-egg" | "static" | "npc-trade") { String::new() } else { format!("{}%", e.rate.replace('-', "–")) };
+                        lines.push(L::Row(e.display_name(), lv, rate, e.note));
+                    }
+                }
+            }
+            None if self.guide.rom_pending => lines.push(L::Text("Reading this game's wild Pokémon from its own files…".into())),
+            None if locs.is_empty() => lines.push(L::Text(routes::NO_DATA.into())),
+            None if self.guide.place.is_some() => lines.push(L::Text("No wild Pokémon here.".into())),
+            None if self.guide.live => lines.push(L::Text("The guide follows you once you're in the game world.".into())),
+            None => lines.push(L::Text(format!("Lantern can't tell where you are in this game, so pick a place in Pause → Route guide and it stays here."))),
+        }
+        let skip = if full { self.browse.map(|b| b.1).unwrap_or(0).min(lines.len().saturating_sub(1)) } else { 0 };
+        if let (true, Some((l, _))) = (full, self.browse) {
+            self.browse = Some((l, skip));
+        }
+        let bottom = if full { 960.0 } else { 1060.0 };
+        let rs = if full { 21.0 } else { 18.0 };
+        let mut hidden = 0;
+        for (k, line) in lines.iter().enumerate().skip(skip) {
+            let h = match line {
+                L::Head(_) => rs + 22.0,
+                L::Sub(_) => rs + 26.0,
+                L::Row(_, _, _, n) => rs + 12.0 + if n.is_empty() { 0.0 } else { rs - 2.0 },
+                L::Text(_) => 30.0,
+            };
+            if y + h > bottom {
+                hidden = lines.len() - k;
+                break;
+            }
+            match line {
+                L::Sub(t) => {
+                    gfx.text(t, rs + 2.0, true, x0, y + 6.0, WHITE, Align::Left);
+                }
+                L::Head(t) => {
+                    gfx.text(&t.to_uppercase(), rs - 4.0, true, x0, y + 8.0, settings::with_alpha(th.accent, 230), Align::Left);
+                }
+                L::Row(name, lv, rate, note) => {
+                    gfx.text(name, rs, true, x0, y, WHITE, Align::Left);
+                    gfx.text(rate, rs, true, x0 + iw, y, WHITE, Align::Right);
+                    gfx.text(lv, rs - 2.0, false, x0 + iw - if full { 170.0 } else { 80.0 }, y + 1.0, dim, Align::Right);
+                    if !note.is_empty() {
+                        let n = fit_text(gfx, note, rs - 4.0, false, iw);
+                        gfx.text(&n, rs - 4.0, false, x0 + 12.0, y + rs + 4.0, rgba(255, 210, 120, 220), Align::Left);
+                    }
+                }
+                L::Text(t) => {
+                    for (j, l) in wrap(gfx, t, 19.0, iw).iter().enumerate() {
+                        gfx.text(l, 19.0, false, x0, y + j as f32 * 27.0, rgba(255, 255, 255, 200), Align::Left);
+                    }
+                }
+            }
+            y += h;
+        }
+        if hidden > 0 {
+            gfx.text(&format!("{hidden} more ▼{}", if full { "" } else { "  (Pause → Route guide)" }), 16.0, false, x0, bottom + 2.0, dim, Align::Left);
+        }
+        if full {
+            let mut h: Vec<(&str, &str)> = vec![("◀▶", "Place"), ("▲▼", "Scroll")];
+            if self.guide.location.is_some() {
+                h.push(("Y", "Where I am"));
+            }
+            h.push(("A", "Show beside game"));
+            h.push(("B", "Back"));
+            hints(gfx, &h, self.xbox);
+        } else {
+            gfx.text("H / R3 hides", 14.0, false, x0 + iw, 1052.0, rgba(255, 255, 255, 90), Align::Right);
+        }
+    }
+
+    /// Saves the current game screen as cover + background art (offline artwork).
+    fn screen_art(&self, title: &str) -> Result<(), String> {
+        let img = retro::with_host(|h| -> Option<image::RgbaImage> {
+            if h.frame_w == 0 {
+                return None;
+            }
+            let (w, hh) = (h.frame_w, h.frame_h);
+            let px: Vec<u8> = if h.frame_32bit {
+                h.frame.chunks(4).flat_map(|p| [p[2], p[1], p[0], 255]).collect()
+            } else {
+                h.frame
+                    .chunks(2)
+                    .flat_map(|p| {
+                        let v = u16::from_le_bytes([p[0], p[1]]);
+                        [((v >> 11) << 3) as u8, (((v >> 5) & 63) << 2) as u8, ((v & 31) << 3) as u8, 255]
+                    })
+                    .collect()
+            };
+            image::RgbaImage::from_raw(w, hh, px)
+        })
+        .flatten()
+        .ok_or("no picture yet")?;
+        // DS in the core's stacked layout: keep just the two screens (a 2:3 cover).
+        let col = img.height() * 2 / 3;
+        let img = if self.ds_side_by_side.is_some() && self.ds_stacked_now && col < img.width() {
+            image::imageops::crop_imm(&img, (img.width() - col) / 2, 0, col, img.height()).to_image()
+        } else {
+            img
+        };
+        let up = image::imageops::resize(&img, img.width() * 3, img.height() * 3, image::imageops::FilterType::Nearest);
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(up)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .map_err(|e| e.to_string())?;
+        let c = addgame::art_candidate("screen".into(), png).ok_or("couldn't encode the screen")?;
+        addgame::apply_art(title, &[("cover", &c), ("hero", &c)])
+    }
+
+    fn played_secs(&self) -> u64 {
+        self.started.elapsed().as_secs()
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // The core frees its GL objects while unloading, so its context must be current.
+        if let Some(g) = &self.gl {
+            g.make_current();
+        }
+        self.flush_sram(true);
+        if let Some(t) = self.tex.take() {
+            unsafe { t.destroy() };
+        }
+    }
+}
+
+/// Is this DS frame the core's stacked layout? In that layout both screens sit in
+/// a centred column, so almost every row has a hard edge exactly where the column
+/// starts and ends, and the strips beside it are a colourful blur. The Companion
+/// and other full-frame views have neither. Rows that are
+/// flat there (e.g. a black screen next to black) say nothing; with too few
+/// informative rows this returns None and the current choice is kept.
+fn ds_frame_is_stacked(frame: &[u8], w: u32, h: u32, is32: bool) -> Option<bool> {
+    let col = h * 2 / 3;
+    if col + 8 > w {
+        return None;
+    }
+    let (w, h) = (w as usize, h as usize);
+    if frame.len() < w * h * if is32 { 4 } else { 2 } {
+        return None;
+    }
+    let px = |x: usize, y: usize| -> [i32; 3] {
+        if is32 {
+            let o = (y * w + x) * 4;
+            [frame[o + 2] as i32, frame[o + 1] as i32, frame[o] as i32]
+        } else {
+            let o = (y * w + x) * 2;
+            let v = u16::from_le_bytes([frame[o], frame[o + 1]]) as i32;
+            [(v >> 11) << 3, ((v >> 5) & 63) << 2, (v & 31) << 3]
+        }
+    };
+    let d = |a: [i32; 3], b: [i32; 3]| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs();
+    let sx = (w - col as usize) / 2;
+    let (mut informative, mut edgy) = (0u32, 0u32);
+    for y in (0..h).step_by(2) {
+        for x0 in [sx, sx + col as usize] {
+            let seam = d(px(x0 - 1, y), px(x0, y));
+            let base = (d(px(x0 - 3, y), px(x0 - 2, y)) + d(px(x0 + 1, y), px(x0 + 2, y))) / 2;
+            if seam.max(base) > 6 {
+                informative += 1;
+                if seam > base + 12 {
+                    edgy += 1;
+                }
+            }
+        }
+    }
+    if informative < (h as u32) / 5 {
+        return None;
+    }
+    // The strips beside the column are a blur of the game (hundreds of colours);
+    // the Companion's are flat UI (a dozen or so).
+    let strip_colours = |x0: usize, x1: usize| {
+        let mut set = std::collections::HashSet::new();
+        'outer: for y in (0..h).step_by(3) {
+            for x in (x0..x1).step_by(2) {
+                set.insert(px(x, y));
+                if set.len() >= 100 {
+                    break 'outer;
+                }
+            }
+        }
+        set.len()
+    };
+    let colourful = strip_colours(4, sx - 4).min(strip_colours(w - sx + 4, w - 4)) >= 100;
+    if !colourful {
+        // Dark, flat strips (night scenes, fades) could be either layout: keep the current one.
+        let (mut sum, mut n) = (0i64, 0i64);
+        for y in (0..h).step_by(6) {
+            for x in (4..sx - 4).step_by(4) {
+                let c = px(x, y);
+                sum += (c[0] + c[1] + c[2]) as i64;
+                n += 3;
+            }
+        }
+        if sum / n.max(1) < 48 {
+            return None;
+        }
+    }
+    Some(colourful && edgy as f32 / informative as f32 >= 0.7)
+}
+
+/// Which generation/engine a game is, for option descriptions.
+fn game_era(g: &Game) -> &'static str {
+    match g.system.as_str() {
+        "gba" => "gen3",
+        "gb" | "gbc" => "gen12",
+        "nds" => {
+            let mut h = [0u8; 16];
+            let ok = std::fs::File::open(expand(&g.path)).and_then(|mut f| { use std::io::Read; f.read_exact(&mut h) }).is_ok();
+            if ok && matches!(&h[12..13], b"I") { "gen5" } else { "gen4" }
+        }
+        "3ds" => if g.title.contains("Sun") || g.title.contains("Moon") { "gen7" } else { "gen6" },
+        _ => "pc",
+    }
+}
+
+/// Plain description of a pause-menu option, with shiny-hunting notes for the game's era.
+fn describe_option(item: &str, era: &str) -> String {
+    let rng_note = match era {
+        "gen3" => " Gen 3: whether a Pokémon is shiny is fixed the moment the encounter starts, from a random number that depends on exact timing. FireRed/LeafGreen and Emerald seed it from how long you've been at the title screen, so vary how long you wait before pressing Start after each reset.",
+        "gen4" => " Gen 4: a shiny is decided when the encounter is generated; resetting rerolls it. Works for starters, legendaries and gift Pokémon.",
+        "gen5" => " Gen 5: resets reroll shininess, but some story legendaries (like Reshiram/Zekrom) are shiny-locked and can never be shiny.",
+        "gen6" | "gen7" => " 3DS games: resets reroll shininess for most static encounters, but many story legendaries are shiny-locked. With the Shiny Charm the odds improve.",
+        "pc" => " Fan games: in Pokémon Essentials, shininess is rolled when the battle starts, so this works the same way, though each game sets its own odds.",
+        _ => "",
+    };
+    match item {
+        "Resume" => "Back to the game.".into(),
+        "Save state" => format!("Takes a snapshot of this exact moment, separate from the game's own save (one snapshot per save profile; making a new one replaces the old). Handy before a tough battle or a shiny attempt.{}", if era == "pc" { "" } else { "" }),
+        "Load state" => format!("Jumps back to the snapshot you saved with Save state. For shiny hunting: Save state right before talking to the Pokémon, and Load state if it isn't shiny.{}", rng_note),
+        "Fast forward" => "Runs the game faster: Off → 2× → 3× → 4× → 8× → Max, then off again. Sound is muted while it's on. Holding Tab fast-forwards at the speed set in Settings.".into(),
+        "Set as artwork" => "Saves what's on screen right now as this game's cover and background in the library. Works offline; title screens make great covers.".into(),
+        "Route guide" => "Every wild Pokémon in every place in this game: grass, caves, surfing, fishing, gifts and one-time encounters, with levels and how often each appears. It opens on where you are. Works offline; the data is built into Lantern.".into(),
+        "Route guide panel" => "Shows or hides the panel beside the game with where you are, your party, and what can appear there. It follows you as you walk in FireRed, LeafGreen, Emerald, Ruby, Sapphire, Platinum, HeartGold, SoulSilver, Black, White, Black 2 and White 2, and in ROM hacks built on them, whose wild Pokémon Lantern reads from the hack's own files. Shortcut while playing: H, or click the right stick.".into(),
+        "Screens" => "DS only: show the two screens side by side (biggest on a wide monitor) or stacked like the console.".into(),
+        "Reset" => format!("Restarts the game like turning the console off and on. Anything since your last in-game save is lost; your in-game save is kept. This is the classic soft reset for shiny hunting: save in-game right before the encounter, check it, Reset if it isn't shiny.{}", rng_note),
+        "Quit to library" => "Leaves the game. Your in-game save is kept and written to disk; progress since your last in-game save is lost unless you made a Save state.".into(),
+        _ => String::new(),
+    }
+}
+
+/// Button hints in the bottom-right corner.
+fn hints(gfx: &mut Gfx, items: &[(&str, &str)], xbox: bool) {
+    let mut x = gfx.lw() - MARGIN;
+    let y = 1000.0;
+    for (btn, label) in items.iter().rev() {
+        // With a controller connected, name its own buttons (Circle, +, Home…).
+        let orig: &str = btn;
+        let shown = hint_label(btn, xbox);
+        let btn = &shown.as_str();
+        let w = gfx.text(label, 24.0, false, x, y, rgba(255, 255, 255, 210), Align::Right);
+        x -= w + 14.0;
+        let (bw, _) = gfx.measure(btn, 18.0, true);
+        let pw = (bw + 20.0).max(36.0);
+        gfx.pill(x - pw, y - 1.0, pw, 36.0, rgba(255, 255, 255, 235));
+        let key = match orig {
+            "A" => Some(Keycode::Return),
+            "B" => Some(Keycode::Backspace),
+            "Y" => Some(Keycode::P),
+            "X" => Some(Keycode::N),
+            "Esc" | "Menu" => Some(Keycode::Escape),
+            "Start" => Some(Keycode::F1),
+            "View" => Some(Keycode::V),
+            _ => None,
+        };
+        if let Some(k) = key {
+            let (lw2, _) = gfx.measure(label, 24.0, false);
+            gfx.hit(x - pw - 6.0, y - 8.0, pw + lw2 + 26.0, 50.0, Hit::Key(k));
+        }
+        gfx.text(btn, 18.0, true, x - pw / 2.0, y + 4.0, rgba(12, 14, 20, 255), Align::Center);
+        x -= pw + 40.0;
+    }
+}
+
+// ---- app -------------------------------------------------------------------
+
+enum Mode {
+    Library,
+    Playing(Box<Session>),
+    External {
+        child: Child,
+        idx: usize,
+        started: Instant,
+        /// Lantern's hook is in the game (mkxp-z): speed, pause and live route info work.
+        hooked: bool,
+        /// Lantern's menu over the game: Some(selected item).
+        overlay: Option<usize>,
+        speed: u32,
+        /// The game's menu-key counter last seen (F10 in a hooked game opens the menu).
+        menu_seen: u32,
+        checked: Instant,
+    },
+    Bank(Box<bank_ui::BankView>),
+    Add(Box<add_ui::AddView>),
+    Settings(Box<settings_ui::SettingsView>),
+    Controls(Box<controls_ui::ControlsView>),
+    Saves(Box<saves_ui::SavesView>),
+}
+
+struct App {
+    gfx: Gfx,
+    lib: Library,
+    stats: Stats,
+    arts: Vec<Art>,
+    sel: usize,
+    prev_sel: usize,
+    fade: f32,
+    zoom: Vec<f32>,
+    /// Console shelves: (heading, game indices), in shelf order.
+    rows: Vec<(&'static str, Vec<usize>)>,
+    row: usize,
+    /// Selected column in each shelf (each shelf remembers its own place).
+    cols: Vec<usize>,
+    row_scroll: f32,
+    col_scroll: Vec<f32>,
+    toast: Option<(String, Instant)>,
+    /// A longer message that stays on screen until dismissed (A / B / Esc).
+    notice: Option<String>,
+    quit_confirm: bool,
+    /// Artwork changed while playing; reload when back in the library.
+    art_dirty: bool,
+    /// Automatic setup running in the background (decrypting new games…).
+    auto_rx: Option<std::sync::mpsc::Receiver<auto::Msg>>,
+    auto_checked: Instant,
+    /// Save profile chosen on the library for each game (else its favorite).
+    profile: std::collections::HashMap<String, String>,
+}
+
+impl App {
+    fn build_rows(&mut self) {
+        // Shelves by kind; inside each, by console (newest first) then title A–Z.
+        let mut rows: Vec<(u8, &'static str, Vec<usize>)> = Vec::new();
+        for (i, g) in self.lib.games.iter().enumerate() {
+            let (order, name) = match game_kind(g) {
+                "official" => (0, "Official Games"),
+                "hack" => (1, "ROM Hacks"),
+                _ => (2, "Fan Games"),
+            };
+            match rows.iter_mut().find(|r| r.0 == order) {
+                Some(r) => r.2.push(i),
+                None => rows.push((order, name, vec![i])),
+            }
+        }
+        rows.sort_by_key(|r| r.0);
+        let games = &self.lib.games;
+        let sort_title = |t: &str| t.trim_start_matches("Pokémon ").trim_start_matches("Pokemon ").to_lowercase();
+        for r in &mut rows {
+            r.2.sort_by(|&a, &b| {
+                shelf(&games[a].system)
+                    .0
+                    .cmp(&shelf(&games[b].system).0)
+                    .then_with(|| sort_title(&games[a].title).cmp(&sort_title(&games[b].title)))
+            });
+        }
+        self.rows = rows.into_iter().map(|r| (r.1, r.2)).collect();
+        self.cols = vec![0; self.rows.len()];
+        self.col_scroll = vec![0.0; self.rows.len()];
+        self.row = 0;
+        self.sync_sel();
+        self.prev_sel = self.sel;
+        self.fade = 1.0;
+    }
+
+    /// Point the cursor at game `i` and jump the scroll there.
+    fn select_game(&mut self, i: usize) {
+        for (r, (_, games)) in self.rows.iter().enumerate() {
+            if let Some(c) = games.iter().position(|&g| g == i) {
+                self.row = r;
+                self.cols[r] = c;
+                self.col_scroll[r] = c as f32;
+                self.row_scroll = r as f32;
+            }
+        }
+        self.sync_sel();
+        self.prev_sel = self.sel;
+        self.fade = 1.0;
+    }
+
+    fn sync_sel(&mut self) {
+        if let Some((_, games)) = self.rows.get(self.row) {
+            let new = games[self.cols[self.row].min(games.len() - 1)];
+            if new != self.sel {
+                self.prev_sel = self.sel;
+                self.sel = new;
+                self.fade = 0.0;
+                self.quit_confirm = false;
+            }
+        }
+    }
+
+    /// Re-reads library.toml and art.toml (after Add Game / artwork changes).
+    fn reload(&mut self, select: Option<&str>) {
+        match Library::load() {
+            Ok(mut lib) => {
+                let fetched = art::load_art_file();
+                for g in &mut lib.games {
+                    if let Some(a) = fetched.get(&g.title) {
+                        g.cover = g.cover.take().or_else(|| a.cover.clone());
+                        g.hero = g.hero.take().or_else(|| a.hero.clone());
+                        g.logo = g.logo.take().or_else(|| a.logo.clone());
+                    }
+                }
+                self.lib = lib;
+            }
+            Err(e) => {
+                self.toast(format!("Couldn't reload the library: {e}"));
+                return;
+            }
+        }
+        for a in self.arts.drain(..) {
+            for t in [a.card, a.backdrop, a.hero, a.logo].into_iter().flatten() {
+                unsafe { t.destroy() };
+            }
+        }
+        self.arts = self.lib.games.iter().map(|g| load_art(&self.gfx, g)).collect();
+        self.zoom.clear();
+        self.build_rows();
+        let target = select
+            .and_then(|t| self.lib.games.iter().position(|g| g.title == t))
+            .or_else(|| self.lib.games.iter().position(|g| Some(g.title.as_str()) == select));
+        if let Some(i) = target {
+            self.select_game(i);
+        } else if self.sel >= self.lib.games.len() && !self.lib.games.is_empty() {
+            // The selected game was removed.
+            self.select_game(self.lib.games.len() - 1);
+        }
+    }
+
+    fn profile_of(&self, g: &Game) -> String {
+        let list = profiles::list(g);
+        match self.profile.get(&g.title) {
+            Some(p) if list.contains(p) => p.clone(),
+            _ => profiles::favorite(g),
+        }
+    }
+
+    fn cycle_profile(&mut self, forward: bool) {
+        let Some(g) = self.lib.games.get(self.sel).cloned() else { return };
+        if !profiles::supported(&g) {
+            return;
+        }
+        let list = profiles::list(&g);
+        if list.len() < 2 {
+            self.toast("This game has one save. Make more in Saves (View button / V)");
+            return;
+        }
+        let cur = self.profile_of(&g);
+        let i = list.iter().position(|p| *p == cur).unwrap_or(0);
+        let n = list.len();
+        let j = if forward { (i + 1) % n } else { (i + n - 1) % n };
+        self.profile.insert(g.title.clone(), list[j].clone());
+    }
+
+    /// Mouse click on a card: select it without jumping the scroll.
+    fn click_game(&mut self, i: usize) {
+        for (r, (_, games)) in self.rows.iter().enumerate() {
+            if let Some(c) = games.iter().position(|&g| g == i) {
+                self.row = r;
+                self.cols[r] = c;
+            }
+        }
+        self.sync_sel();
+    }
+
+    fn navigate(&mut self, nav: Nav) {
+        if self.rows.is_empty() {
+            return;
+        }
+        let len = self.rows[self.row].1.len();
+        match nav {
+            Nav::Left if self.cols[self.row] > 0 => self.cols[self.row] -= 1,
+            Nav::Right if self.cols[self.row] + 1 < len => self.cols[self.row] += 1,
+            Nav::Up if self.row > 0 => self.row -= 1,
+            Nav::Down if self.row + 1 < self.rows.len() => self.row += 1,
+            _ => return,
+        }
+        self.sync_sel();
+    }
+
+    fn toast(&mut self, msg: impl Into<String>) {
+        self.toast = Some((msg.into(), Instant::now()));
+    }
+
+    fn draw_notice(&mut self) {
+        let Some(msg) = self.notice.clone() else { return };
+        let lw = self.gfx.lw();
+        self.gfx.fill(0.0, 0.0, lw, 1080.0, rgba(0, 0, 0, 170));
+        let w = 1100.0f32.min(lw - 160.0);
+        let lines: Vec<String> = msg.split('\n').flat_map(|p| wrap(&mut self.gfx, p, 22.0, w - 80.0)).collect();
+        let h = lines.len() as f32 * 32.0 + 150.0;
+        let (x, y) = ((lw - w) / 2.0, (1080.0 - h) / 2.0);
+        rounded_rect(&mut self.gfx, x, y, w, h, 22.0, settings::with_alpha(settings::theme().panel, 250));
+        for (i, l) in lines.iter().enumerate() {
+            self.gfx.text(l, 22.0, false, x + 40.0, y + 40.0 + i as f32 * 32.0, rgba(255, 255, 255, 225), Align::Left);
+        }
+        self.gfx.text("Press A to close", 20.0, true, x + w - 40.0, y + h - 56.0, settings::with_alpha(settings::theme().accent, 255), Align::Right);
+    }
+
+    fn draw_toast(&mut self) {
+        let Some((msg, at)) = &self.toast else { return };
+        let age = at.elapsed().as_secs_f32();
+        if age > 3.0 {
+            self.toast = None;
+            return;
+        }
+        let a = ((3.0 - age) * 4.0).clamp(0.0, 1.0);
+        let msg = msg.clone();
+        let (tw, _) = self.gfx.measure(&msg, 26.0, true);
+        let cx = self.gfx.lw() / 2.0;
+        self.gfx.pill(cx - tw / 2.0 - 32.0, 60.0, tw + 64.0, 60.0, rgba(255, 255, 255, (a * 240.0) as u8));
+        self.gfx.text(&msg, 26.0, true, cx, 70.0, rgba(12, 14, 20, (a * 255.0) as u8), Align::Center);
+    }
+
+    fn draw_library(&mut self, dt: f32) {
+        let n = self.lib.games.len();
+        let gfx = &mut self.gfx;
+        let lw = gfx.lw();
+        gfx.canvas.set_draw_color(settings::theme().bg);
+        gfx.canvas.clear();
+
+        self.fade = (self.fade + dt * 4.0).min(1.0);
+        let ease = |v: &mut f32, target: f32, speed: f32| *v += (target - *v) * (1.0 - (-dt * speed).exp());
+        ease(&mut self.row_scroll, self.row as f32, 12.0);
+        for (r, c) in self.cols.iter().enumerate() {
+            ease(&mut self.col_scroll[r], *c as f32, 14.0);
+        }
+
+        // Backdrop, crossfading from the previous selection.
+        let layers = [(self.prev_sel, 1.0 - self.fade), (self.sel, self.fade)];
+        for (i, a) in layers {
+            if a <= 0.01 || i >= n {
+                continue;
+            }
+            let art = &mut self.arts[i];
+            let al = (a * 255.0) as u8;
+            if let Some(t) = &mut art.backdrop {
+                gfx.image_cover(t, 0.0, 0.0, lw, 1080.0, al);
+            }
+            if let Some(t) = &mut art.hero {
+                let q = t.query();
+                let h = lw * q.height as f32 / q.width as f32;
+                t.set_alpha_mod(al);
+                let _ = gfx.canvas.copy(t, None, gfx.r(0.0, 0.0, lw, h));
+            }
+        }
+        gfx.grad_h(0.0, 0.0, lw * 0.7, 1080.0, settings::theme().shade, 225, 0);
+        gfx.grad_v(0.0, 300.0, lw, 300.0, settings::theme().shade, 0, 235);
+        gfx.fill(0.0, 590.0, lw, 490.0, settings::with_alpha(settings::theme().shade, 235));
+
+        // Top bar.
+        gfx.text("L A N T E R N", 20.0, true, MARGIN, 58.0, rgba(255, 255, 255, 170), Align::Left);
+        let clock = chrono::Local::now().format("%-I:%M %p").to_string();
+        gfx.text(&clock, 24.0, true, lw - MARGIN, 54.0, WHITE, Align::Right);
+
+        if n == 0 {
+            gfx.text("No games yet", 60.0, true, MARGIN, 300.0, WHITE, Align::Left);
+            gfx.text(
+                &format!("Add games to {}", Library::path().display()),
+                26.0,
+                false,
+                MARGIN,
+                390.0,
+                rgba(255, 255, 255, 180),
+                Align::Left,
+            );
+            return;
+        }
+
+        // Title block for the selected game.
+        let g = &self.lib.games[self.sel];
+        let slide = (1.0 - self.fade) * 24.0;
+        let ta = (self.fade * 255.0) as u8;
+        let bottom = 338.0;
+        if let Some(logo) = &mut self.arts[self.sel].logo {
+            gfx.image_fit(logo, MARGIN + slide, 110.0, 560.0, 200.0, ta);
+        } else {
+            let lines = wrap(gfx, &g.title, 64.0, 1000.0);
+            let lh = 76.0;
+            let top = 316.0 - lines.len() as f32 * lh;
+            for (i, l) in lines.iter().enumerate() {
+                gfx.text(l, 64.0, true, MARGIN + slide, top + i as f32 * lh, rgba(255, 255, 255, ta), Align::Left);
+            }
+        }
+        let label = system_label(&g.system);
+        let (bw, _) = gfx.measure(label, 17.0, true);
+        let ac = accent(&g.system);
+        gfx.pill(MARGIN + slide, bottom, bw + 36.0, 34.0, rgba(ac.r, ac.g, ac.b, ta));
+        gfx.text(label, 17.0, true, MARGIN + 18.0 + slide, bottom + 5.0, rgba(255, 255, 255, ta), Align::Left);
+        let key = g.title.clone();
+        let info = match self.stats.games.get(&key) {
+            Some(st) if st.seconds > 0 => {
+                format!("{}  ·  Last played {}", fmt_dur(st.seconds), fmt_ago(st.last_played))
+            }
+            _ => "Not played yet".into(),
+        };
+        let info = match &g.subtitle {
+            Some(s) => format!("{s}  ·  {info}"),
+            None => info,
+        };
+        gfx.text(&info, 24.0, false, MARGIN + bw + 60.0 + slide, bottom + 2.0, rgba(255, 255, 255, (ta as f32 * 0.8) as u8), Align::Left);
+        let g = self.lib.games[self.sel].clone();
+        if profiles::supported(&g) {
+            let list = profiles::list(&g);
+            if list.len() > 1 {
+                let cur = match self.profile.get(&g.title) {
+                    Some(p) if list.contains(p) => p.clone(),
+                    _ => profiles::favorite(&g),
+                };
+                let fav = profiles::favorite(&g);
+                let pos = list.iter().position(|p| *p == cur).unwrap_or(0) + 1;
+                let label = format!("Save: {}{}   ·   {} of {}   ·   LB / RB to switch", if cur == fav { "★ " } else { "" }, cur, pos, list.len());
+                let w = gfx.text(&label, 20.0, true, MARGIN + slide, bottom + 44.0, rgba(255, 255, 255, ta), Align::Left);
+                gfx.hit(MARGIN + slide - 6.0, bottom + 38.0, w + 12.0, 34.0, Hit::Key(Keycode::RightBracket));
+            }
+        }
+
+        // Console shelves, stacked; the focused one sits at ROW_TOP.
+        self.zoom.resize(n, 1.0);
+        for (r, (name, games)) in self.rows.iter().enumerate() {
+            let rel = r as f32 - self.row_scroll;
+            let y = ROW_TOP + rel * ROW_PITCH;
+            if y > 1080.0 || y < ROW_TOP - ROW_PITCH {
+                continue;
+            }
+            // Shelves scrolling up past the top fade out; the focused one is brightest.
+            let row_alpha = if rel < 0.0 { (1.0 + rel * 1.6).max(0.0) } else { 1.0 };
+            let focus = r == self.row;
+            let dim = if focus { 1.0 } else { 0.5 };
+            let ha = (row_alpha * if focus { 255.0 } else { 150.0 }) as u8;
+            let heading = name.to_uppercase();
+            let hw = gfx.text(&heading, 22.0, true, MARGIN, y, rgba(255, 255, 255, ha), Align::Left);
+            gfx.text(&games.len().to_string(), 22.0, false, MARGIN + hw + 14.0, y, rgba(255, 255, 255, ha / 2), Align::Left);
+            let y0 = y + 48.0;
+            for (c, &i) in games.iter().enumerate() {
+                let x = MARGIN + (c as f32 - self.col_scroll[r]) * (CARD_W + CARD_GAP);
+                if x > lw + 50.0 || x + CARD_W < -400.0 {
+                    continue;
+                }
+                let target = if i == self.sel && focus { 1.1 } else { 1.0 };
+                self.zoom[i] += (target - self.zoom[i]) * (1.0 - (-dt * 16.0).exp());
+                let z = self.zoom[i];
+                let (w, h) = (CARD_W * z, CARD_H * z);
+                let (cx, cy) = (x, y0 + (CARD_H - h) / 2.0);
+                // Cards scrolled off to the left fade out.
+                let left = self.col_scroll[r] - c as f32;
+                let fade_left = if left > 0.5 { (1.0 - (left - 0.5)).max(0.0) } else { 1.0 };
+                let a = (fade_left * row_alpha * dim * 255.0) as u8;
+                if a == 0 {
+                    continue;
+                }
+                gfx.hit(cx, cy, w, h, Hit::Card(i));
+                if i == self.sel && focus {
+                    let pad = 5.0;
+                    rounded_rect(gfx, cx - pad, cy - pad, w + pad * 2.0, h + pad * 2.0, 17.0, rgba(255, 255, 255, (a as f32 * 0.92) as u8));
+                }
+                let game = &self.lib.games[i];
+                match &mut self.arts[i].card {
+                    Some(t) => {
+                        t.set_alpha_mod(a);
+                        let _ = gfx.canvas.copy(t, None, gfx.r(cx, cy, w, h));
+                    }
+                    None => {
+                        let c = accent(&game.system);
+                        rounded_rect(gfx, cx, cy, w, h, 12.0, rgba(c.r / 2, c.g / 2, c.b / 2, a));
+                        gfx.grad_v(cx, cy, w, h, rgba(c.r, c.g, c.b, a), 255, 40);
+                        let lines = wrap(gfx, &game.title, 25.0 * z, w - 32.0);
+                        for (li, l) in lines.iter().enumerate() {
+                            gfx.text(l, 25.0 * z, true, cx + 16.0, cy + 20.0 + li as f32 * 32.0 * z, rgba(255, 255, 255, a), Align::Left);
+                        }
+                    }
+                }
+            }
+        }
+        // Keep the hint bar readable over shelves underneath.
+        gfx.grad_v(0.0, 880.0, lw, 120.0, settings::theme().shade, 0, 245);
+        gfx.fill(0.0, 998.0, lw, 82.0, settings::with_alpha(settings::theme().shade, 245));
+
+        let xbox = controls::by_letter(&self.lib.button_layout, controls::pad_family());
+        if self.quit_confirm {
+            hints(gfx, &[("A", "Quit Lantern"), ("B", "Stay")], xbox);
+        } else {
+            hints(gfx, &[("A", "Play"), ("X", "Add game"), ("Y", "Poké Bank"), ("View", "Saves"), ("Start", "Settings"), ("Esc", "Quit")], xbox);
+        }
+    }
+
+    fn launch(&mut self, audio: &sdl2::AudioSubsystem) -> Option<Mode> {
+        let idx = self.sel;
+        let game = self.lib.games.get(idx)?.clone();
+        match game.system.as_str() {
+            "wine" | "native" => {
+                let path = expand(&game.path);
+                if !path.exists() {
+                    self.toast(format!("Missing: {}", path.display()));
+                    return None;
+                }
+                let dir = path.parent().map(Path::to_path_buf).unwrap_or_else(|| ".".into());
+                let mut cmd = if game.system == "wine" {
+                    let prefix = expand(game.prefix.as_deref().unwrap_or(&self.lib.wine_prefix));
+                    if !prefix.join("drive_c").exists() {
+                        self.toast(format!("Wine prefix not found: {}", prefix.display()));
+                        return None;
+                    }
+                    // Launchers (Unreal's bootstrap exe, for one) can exit while the real game
+                    // keeps running, so wait for every process in the prefix to finish.
+                    let mut c = Command::new("sh");
+                    c.arg("-c")
+                        .arg("wine \"$1\"; wineserver -w")
+                        .arg("lantern-wine")
+                        .arg(&path)
+                        .env("WINEDEBUG", "-all")
+                        .env("WINEPREFIX", &prefix);
+                    c
+                } else {
+                    Command::new(&path)
+                };
+                cmd.current_dir(dir);
+                // RPG Maker / Essentials games on mkxp-z get Lantern's hook (speed, pause, routes).
+                let mut hooked = false;
+                if pchook::supported(&game) {
+                    match pchook::install(&game) {
+                        Ok(live) => {
+                            cmd.env("LANTERN_LIVE", live);
+                            hooked = true;
+                        }
+                        Err(e) => eprintln!("lantern: no hook for {}: {e}", game.title),
+                    }
+                }
+                match cmd.spawn() {
+                    Ok(child) => {
+                        self.gfx.canvas.window_mut().hide();
+                        Some(Mode::External { child, idx, started: Instant::now(), hooked, overlay: None, speed: 1, menu_seen: 0, checked: Instant::now() })
+                    }
+                    Err(e) => {
+                        self.toast(format!("Could not start {}: {e}", game.title));
+                        None
+                    }
+                }
+            }
+            _ => match Session::start(&game, idx, &self.lib, audio, self.gfx.canvas.window(), &self.profile_of(&game)) {
+                Ok(s) => Some(Mode::Playing(Box::new(s))),
+                Err(e) => {
+                    eprintln!("lantern: {e}");
+                    if e.len() > 90 {
+                        self.notice = Some(e);
+                    } else {
+                        self.toast(e);
+                    }
+                    None
+                }
+            },
+        }
+    }
+}
+
+/// The controller's name for a hint's button ("A" = confirm, "B" = back, "X" / "Y" the
+/// left / top face buttons), or the hint as written when no controller is connected.
+fn hint_label(btn: &str, xbox: bool) -> String {
+    use controls::PadB;
+    if controls::pad_name().is_none() {
+        return btn.to_string();
+    }
+    let fam = controls::pad_family();
+    let b = match btn {
+        "A" => Some(if xbox { PadB::South } else { PadB::East }),
+        "B" => Some(if xbox { PadB::East } else { PadB::South }),
+        "X" => Some(PadB::West),
+        "Y" => Some(PadB::North),
+        "View" => Some(PadB::Back),
+        "Start" => Some(PadB::Start),
+        _ => None,
+    };
+    b.map(|b| b.label(fam).to_string()).unwrap_or_else(|| btn.to_string())
+}
+
+fn rounded_rect(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) {
+    gfx.circle(x + r, y + r, r, c);
+    gfx.circle(x + w - r, y + r, r, c);
+    gfx.circle(x + r, y + h - r, r, c);
+    gfx.circle(x + w - r, y + h - r, r, c);
+    gfx.fill(x + r, y, w - 2.0 * r, h, c);
+    gfx.fill(x, y + r, r + 1.0, h - 2.0 * r, c);
+    gfx.fill(x + w - r - 1.0, y + r, r + 1.0, h - 2.0 * r, c);
+}
+
+fn wrap(gfx: &mut Gfx, text: &str, px: f32, max_w: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    for word in text.split_whitespace() {
+        let trial = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+        if !cur.is_empty() && gfx.measure(&trial, px, true).0 > max_w {
+            lines.push(std::mem::replace(&mut cur, word.to_string()));
+        } else {
+            cur = trial;
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+fn fmt_dur(s: u64) -> String {
+    let (h, m) = (s / 3600, (s % 3600) / 60);
+    if h > 0 {
+        format!("{h}h {m}m played")
+    } else {
+        format!("{}m played", m.max(1))
+    }
+}
+
+fn fmt_ago(ts: i64) -> String {
+    let d = chrono::Local::now().timestamp() - ts;
+    match d {
+        d if d < 3600 => "just now".into(),
+        d if d < 86400 => format!("{}h ago", d / 3600),
+        d if d < 86400 * 2 => "yesterday".into(),
+        d => format!("{} days ago", d / 86400),
+    }
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("lantern: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn encrypted_dir() -> PathBuf {
+    config::home().join("Games/ROMs/3DS/encrypted (needs decrypting)")
+}
+
+/// "0004000000055D00 Pokemon X (CTR-P-EKJA) (v0.2.0) (W).legit" -> "Pokémon X"
+fn title_from_cia_name(stem: &str) -> String {
+    let s = stem.trim();
+    let s = match s.split_once(' ') {
+        Some((tid, rest)) if tid.len() == 16 && tid.chars().all(|c| c.is_ascii_hexdigit()) => rest,
+        _ => s,
+    };
+    let s = s.split(" (").next().unwrap_or(s).trim();
+    s.replacen("Pokemon", "Pokémon", 1)
+}
+
+/// `lantern --decrypt [FILES]` / `--decrypt-inspect [FILES]`.
+fn decrypt_cmd(files: &[String], inspect_only: bool) -> Result<(), String> {
+    let mut list: Vec<PathBuf> = files.iter().filter(|a| !a.starts_with("--")).map(PathBuf::from).collect();
+    if list.is_empty() {
+        let dir = encrypted_dir();
+        list = std::fs::read_dir(&dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().map(|x| x.eq_ignore_ascii_case("cia")).unwrap_or(false))
+            .collect();
+        list.sort();
+    }
+    if inspect_only {
+        for p in &list {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            match ctr3ds::Cia::open(p) {
+                Ok(c) => println!("{name}\n    {}", ctr3ds::describe(&c)),
+                Err(e) => println!("{name}\n    can't read: {e}"),
+            }
+        }
+        return Ok(());
+    }
+    let keys = ctr3ds::Keys::load()?;
+    let out_dir = config::home().join("Games/ROMs/3DS");
+    let (mut ok, mut failed) = (0, 0);
+    // Games before their updates, so updates land after the base title exists.
+    list.sort_by_key(|p| ctr3ds::Cia::open(p).map(|c| c.kind() != "game").unwrap_or(true));
+    for p in &list {
+        println!("{}", p.file_name().unwrap_or_default().to_string_lossy());
+        match ctr3ds::process(p, &out_dir, &keys) {
+            Ok((msg, game)) => {
+                ok += 1;
+                println!("  ✓ {msg}");
+                if let Some(cxi) = game {
+                    let stem = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                    let title = title_from_cia_name(&stem);
+                    if title.contains("Bank") {
+                        println!("  (not added to the library: Pokémon Bank only works online with Nintendo's servers)");
+                    } else {
+                        add_to_library(&title, "3ds", &cxi)?;
+                        println!("  added “{title}” to the library");
+                    }
+                }
+            }
+            Err(e) => {
+                failed += 1;
+                println!("  ✗ {e}");
+            }
+        }
+    }
+    println!("\n{ok} done, {failed} failed. Encrypted originals were left untouched.");
+    Ok(())
+}
+
+/// Appends a game to library.toml unless an entry already points at that file.
+fn add_to_library(title: &str, system: &str, path: &Path) -> Result<(), String> {
+    let p = Library::path();
+    let text = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
+    let shown = path.to_string_lossy().replacen(&config::home().to_string_lossy().into_owned(), "~", 1);
+    if text.contains(&format!("path = {shown:?}")) || text.contains(&format!("path = {:?}", path.to_string_lossy())) {
+        return Ok(());
+    }
+    let entry = format!("\n[[game]]\ntitle = {title:?}\nkind = \"official\"\nsystem = {system:?}\npath = {shown:?}\n");
+    config::write_atomic(&p, (text + &entry).as_bytes()).map_err(|e| e.to_string())
+}
+
+/// `lantern --doctor`: checks every game, core, patch and save, and says what's wrong.
+fn doctor(lib: &Library) -> Result<(), String> {
+    let mut problems = 0;
+    let reports = bank::scan(lib);
+    println!("{:<26} {:<9} {:<38} {}", "GAME", "STATUS", "DETAILS", "BANK");
+    for g in &lib.games {
+        let path = expand(&g.path);
+        let mut status = "ok";
+        let mut details = String::new();
+        if let (Some(b), Some(p)) = (&g.base, &g.patch) {
+            if !expand(b).exists() || !expand(p).exists() {
+                status = "PROBLEM";
+                details = "clean ROM or patch file missing".into();
+            } else if !path.exists() {
+                details = "not built yet (Lantern builds it at startup)".into();
+            }
+        }
+        if status == "ok" && details.is_empty() && !path.exists() {
+            status = "PROBLEM";
+            details = format!("file missing: {}", path.display());
+        }
+        if status == "ok" && details.is_empty() {
+            if let Some(core) = lib.cores.get(&g.system).or_else(|| if g.system == "gb" { lib.cores.get("gbc") } else { None }) {
+                if !expand(core).exists() {
+                    status = "PROBLEM";
+                    details = format!("{} core missing", system_label(&g.system));
+                }
+            }
+        }
+        if status == "ok" && details.is_empty() {
+            details = format!("{} · {}", game_kind(g), system_label(&g.system).to_lowercase());
+        }
+        if status != "ok" {
+            problems += 1;
+        }
+        let bank = reports
+            .iter()
+            .find(|r| r.title == g.title)
+            .map(|r| {
+                let dex = r.dex_max.map(|d| format!("dex ≤{d}")).unwrap_or_else(|| "dex ?".into());
+                let save = if !r.mons.is_empty() {
+                    format!("{} Pokémon{}", r.mons.len(), if r.writable { ", writable" } else { "" })
+                } else {
+                    r.note.clone().unwrap_or_default()
+                };
+                format!("{} · {dex} · {save}", r.engine)
+            })
+            .unwrap_or_default();
+        println!("{:<26} {:<9} {:<38} {}", g.title.replace("Pokémon ", ""), status, details, bank);
+    }
+    println!("\n{} problem{}. Saves read above were backed up to {}.", problems, if problems == 1 { "" } else { "s" }, bank::backup_root().display());
+    Ok(())
+}
+
+/// Builds ROM hacks whose output file doesn't exist yet (clean ROM + patch).
+fn build_missing(lib: &Library, verbose: bool) -> Result<(), String> {
+    for g in &lib.games {
+        let (Some(base), Some(p)) = (&g.base, &g.patch) else { continue };
+        let out = expand(&g.path);
+        if out.exists() {
+            if verbose {
+                println!("{}: already built", g.title);
+            }
+            continue;
+        }
+        println!("{}: building from {} + {} ...", g.title, base, p);
+        patch::build(&expand(base), &expand(p), &out, g.patch_checksum.unwrap_or(true))?;
+        println!("{}: built {}", g.title, out.display());
+    }
+    Ok(())
+}
+
+/// Lantern's menu over a PC game.
+fn pc_menu_items(hooked: bool) -> Vec<&'static str> {
+    if hooked { vec!["Resume", "Speed", "Quit game"] } else { vec!["Resume", "Quit game"] }
+}
+
+fn draw_pc_overlay(gfx: &mut Gfx, game: &Game, sel: usize, speed: u32, hooked: bool, st: Option<&pchook::LiveState>, xbox: bool) {
+    let th = settings::theme();
+    let lw = gfx.lw();
+    gfx.canvas.set_draw_color(th.bg);
+    gfx.canvas.clear();
+    gfx.grad_v(0.0, 0.0, lw, 420.0, settings::with_alpha(th.accent, 255), 60, 0);
+    gfx.text(if hooked { "PAUSED" } else { "LANTERN" }, 22.0, true, MARGIN, 120.0, rgba(255, 255, 255, 150), Align::Left);
+    gfx.text(&game.title, 52.0, true, MARGIN, 155.0, WHITE, Align::Left);
+    for (i, item) in pc_menu_items(hooked).iter().enumerate() {
+        let y = 290.0 + i as f32 * 62.0;
+        let label = match *item {
+            "Speed" => format!("Speed: {}", if speed <= 1 { "Normal".to_string() } else { format!("{speed}×") }),
+            other => other.to_string(),
+        };
+        if i == sel {
+            let (tw, _) = gfx.measure(&label, 30.0, true);
+            gfx.pill(MARGIN - 28.0, y - 8.0, tw + 56.0, 54.0, WHITE);
+            gfx.text(&label, 30.0, true, MARGIN, y, rgba(12, 14, 20, 255), Align::Left);
+        } else {
+            gfx.text(&label, 30.0, false, MARGIN, y, rgba(255, 255, 255, 200), Align::Left);
+        }
+    }
+    let note = match (hooked, pc_menu_items(hooked).get(sel).copied()) {
+        (_, Some("Resume")) => "Back to the game. The game is paused while this menu is open.".to_string(),
+        (_, Some("Speed")) => "Runs the game faster: Normal → 2× → 3× → 4× → 8×. It stays on until you change it here.".to_string(),
+        (_, Some("Quit game")) => "Closes the game. Anything since your last in-game save is lost.".to_string(),
+        _ => String::new(),
+    };
+    let note = if hooked {
+        note
+    } else {
+        format!("{note} This game doesn't run on mkxp-z, so Lantern can't pause it, speed it up or read its routes; this menu can still close it.")
+    };
+    for (k, l) in wrap(gfx, &note, 19.0, 640.0).iter().enumerate() {
+        gfx.text(l, 19.0, false, MARGIN, 520.0 + k as f32 * 27.0, rgba(255, 255, 255, 170), Align::Left);
+    }
+    // Route info from the game itself.
+    // Beside the menu on a wide window, under it on a narrow one.
+    let side = lw >= 1640.0;
+    let (x, top) = if side { (MARGIN + 760.0, 110.0) } else { (MARGIN + 10.0, 620.0) };
+    let w = lw - x - MARGIN + 40.0;
+    if hooked && w > 400.0 {
+        rounded_rect(gfx, x - 30.0, top, w, 970.0 - top, 20.0, settings::with_alpha(th.panel, 240));
+        let dim = rgba(255, 255, 255, 150);
+        let Some(st) = st.filter(|s| s.in_game) else {
+            gfx.text("ROUTE INFO", 16.0, true, x, top + 30.0, settings::with_alpha(th.accent, 255), Align::Left);
+            gfx.text("Route info appears once you're in the game world.", 22.0, false, x, top + 70.0, dim, Align::Left);
+            hints(gfx, &[("A", "Select"), ("B", "Resume")], xbox);
+            return;
+        };
+        gfx.text("YOU ARE HERE", 16.0, true, x, top + 30.0, settings::with_alpha(th.accent, 255), Align::Left);
+        gfx.text(if st.map.is_empty() { "Unknown map" } else { &st.map }, 34.0, true, x, top + 56.0, WHITE, Align::Left);
+        let mut y = top + 112.0;
+        let cw = (w - 60.0) / 3.0;
+        for (k, (name, lv, hp, max, shiny)) in st.party.iter().enumerate() {
+            let cx = x + (k % 3) as f32 * cw;
+            let cy = y + (k / 3) as f32 * 52.0;
+            let n = if *shiny { format!("★ {name}") } else { name.clone() };
+            gfx.text(&n, 19.0, true, cx, cy, WHITE, Align::Left);
+            gfx.text(&format!("Lv {lv}"), 16.0, false, cx + cw - 16.0, cy + 2.0, dim, Align::Right);
+            let f = if *max > 0 { (*hp as f32 / *max as f32).clamp(0.0, 1.0) } else { 0.0 };
+            gfx.fill(cx, cy + 28.0, cw - 16.0, 6.0, rgba(255, 255, 255, 40));
+            let c = if f > 0.5 { rgba(90, 210, 120, 255) } else if f > 0.2 { rgba(240, 200, 70, 255) } else { rgba(235, 80, 70, 255) };
+            gfx.fill(cx, cy + 28.0, (cw - 16.0) * f, 6.0, c);
+        }
+        y += ((st.party.len() + 2) / 3) as f32 * 52.0 + 16.0;
+        gfx.fill(x, y, w - 60.0, 1.0, rgba(255, 255, 255, 40));
+        y += 18.0;
+        if st.encs.is_empty() {
+            gfx.text("No wild Pokémon on this map.", 20.0, false, x, y, dim, Align::Left);
+        }
+        let mut last = String::new();
+        for (m, sp, lo, hi, ch) in &st.encs {
+            if y > 930.0 {
+                gfx.text("…", 20.0, true, x, y, dim, Align::Left);
+                break;
+            }
+            if *m != last {
+                gfx.text(&pchook::method_words(m).to_uppercase(), 15.0, true, x, y + 6.0, settings::with_alpha(th.accent, 230), Align::Left);
+                y += 32.0;
+                last = m.clone();
+            }
+            gfx.text(sp, 19.0, true, x, y, WHITE, Align::Left);
+            let lv = if lo == hi { format!("Lv {lo}") } else { format!("Lv {lo}–{hi}") };
+            gfx.text(&lv, 17.0, false, x + w - 200.0, y + 1.0, dim, Align::Right);
+            gfx.text(&format!("{ch}%"), 19.0, true, x + w - 90.0, y, WHITE, Align::Right);
+            y += 30.0;
+        }
+    }
+    hints(gfx, &[("A", "Select"), ("B", "Resume")], xbox);
+}
+
+/// Creates the window and its renderer.
+fn make_gfx(video: &sdl2::VideoSubsystem, windowed: bool) -> Result<Gfx, String> {
+    // An OpenGL renderer lets GPU-rendered cores (3DS) share the window.
+    sdl2::hint::set("SDL_RENDER_DRIVER", "opengl");
+    let mut wb = video.window("Lantern", 1600, 900);
+    wb.position_centered().resizable().opengl();
+    if !windowed {
+        wb.fullscreen_desktop();
+    }
+    let window = wb.build().map_err(|e| e.to_string())?;
+    let canvas = window
+        .into_canvas()
+        .accelerated()
+        .present_vsync()
+        .build()
+        .map_err(|e| e.to_string())?;
+    Gfx::new(canvas)
+}
+
+fn run() -> Result<(), String> {
+    let windowed = std::env::args().any(|a| a == "--windowed");
+    let mut lib = Library::load()?;
+    let args: Vec<String> = std::env::args().collect();
+    const FLAGS: [&str; 25] = [
+        "--detect", "--scan-art",
+        "--windowed", "--fetch-art", "--bank", "--bank-dump", "--analyze-save", "--import", "--rom", "--bank-selftest", "--bank-crosstest", "--pc-unhook", "--setup", "--gifts", "--send-gift", "--patch", "--build", "--doctor",
+        "--decrypt", "--decrypt-inspect", "--decrypt-help", "--decrypt-selftest", "--help", "-h", "--version",
+    ];
+    if let Some(bad) = args.iter().skip(1).find(|a| a.starts_with('-') && !FLAGS.contains(&a.as_str())) {
+        return Err(format!("unknown option {bad}. Options: {}", FLAGS.join(" ")));
+    }
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("lantern [--windowed]\n\nTools:\n  --doctor            check games, patches, cores, saves\n  --build             build ROM hacks from clean ROM + patch\n  --fetch-art         fill in missing artwork\n  --bank              list every Pokémon in every save\n  --analyze-save FILE work out any Pokémon save on its own (add --import to copy its Pokémon into the bank, --rom FILE for a hack's ROM)\n  --decrypt [FILES]   decrypt 3DS CIAs with your console's keys\n  --decrypt-inspect   show what each CIA is (no keys needed)\n  --decrypt-help      how to get the key files from your 3DS\n  --decrypt-selftest  check the decryptor with made-up keys");
+        return Ok(());
+    }
+    if let Some(i) = args.iter().position(|a| a == "--decrypt-selftest") {
+        let dir = args.get(i + 1).map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("lantern-ctr-selftest"));
+        ctr3ds::selftest(&dir)?;
+        println!("3DS decryption self-test passed (title key, CIA layer across chunks, exheader, ExeFS .code/icon, RomFS, hashes)");
+        return Ok(());
+    }
+    if let Some(i) = args.iter().position(|a| a == "--detect") {
+        for p in &args[i + 1..] {
+            match addgame::detect(Path::new(p), &lib) {
+                Ok(d) => println!(
+                    "{p}\n  → {:?} · “{}” · {} · {}\n    {}\n    goes to: {}{}",
+                    d.what,
+                    d.title,
+                    d.system,
+                    d.kind,
+                    d.summary,
+                    if d.src == d.dest { "(stays where it is) ".to_string() } else { String::new() },
+                    d.dest.display()
+                ),
+                Err(e) => println!("{p}\n  ✗ {e}"),
+            }
+        }
+        return Ok(());
+    }
+    if let Some(i) = args.iter().position(|a| a == "--scan-art") {
+        let t = args.get(i + 1).ok_or("--scan-art needs a game title")?;
+        let g = lib.games.iter().find(|g| &g.title == t).ok_or("no game with that title")?;
+        for c in addgame::scan_local_art(&expand(&g.path), &g.title, &g.system) {
+            println!("  {} · {}×{} {} · suggested {}", c.label, c.w, c.h, c.ext, c.role);
+        }
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--decrypt-help") {
+        print!("{}", ctr3ds::HELP);
+        return Ok(());
+    }
+    if let Some(i) = args.iter().position(|a| a == "--decrypt" || a == "--decrypt-inspect") {
+        return decrypt_cmd(&args[i + 1..], args[i] == "--decrypt-inspect");
+    }
+    if args.iter().any(|a| a == "--doctor") {
+        return doctor(&lib);
+    }
+    if args.iter().any(|a| a == "--build") {
+        return build_missing(&lib, true);
+    }
+    // lantern --patch PATCH (GAME TITLE | GAME FILE) [new|replace] [TITLE]
+    if let Some(i) = args.iter().position(|a| a == "--patch") {
+        let usage = "lantern --patch PATCH (\"Game title\" | game file) [new|replace] [new title]";
+        let mut patch = PathBuf::from(args.get(i + 1).ok_or(usage)?);
+        let target = args.get(i + 2).ok_or(usage)?;
+        let how = args.get(i + 3).map(|s| s.as_str()).unwrap_or("new");
+        let lib = Library::load()?;
+        let game = lib.games.iter().find(|g| g.title.eq_ignore_ascii_case(target)).cloned();
+        let base = match &game {
+            Some(g) => addgame::clean_rom_of(g),
+            None => PathBuf::from(target),
+        };
+        // A whole download (zip / 7z): unpack it and use the patch made for this game.
+        if patch.is_dir() && !addgame::is_patch_set(&patch) {
+            if let Some(set) = patchset::find(&patch) {
+                patch = set;
+            }
+        }
+        if matches!(patch.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(), Some("zip" | "7z")) {
+            let found = addgame::unpack_patches(&patch)?;
+            let fitting: Vec<&PathBuf> = found.iter().filter(|p| addgame::patch_fits(p, &base) == Some(true)).collect();
+            patch = match (found.len(), fitting.len()) {
+                (1, _) => found[0].clone(),
+                (_, 1) => fitting[0].clone(),
+                _ => {
+                    let list: Vec<String> = found.iter().map(|p| format!("  {}", p.display())).collect();
+                    return Err(format!("the download has several patches; pass one of them:\n{}", list.join("\n")));
+                }
+            };
+        }
+        let fits = addgame::patch_fits(&patch, &base);
+        println!("patch {} onto {}: {}", patch.display(), base.display(), match fits { Some(true) => "made for this file", Some(false) => "made for a different version", None => "can't be checked" });
+        let title = args.get(i + 4).cloned().or_else(|| patchset::display_name(&patch).filter(|_| addgame::is_patch_set(&patch))).unwrap_or_else(|| addgame::clean_title(&patch.file_stem().unwrap_or_default().to_string_lossy()));
+        let msg = match (how, &game) {
+            ("replace", Some(g)) => addgame::patch_replace_game(&patch, &g.title, &lib)?,
+            ("replace", None) => format!("added as {}", addgame::patch_replace_file(&patch, &base, &title, &lib)?),
+            _ => format!("added as {}", addgame::patch_as_new(&patch, &base, &title, &lib)?),
+        };
+        println!("{msg}");
+        return Ok(());
+    }
+    if let Some(i) = args.iter().position(|a| a == "--gifts" || a == "--send-gift") {
+        let name = args.get(i + 1).ok_or("give a game title, e.g. --gifts \"Pokémon Black\"")?;
+        let g = lib.games.iter().find(|g| g.title.eq_ignore_ascii_case(name)).ok_or(format!("no game called {name}"))?;
+        let list = gifts::list(g);
+        if args[i] == "--gifts" {
+            let waiting = gifts::waiting(g);
+            for x in &list {
+                println!("{}{} — {}{}", if x.special { "★ " } else { "  " }, x.title, x.what, if waiting.contains(&x.card_id) { "  [waiting]" } else { "" });
+            }
+            println!("{} cards", list.len());
+            return Ok(());
+        }
+        let want = args.get(i + 2).ok_or("give part of the card's title")?.to_lowercase();
+        let gift = list.iter().find(|x| x.title.to_lowercase().contains(&want)).ok_or("no card with that title for this game")?;
+        println!("{}", gifts::send(g, gift)?);
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--setup") {
+        for g in &lib.games {
+            println!("{}\n   {}", g.title, auto::describe(g).join("\n   "));
+        }
+        let waiting = auto::pending(&lib);
+        println!("\nWaiting for automatic setup: {}", if waiting.is_empty() { "nothing".to_string() } else { waiting.iter().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect::<Vec<_>>().join(", ") });
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--pc-unhook") {
+        let lib = Library::load()?;
+        let done = pchook::uninstall_all(&lib.games);
+        println!("{}", if done.is_empty() { "No PC games had Lantern's hook.".to_string() } else { format!("Removed Lantern's hook from: {}", done.join(", ")) });
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--bank-crosstest") {
+        let lib = Library::load()?;
+        return bank::ops::cross_selftest(&lib).map(|_| println!("cross-generation transfers: all checks passed"));
+    }
+    if args.iter().any(|a| a == "--bank-selftest") {
+        return bank::ops::selftest(&lib);
+    }
+    if args.iter().any(|a| a == "--bank") {
+        bank::print(&lib);
+        return Ok(());
+    }
+    if let Some(i) = args.iter().position(|a| a == "--analyze-save") {
+        let file = args.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("--analyze-save needs a save file")?;
+        let rom = args.iter().position(|a| a == "--rom").and_then(|r| args.get(r + 1)).map(String::as_str);
+        return bank::analyze::run_cli(file, rom, args.iter().any(|a| a == "--import"));
+    }
+    if let Some(i) = args.iter().position(|a| a == "--bank-dump") {
+        let depth = args.get(i + 2).and_then(|d| d.parse().ok()).unwrap_or(3);
+        return bank::dump(args.get(i + 1).ok_or("--bank-dump needs a file")?, depth);
+    }
+    if std::env::args().any(|a| a == "--fetch-art") {
+        return art::fetch(&lib);
+    }
+    // Fill art the library file leaves empty from what --fetch-art found.
+    let fetched = art::load_art_file();
+    for g in &mut lib.games {
+        if let Some(a) = fetched.get(&g.title) {
+            g.cover = g.cover.take().or_else(|| a.cover.clone());
+            g.hero = g.hero.take().or_else(|| a.hero.clone());
+            g.logo = g.logo.take().or_else(|| a.logo.clone());
+        }
+    }
+
+    // Keep reading the controller while a PC game has the focus, so Guide can open
+    // Lantern's menu over it.
+    sdl2::hint::set("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
+    // Report face buttons by position (bottom = A in SDL's terms) on every pad, including
+    // Nintendo ones, so Lantern's layouts mean the same thing on any controller.
+    sdl2::hint::set("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0");
+    let sdl = sdl2::init()?;
+    let video = sdl.video()?;
+    let audio = sdl.audio()?;
+    let gc = sdl.game_controller()?;
+    // Compile any ROM hacks that aren't built yet (clean ROM + patch).
+    if let Err(e) = build_missing(&lib, false) {
+        eprintln!("lantern: couldn't build a ROM hack: {e}");
+    }
+    let mut gfx = make_gfx(&video, windowed)?;
+    sdl.mouse().show_cursor(false);
+
+    // Show something while artwork loads.
+    gfx.canvas.set_draw_color(settings::theme().bg);
+    gfx.canvas.clear();
+    gfx.canvas.present();
+
+    if std::env::var_os("LANTERN_GLTEST").is_some() {
+        let hw = retro::HwRequest { context_type: 3, major: 4, minor: 3, depth: true, stencil: true, bottom_left: true, reset: None, destroy: None };
+        let st = GlState::create(gfx.canvas.window(), hw, 1200, 1440)?;
+        let mut px = [0u8; 4];
+        unsafe {
+            gl::BindFramebuffer(gl::FRAMEBUFFER, st.fbo);
+            gl::ClearColor(0.2, 0.4, 0.6, 1.0);
+            gl::Clear(gl::COLOR_BUFFER_BIT);
+            gl::ReadPixels(5, 5, 1, 1, gl::RGBA, gl::UNSIGNED_BYTE, px.as_mut_ptr() as *mut _);
+            gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+            let v = std::ffi::CStr::from_ptr(gl::GetString(gl::VERSION) as *const _);
+            eprintln!("lantern: GL test {:?} read back {:?}", v, px);
+        }
+        drop(st);
+    }
+    let arts = lib.games.iter().map(|g| load_art(&gfx, g)).collect();
+    let mut app = App {
+        gfx,
+        stats: Stats::load(),
+        arts,
+        sel: 0,
+        prev_sel: 0,
+        fade: 1.0,
+        zoom: Vec::new(),
+        rows: Vec::new(),
+        row: 0,
+        cols: Vec::new(),
+        row_scroll: 0.0,
+        col_scroll: Vec::new(),
+        toast: None,
+        notice: None,
+        quit_confirm: false,
+        art_dirty: false,
+        auto_rx: None,
+        auto_checked: Instant::now() - Duration::from_secs(120), // check right away
+        profile: std::collections::HashMap::new(),
+        lib,
+    };
+    app.build_rows();
+    // Start on the most recently played game.
+    if let Some((i, _)) = app
+        .lib
+        .games
+        .iter()
+        .enumerate()
+        .filter_map(|(i, g)| app.stats.games.get(&g.title).map(|s| (i, s.last_played)))
+        .max_by_key(|x| x.1)
+    {
+        app.select_game(i);
+    }
+
+    let mut pads = Pads { list: Vec::new(), stick_x: 0, stick_y: 0 };
+    let (mut cursor_on, mut cursor_t) = (false, Instant::now());
+    let (mut repeat_key, mut repeat_at): (Option<Keycode>, Instant) = (None, Instant::now());
+    // Test hook: LANTERN_TEST_INPUT="1.0:N;1.5:Return;2.0:click 400,300;2.5:wheel -1"
+    let mut test_input: Vec<(f32, String)> = std::env::var("LANTERN_TEST_INPUT")
+        .map(|s| s.split(';').filter_map(|e| e.split_once(':').map(|(t, k)| (t.parse().unwrap_or(0.0), k.to_string()))).collect())
+        .unwrap_or_default();
+    let mut events = sdl.event_pump()?;
+    let mut mode = Mode::Library;
+    let mut last = Instant::now();
+    let mut xbox;
+    // Test hook: LANTERN_SHOT=out.png [LANTERN_SHOT_GAME=i] [LANTERN_SHOT_FRAMES=n]
+    let shot = std::env::var("LANTERN_SHOT").ok();
+    let shot_secs: f32 = std::env::var("LANTERN_SHOT_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(1.5);
+    let t0 = Instant::now();
+    if let Some(i) = std::env::var("LANTERN_SHOT_GAME").ok().and_then(|v| v.parse::<usize>().ok()) {
+        app.select_game(i);
+        if let Ok(spec) = std::env::var("LANTERN_SHOT_BANK") {
+            // "game,row": which list entry and Pokémon row to show selected.
+            let mut view = bank_ui::BankView::new(bank::scan(&app.lib), app.lib.clone());
+            let mut it = spec.split(',').filter_map(|v| v.parse::<usize>().ok());
+            let (g, r) = (it.next().unwrap_or(0), it.next().unwrap_or(0));
+            for _ in 0..g { view.nav(false, true, false, false, false); }
+            if r > 0 || std::env::var("LANTERN_SHOT_BANK_RIGHT").is_ok() {
+                view.nav(false, false, false, true, false);
+                for _ in 0..r { view.nav(false, true, false, false, false); }
+            }
+            if let Ok(n) = std::env::var("LANTERN_SHOT_BANK_MENU").map(|v| v.parse::<usize>().unwrap_or(0)) {
+                view.accept();
+                for _ in 0..n { view.nav(false, true, false, false, false); }
+                if std::env::var("LANTERN_SHOT_BANK_CONFIRM").is_ok() { view.accept(); }
+            }
+            mode = Mode::Bank(Box::new(view));
+        }
+        if let Ok(p) = std::env::var("LANTERN_TEST_ADD") {
+            let mut v = add_ui::AddView::new(app.lib.clone(), None);
+            v.test_detect(PathBuf::from(p));
+            mode = Mode::Add(Box::new(v));
+        }
+        // Test hook: LANTERN_TEST_IMPORT=1 opens Settings → Import console files.
+        if std::env::var_os("LANTERN_TEST_IMPORT").is_some() {
+            mode = Mode::Add(Box::new(add_ui::AddView::import_system_files(app.lib.clone())));
+        }
+        // Test hook: LANTERN_TEST_BROWSE=<folder> [LANTERN_TEST_PATCH=1] opens the explorer.
+        if let Ok(p) = std::env::var("LANTERN_TEST_BROWSE") {
+            let mut v = add_ui::AddView::new(app.lib.clone(), None);
+            v.test_browse(PathBuf::from(p), std::env::var_os("LANTERN_TEST_PATCH").is_some());
+            mode = Mode::Add(Box::new(v));
+        }
+        if std::env::var("LANTERN_SHOT_PLAY").is_ok() {
+            if let Some(m) = app.launch(&audio) {
+                mode = m;
+            }
+        }
+    }
+
+    let debug = std::env::var_os("LANTERN_DEBUG").is_some();
+    let (mut fps_frames, mut fps_t) = (0u32, Instant::now());
+    // Test hook: LANTERN_TEST_EXT="cmd" runs it as an external game 3 s in; quits at 15 s.
+    let mut test_ext = std::env::var("LANTERN_TEST_EXT").ok();
+
+    'main: loop {
+        xbox = controls::by_letter(&app.lib.button_layout, controls::pad_family());
+        if debug {
+            fps_frames += 1;
+            if fps_t.elapsed() >= Duration::from_secs(1) {
+                eprintln!("lantern: {} fps ({})", fps_frames, match mode { Mode::Library => "library", Mode::Playing(_) => "playing", Mode::External { .. } => "external", Mode::Bank(_) => "bank", Mode::Add(_) => "add", Mode::Settings(_) => "settings", Mode::Controls(_) => "controls", Mode::Saves(_) => "saves" });
+                fps_frames = 0;
+                fps_t = Instant::now();
+            }
+        }
+        if t0.elapsed() > Duration::from_secs(3) && matches!(mode, Mode::Library) {
+            if let Some(cmd) = test_ext.take() {
+                if let Ok(child) = Command::new("sh").arg("-c").arg(&cmd).spawn() {
+                    app.gfx.canvas.window_mut().hide();
+                    mode = Mode::External { child, idx: app.sel, started: Instant::now(), hooked: false, overlay: None, speed: 1, menu_seen: 0, checked: Instant::now() };
+                }
+            }
+        }
+        if std::env::var_os("LANTERN_TEST_EXT").is_some() && t0.elapsed() > Duration::from_secs(15) {
+            break 'main;
+        }
+        let now = Instant::now();
+        let dt = (now - last).as_secs_f32().min(0.1);
+        last = now;
+
+        // External game: wait for it, then come back.
+        if let Mode::External { child, idx, started, hooked, overlay, speed, menu_seen, checked } = &mut mode {
+            let game = app.lib.games[*idx].clone();
+            let mut open = false;
+            let mut navs = Vec::new();
+            for ev in events.poll_iter() {
+                match &ev {
+                    Event::Quit { .. } => break 'main,
+                    Event::ControllerDeviceAdded { which, .. } => {
+                        if let Ok(c) = gc.open(*which) {
+                            controls::note_pad(&c);
+                            pads.list.push(c);
+                        }
+                    }
+                    _ => {}
+                }
+                let n = nav_from_event(&ev, &mut pads, xbox);
+                if overlay.is_none() {
+                    // Guide (or Back + Start) on the controller opens Lantern's menu over the game.
+                    open |= n == Some(Nav::Menu);
+                } else if let Some(n) = n {
+                    navs.push(n);
+                }
+            }
+            if let Ok(t) = std::env::var("LANTERN_TEST_OVERLAY_AT") {
+                if overlay.is_none() && started.elapsed().as_secs_f32() >= t.parse::<f32>().unwrap_or(f32::MAX) {
+                    std::env::remove_var("LANTERN_TEST_OVERLAY_AT");
+                    open = true;
+                }
+            }
+            // F10 inside a hooked game asks for the menu too.
+            if *hooked && overlay.is_none() && checked.elapsed() > Duration::from_millis(300) {
+                *checked = Instant::now();
+                if let Some(st) = pchook::read_state(&game) {
+                    if st.menu != *menu_seen {
+                        *menu_seen = st.menu;
+                        open = true;
+                    }
+                }
+            }
+            if open {
+                eprintln!("lantern: opening the menu over {}", game.title);
+                if *hooked {
+                    pchook::send(&game, *speed, true);
+                }
+                let fullscreen = !windowed;
+                match make_gfx(&video, !fullscreen) {
+                    Ok(g) => {
+                        drop(std::mem::replace(&mut app.gfx, g));
+                        app.arts = app.lib.games.iter().map(|g| load_art(&app.gfx, g)).collect();
+                        *overlay = Some(0);
+                    }
+                    Err(e) => eprintln!("lantern: couldn't open the menu over the game ({e})"),
+                }
+            }
+            if let Some(sel) = overlay {
+                let items = pc_menu_items(*hooked);
+                let mut resume = false;
+                for n in navs {
+                    match n {
+                        Nav::Up => *sel = sel.saturating_sub(1),
+                        Nav::Down => *sel = (*sel + 1).min(items.len() - 1),
+                        Nav::Back | Nav::Menu => resume = true,
+                        Nav::Accept => match items[*sel] {
+                            "Speed" => {
+                                *speed = match *speed {
+                                    1 => 2,
+                                    2 => 3,
+                                    3 => 4,
+                                    4 => 8,
+                                    _ => 1,
+                                };
+                                pchook::send(&game, *speed, true);
+                            }
+                            "Quit game" => {
+                                if game.system == "wine" {
+                                    let prefix = expand(game.prefix.as_deref().unwrap_or(&app.lib.wine_prefix));
+                                    let _ = Command::new("wineserver").arg("-k").env("WINEPREFIX", prefix).status();
+                                }
+                                let _ = child.kill();
+                                resume = true;
+                            }
+                            _ => resume = true,
+                        },
+                        _ => {}
+                    }
+                }
+                if resume {
+                    if *hooked {
+                        pchook::send(&game, *speed, false);
+                    }
+                    *overlay = None;
+                    app.gfx.canvas.window_mut().hide();
+                } else {
+                    let st = if *hooked { pchook::read_state(&game) } else { None };
+                    app.gfx.update_scale(); // the window may have just gone fullscreen
+                    draw_pc_overlay(&mut app.gfx, &game, *sel, *speed, *hooked, st.as_ref(), xbox);
+                    app.draw_toast();
+                    if let Some(path) = &shot {
+                        if t0.elapsed().as_secs_f32() >= shot_secs {
+                            let (w, h) = app.gfx.canvas.output_size().unwrap_or((1, 1));
+                            if let Ok(px) = app.gfx.canvas.read_pixels(None, PixelFormatEnum::ABGR8888) {
+                                if let Some(img) = image::RgbaImage::from_raw(w, h, px) {
+                                    let _ = img.save(path);
+                                }
+                            }
+                        }
+                    }
+                    app.gfx.canvas.present();
+                    std::thread::sleep(Duration::from_millis(16));
+                    continue;
+                }
+            }
+            if let Ok(Some(_)) = child.try_wait() {                let secs = started.elapsed().as_secs();
+                let title = app.lib.games[*idx].title.clone();
+                app.stats.add(&title, secs);
+                // A Wayland window that was hidden and shown again stops getting frame
+                // callbacks from the compositor and drops to ~20 fps, so build a fresh
+                // window (and reload artwork for its renderer) instead of re-showing.
+                let fullscreen = app.gfx.canvas.window().fullscreen_state() != FullscreenType::Off;
+                match make_gfx(&video, !fullscreen) {
+                    Ok(g) => {
+                        drop(std::mem::replace(&mut app.gfx, g));
+                        app.arts = app.lib.games.iter().map(|g| load_art(&app.gfx, g)).collect();
+                    }
+                    Err(e) => {
+                        eprintln!("lantern: could not recreate the window ({e}); re-showing the old one");
+                        let w = app.gfx.canvas.window_mut();
+                        w.show();
+                        w.raise();
+                    }
+                }
+                mode = Mode::Library;
+                last = Instant::now();
+            } else {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            continue;
+        }
+
+        let mut next: Option<Mode> = None;
+        // Gather input, then turn mouse actions and held directions into ordinary key
+        // presses so every screen handles them the same way.
+        let mut evs: Vec<Event> = events.poll_iter().collect();
+        let key = |k: Keycode, repeat: bool| Event::KeyDown {
+            timestamp: 0,
+            window_id: 0,
+            keycode: Some(k),
+            scancode: None,
+            keymod: sdl2::keyboard::Mod::NOMOD,
+            repeat,
+        };
+        let playing_game = matches!(&mode, Mode::Playing(s) if s.menu.is_none());
+        let el = t0.elapsed().as_secs_f32();
+        while test_input.first().map(|x| x.0 <= el).unwrap_or(false) {
+            let (_, k) = test_input.remove(0);
+            if let Some(xy) = k.strip_prefix("click ") {
+                let (x, y) = xy.split_once(',').map(|(a, b)| (a.parse().unwrap_or(0), b.parse().unwrap_or(0))).unwrap_or((0, 0));
+                evs.push(Event::MouseButtonDown { timestamp: 0, window_id: 0, which: 0, mouse_btn: MouseButton::Left, clicks: 1, x, y });
+            } else if let Some(n) = k.strip_prefix("wheel ") {
+                let y = n.parse().unwrap_or(0);
+                evs.push(Event::MouseWheel { timestamp: 0, window_id: 0, which: 0, x: 0, y, direction: sdl2::mouse::MouseWheelDirection::Normal, precise_x: 0.0, precise_y: y as f32, mouse_x: 0, mouse_y: 0 });
+            } else if let Some(kc) = Keycode::from_name(&k) {
+                evs.push(key(kc, false));
+            }
+        }
+        let mut extra: Vec<Event> = Vec::new();
+        let mut clicked: Vec<Hit> = Vec::new();
+        let mut hovered: Option<Hit> = None;
+        for ev in &evs {
+            match ev {
+                Event::MouseMotion { .. } | Event::MouseButtonDown { .. } | Event::MouseWheel { .. } => {
+                    cursor_t = Instant::now();
+                    if !cursor_on {
+                        sdl.mouse().show_cursor(true);
+                        cursor_on = true;
+                    }
+                }
+                Event::KeyDown { .. } | Event::ControllerButtonDown { .. } if !playing_game && cursor_on => {
+                    sdl.mouse().show_cursor(false);
+                    cursor_on = false;
+                }
+                _ => {}
+            }
+            if playing_game {
+                continue; // in a game the mouse is the touch screen
+            }
+            // Window pixels -> renderer pixels (HiDPI).
+            let to_px = |x: i32, y: i32, gfx: &Gfx| {
+                let (ww, wh) = gfx.canvas.window().size();
+                let (ow, oh) = gfx.canvas.output_size().unwrap_or((ww, wh));
+                (x * ow as i32 / ww.max(1) as i32, y * oh as i32 / wh.max(1) as i32)
+            };
+            match ev {
+                // Pointing at a list entry highlights it, so one click then activates it.
+                Event::MouseMotion { x, y, .. } => {
+                    let (px, py) = to_px(*x, *y, &app.gfx);
+                    hovered = app.gfx.hit_at(px, py);
+                }
+                // Page Up / Page Down move a page, Home / End to the ends of a list.
+                Event::KeyDown { keycode: Some(k @ (Keycode::PageUp | Keycode::PageDown | Keycode::Home | Keycode::End)), .. } => {
+                    let (dir, n) = match *k {
+                        Keycode::PageUp => (Keycode::Up, 8),
+                        Keycode::PageDown => (Keycode::Down, 8),
+                        Keycode::Home => (Keycode::Up, 400),
+                        _ => (Keycode::Down, 400),
+                    };
+                    for _ in 0..n {
+                        extra.push(key(dir, true));
+                    }
+                }
+                Event::MouseWheel { y, mouse_x, .. } if matches!(mode, Mode::Bank(_)) => {
+                    let (px, _) = to_px(*mouse_x, 0, &app.gfx);
+                    let lx = px as f32 / app.gfx.scale();
+                    if let Mode::Bank(v) = &mut mode {
+                        if *y != 0 {
+                            v.wheel(lx, *y < 0);
+                        }
+                    }
+                }
+                Event::MouseButtonDown { mouse_btn: MouseButton::Right, .. } => extra.push(key(Keycode::Backspace, false)),
+                Event::MouseButtonDown { mouse_btn: MouseButton::Left, x, y, .. } => {
+                    let (ww, wh) = app.gfx.canvas.window().size();
+                    let (ow, oh) = app.gfx.canvas.output_size().unwrap_or((ww, wh));
+                    let (px, py) = (*x * ow as i32 / ww.max(1) as i32, *y * oh as i32 / wh.max(1) as i32);
+                    if let Some(h) = app.gfx.hit_at(px, py) {
+                        clicked.push(h);
+                    }
+                }
+                Event::MouseWheel { x, y, .. } => {
+                    let k = if *y > 0 {
+                        Some(Keycode::Up)
+                    } else if *y < 0 {
+                        Some(Keycode::Down)
+                    } else if *x > 0 {
+                        Some(Keycode::Right)
+                    } else if *x < 0 {
+                        Some(Keycode::Left)
+                    } else {
+                        None
+                    };
+                    if let Some(k) = k {
+                        extra.push(key(k, true));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !playing_game && cursor_on && cursor_t.elapsed() > Duration::from_secs(5) {
+            sdl.mouse().show_cursor(false);
+            cursor_on = false;
+        }
+        if let Some(h) = hovered {
+            match (h, &mut mode) {
+                (Hit::Item(0, i), Mode::Bank(v)) => v.hover_game(i),
+                (Hit::Item(1, i), Mode::Bank(v)) => {
+                    v.click_row(i);
+                }
+                (Hit::Item(2, i), Mode::Bank(v)) => v.hover_menu(i),
+                (Hit::Item(2, i), Mode::Playing(s)) if s.menu.is_some() && s.browse.is_none() => s.menu = Some(i),
+                (Hit::Item(5, i), Mode::Saves(v)) => {
+                    v.click(i);
+                }
+                (Hit::Item(4, i), Mode::Settings(v)) => v.hover(i),
+                (Hit::Item(ui::POPUP_LIST, i), Mode::Settings(v)) => v.popup_hover(i),
+                (Hit::Item(controls_ui::LIST, i), Mode::Controls(v)) => v.hover(i),
+                (Hit::Item(ui::POPUP_LIST, i), Mode::Controls(v)) => v.popup_hover(i),
+                (Hit::Item(3, i), Mode::Add(v)) => v.hover(i),
+                (Hit::Item(add_ui::SIDEBAR, i), Mode::Add(v)) => v.hover_side(i),
+                (Hit::Item(ui::POPUP_LIST, i), Mode::Add(v)) => v.popup_hover(i),
+                (Hit::Item(6, k), Mode::Add(v)) => v.hover_role(k / 3, k % 3),
+                _ => {}
+            }
+        }
+        for h in clicked {
+            match (h, &mut mode) {
+                (Hit::Key(k), _) => extra.push(key(k, false)),
+                (Hit::Card(i), Mode::Library) => {
+                    if app.sel == i {
+                        extra.push(key(Keycode::Return, false));
+                    } else {
+                        app.click_game(i);
+                    }
+                }
+                (Hit::Item(0, i), Mode::Bank(v)) => v.click_game(i),
+                (Hit::Item(1, i), Mode::Bank(v)) => {
+                    if v.click_row(i) {
+                        extra.push(key(Keycode::Return, false));
+                    }
+                }
+                (Hit::Item(2, i), Mode::Bank(v)) => {
+                    if v.click_menu(i) {
+                        extra.push(key(Keycode::Return, false));
+                    }
+                }
+                (Hit::Item(2, i), Mode::Playing(s)) => {
+                    s.menu = Some(i);
+                    extra.push(key(Keycode::Return, false));
+                }
+                (Hit::Item(5, i), Mode::Saves(v)) => {
+                    if v.click(i) {
+                        extra.push(key(Keycode::Return, false));
+                    }
+                }
+                (Hit::Item(4, i), Mode::Settings(v)) => {
+                    if v.click(i) {
+                        extra.push(key(Keycode::Return, false));
+                    }
+                }
+                (Hit::Item(ui::POPUP_LIST, i), Mode::Settings(v)) => v.popup_click(i, &app.lib),
+                (Hit::Item(controls_ui::LIST, i), Mode::Controls(v)) => {
+                    if v.click(i) {
+                        extra.push(key(Keycode::Return, false));
+                    }
+                }
+                (Hit::Item(ui::POPUP_LIST, i), Mode::Controls(v)) => v.popup_click(i),
+                (Hit::Item(6, k), Mode::Add(v)) => v.click_role(k / 3, k % 3),
+                (Hit::Item(7, i), Mode::Add(v)) => v.click_mark(i),
+                (Hit::Item(add_ui::SIDEBAR, i), Mode::Add(v)) => v.click_side(i),
+                (Hit::Item(add_ui::CRUMBS, k), Mode::Add(v)) => v.click_crumb(k),
+                (Hit::Item(add_ui::TOOLS, k), Mode::Add(v)) => v.open_tool(k),
+                (Hit::Item(ui::POPUP_LIST, i), Mode::Add(v)) => v.popup_click(i),
+                (Hit::Item(3, i), Mode::Add(v)) => {
+                    if v.click(i) {
+                        extra.push(key(Keycode::Return, false));
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Held D-pad / stick: first press comes from the event, then repeat while held.
+        if !playing_game {
+            let held = pads.list.iter().find_map(|p| {
+                let (x, y) = (p.axis(Axis::LeftX), p.axis(Axis::LeftY));
+                if p.button(Button::DPadUp) || y < -20000 {
+                    Some(Keycode::Up)
+                } else if p.button(Button::DPadDown) || y > 20000 {
+                    Some(Keycode::Down)
+                } else if p.button(Button::DPadLeft) || x < -20000 {
+                    Some(Keycode::Left)
+                } else if p.button(Button::DPadRight) || x > 20000 {
+                    Some(Keycode::Right)
+                } else {
+                    None
+                }
+            });
+            match held {
+                Some(k) if repeat_key == Some(k) => {
+                    if Instant::now() >= repeat_at {
+                        extra.push(key(k, true));
+                        repeat_at = Instant::now() + Duration::from_millis(90);
+                    }
+                }
+                Some(k) => {
+                    repeat_key = Some(k);
+                    repeat_at = Instant::now() + Duration::from_millis(380);
+                }
+                None => repeat_key = None,
+            }
+        }
+        evs.extend(extra);
+        for ev in evs {
+            match &ev {
+                Event::Quit { .. } => break 'main,
+                Event::ControllerDeviceAdded { which, .. } => {
+                    if let Ok(p) = gc.open(*which) {
+                        eprintln!("lantern: controller {} ({})", p.name(), controls::family(&p).name());
+                        controls::note_pad(&p);
+                        pads.list.push(p);
+                    }
+                }
+                Event::ControllerDeviceRemoved { which, .. } => {
+                    pads.list.retain(|p| p.instance_id() != *which);
+                    match pads.list.last() {
+                        Some(p) => controls::note_pad(p),
+                        None => controls::forget_pad(),
+                    }
+                }
+                Event::Window { win_event: sdl2::event::WindowEvent::SizeChanged(..), .. } => {
+                    app.gfx.update_scale();
+                }
+                Event::KeyDown { keycode: Some(Keycode::F11), .. } if !matches!(mode, Mode::Playing(_)) => {
+                    let w = app.gfx.canvas.window_mut();
+                    let ft = if w.fullscreen_state() == FullscreenType::Off { FullscreenType::Desktop } else { FullscreenType::Off };
+                    let _ = w.set_fullscreen(ft);
+                }
+                _ => {}
+            }
+            let nav = nav_from_event(&ev, &mut pads, xbox);
+            if app.notice.is_some() {
+                if matches!(nav, Some(Nav::Accept | Nav::Back | Nav::Menu)) {
+                    app.notice = None;
+                }
+                continue;
+            }
+            match &mut mode {
+                Mode::Library => {
+                    match nav {
+                        Some(d @ (Nav::Left | Nav::Right | Nav::Up | Nav::Down)) => app.navigate(d),
+                        Some(Nav::Accept) if app.quit_confirm => break 'main,
+                        Some(Nav::Accept) => {
+                            if let Some(m) = app.launch(&audio) {
+                                next = Some(m);
+                            }
+                        }
+                        Some(Nav::Back) => app.quit_confirm = false,
+                        Some(Nav::Menu) => app.quit_confirm = !app.quit_confirm,
+                        Some(Nav::Settings) => next = Some(Mode::Settings(Box::new(settings_ui::SettingsView::new()))),
+                        Some(Nav::Saves) => {
+                            let cur = app.lib.games.get(app.sel).cloned();
+                            next = Some(Mode::Saves(Box::new(saves_ui::SavesView::new(app.lib.clone(), cur))));
+                        }
+                        Some(d @ (Nav::PrevSave | Nav::NextSave)) => app.cycle_profile(d == Nav::NextSave),
+                        Some(Nav::Add) => {
+                            let cur = app.lib.games.get(app.sel).cloned();
+                            next = Some(Mode::Add(Box::new(add_ui::AddView::new(app.lib.clone(), cur))));
+                        }
+                        Some(Nav::Alt) => {
+                            let view = bank_ui::BankView::new(bank::scan(&app.lib), app.lib.clone());
+                            let n = view.backups_made();
+                            if n > 0 {
+                                app.toast(format!("Backed up {n} save{}", if n == 1 { "" } else { "s" }));
+                            }
+                            next = Some(Mode::Bank(Box::new(view)));
+                        }
+                        _ => {}
+                    }
+                }
+                Mode::Saves(v) => {
+                    let act = match nav {
+                        Some(Nav::Accept) => v.accept(),
+                        Some(n) => v.nav(n == Nav::Up, n == Nav::Down, matches!(n, Nav::Back | Nav::Menu | Nav::Saves)),
+                        None => saves_ui::Act::None,
+                    };
+                    if let saves_ui::Act::Close = act {
+                        next = Some(Mode::Library);
+                    }
+                }
+                Mode::Settings(v) => {
+                    if v.typing && v.text_event(&ev) {
+                        continue;
+                    }
+                    let act = match nav {
+                        Some(Nav::Accept) => v.accept(&app.lib),
+                        Some(n) => v.nav(n == Nav::Up, n == Nav::Down, matches!(n, Nav::Back | Nav::Menu | Nav::Settings), &app.lib),
+                        None => settings_ui::Act::None,
+                    };
+                    match act {
+                        settings_ui::Act::Close => next = Some(Mode::Library),
+                        settings_ui::Act::Controls => next = Some(Mode::Controls(Box::new(controls_ui::ControlsView::new(app.lib.clone(), None)))),
+                        settings_ui::Act::Import => next = Some(Mode::Add(Box::new(add_ui::AddView::import_system_files(app.lib.clone())))),
+                        settings_ui::Act::None => {}
+                    }
+                }
+                Mode::Controls(v) => {
+                    // Waiting for a new binding: every key / button goes to the capture.
+                    if v.capture_event(&ev) {
+                        continue;
+                    }
+                    let act = match nav {
+                        Some(Nav::Accept) => v.accept(),
+                        Some(Nav::Add) => {
+                            v.clear();
+                            controls_ui::Act::None
+                        }
+                        Some(Nav::Alt) => {
+                            v.use_default();
+                            controls_ui::Act::None
+                        }
+                        Some(n) => v.nav(n == Nav::Up, n == Nav::Down, matches!(n, Nav::Back | Nav::Menu | Nav::Settings)),
+                        None => controls_ui::Act::None,
+                    };
+                    if let controls_ui::Act::Close = act {
+                        let mut sv = settings_ui::SettingsView::new();
+                        sv.select_label("Controls…", &app.lib);
+                        next = Some(Mode::Settings(Box::new(sv)));
+                    }
+                }
+                Mode::Add(v) => {
+                    if v.typing && v.text_event(&ev) {
+                        continue;
+                    }
+                    // Space (keyboard) or X (controller) ticks a file to add several at once.
+                    if let Event::KeyDown { keycode: Some(Keycode::Space), repeat: false, .. } = &ev {
+                        v.toggle_mark();
+                        continue;
+                    }
+                    let act = match nav {
+                        Some(Nav::Accept) => v.accept(),
+                        Some(Nav::Add) => {
+                            v.toggle_mark();
+                            add_ui::Act::None
+                        }
+                        Some(Nav::Menu) => v.escape(),
+                        Some(n) => v.nav(n == Nav::Up, n == Nav::Down, n == Nav::Left, n == Nav::Right, n == Nav::Back),
+                        None => add_ui::Act::None,
+                    };
+                    if matches!(act, add_ui::Act::Close) || v.close_now {
+                        next = Some(if v.from_settings {
+                            let mut sv = settings_ui::SettingsView::new();
+                            sv.select_label("Import console files…", &app.lib);
+                            Mode::Settings(Box::new(sv))
+                        } else {
+                            Mode::Library
+                        });
+                    }
+                }
+                Mode::Bank(view) => {
+                    let n = nav;
+                    if n == Some(Nav::Accept) {
+                        view.accept();
+                    }
+                    // X: re-read saves that changed since the last scan. Y: re-read every save.
+                    if matches!(n, Some(Nav::Add | Nav::Alt)) {
+                        let force = n == Some(Nav::Alt);
+                        let info = view.rescan(force);
+                        let made = view.backups_made();
+                        let backed = if made > 0 { format!(" · backed up {made}") } else { String::new() };
+                        app.toast(match (force, info.reread.len()) {
+                            (true, k) => format!("Force rescanned all {k} saves{backed}"),
+                            (false, 0) => format!("No saves changed since the last scan ({} checked)", info.unchanged),
+                            (false, 1) => format!("Rescanned {} (changed) · {} unchanged{backed}", info.reread[0], info.unchanged),
+                            (false, k) => format!("Rescanned {k} changed saves · {} unchanged{backed}", info.unchanged),
+                        });
+                        continue;
+                    }
+                    if let Some(t) = view.toast.take() {
+                        app.toast(t);
+                    }
+                    let act = view.nav(
+                        n == Some(Nav::Up),
+                        n == Some(Nav::Down),
+                        n == Some(Nav::Left),
+                        n == Some(Nav::Right),
+                        matches!(n, Some(Nav::Back | Nav::Menu)),
+                    );
+                    if let bank_ui::Action::Close = act {
+                        next = Some(Mode::Library);
+                    }
+                }
+                Mode::Playing(s) => {
+                    if s.browse.is_some() {
+                        if let Some(n) = nav {
+                            s.browse_nav(n);
+                        }
+                        continue;
+                    }
+                    // While the game runs, the Pause-menu hotkey opens the menu (see
+                    // Controls); keys and buttons go to the game, not to menu navigation.
+                    match (s.menu, nav) {
+                        (Some(_), Some(Nav::Menu | Nav::Back)) => {
+                            s.close_menu();
+                        }
+                        (Some(i), Some(Nav::Up)) => s.menu = Some(i.saturating_sub(1)),
+                        (Some(i), Some(Nav::Down)) => s.menu = Some((i + 1).min(s.menu_items().len() - 1)),
+                        (Some(i), Some(Nav::Accept)) => match s.menu_items()[i] {
+                            "Resume" => {
+                                s.close_menu();
+                            }
+                            "Save state" => {
+                                let m = s.save_state();
+                                app.toast(m);
+                            }
+                            "Load state" => {
+                                let m = s.load_state();
+                                app.toast(m);
+                                s.close_menu();
+                            }
+                            "Fast forward" => {
+                                // Off → 2× → 3× → 4× → 8× → Max → Off
+                                s.ff = match s.ff {
+                                    None => Some(2),
+                                    Some(0) => None,
+                                    Some(v) => settings::FF_SPEEDS.iter().position(|x| *x == v).and_then(|i| settings::FF_SPEEDS.get(i + 1).copied()),
+                                };
+                                s.ff_acc = 0.0;
+                            }
+                            "Set as artwork" => {
+                                let title = app.lib.games[s.idx].title.clone();
+                                match s.screen_art(&title) {
+                                    Ok(()) => {
+                                        app.toast("Saved this screen as the game's artwork");
+                                        app.art_dirty = true;
+                                    }
+                                    Err(e) => app.toast(format!("Couldn't save artwork: {e}")),
+                                }
+                            }
+                            "Screens" => s.ds_side_by_side = s.ds_side_by_side.map(|v| !v),
+                            "Route guide" => s.open_browse(),
+                            "Route guide panel" => s.toggle_hud(),
+                            "Reset" => {
+                                s.core.reset();
+                                s.close_menu();
+                            }
+                            _ => next = Some(Mode::Library),
+                        },
+                        _ => {}
+                    }
+                }
+                Mode::External { .. } => {}
+            }
+        }
+
+        // Test hook: LANTERN_TEST_RELAUNCH="game_index@seconds" starts another game from the library.
+        if let (Mode::Library, Ok(spec)) = (&mode, std::env::var("LANTERN_TEST_RELAUNCH")) {
+            if let Some((gi, t)) = spec.split_once('@') {
+                let (gi, t) = (gi.parse::<usize>().unwrap_or(0), t.parse::<f32>().unwrap_or(f32::MAX));
+                if t0.elapsed().as_secs_f32() >= t && app.sel != gi + 1000 {
+                    app.select_game(gi);
+                    if let Some(m) = app.launch(&audio) {
+                        next = Some(m);
+                    }
+                    std::env::remove_var("LANTERN_TEST_RELAUNCH");
+                }
+            }
+        }
+        if let (Mode::Playing(_), Ok(t)) = (&mode, std::env::var("LANTERN_TEST_QUIT_AT")) {
+            if t0.elapsed().as_secs_f32() >= t.parse::<f32>().unwrap_or(f32::MAX) && next.is_none() {
+                eprintln!("lantern: test quitting to library");
+                next = Some(Mode::Library);
+            }
+        }
+        if let Some(m) = next {
+            if let Mode::Playing(s) = &mode {
+                let title = app.lib.games[s.idx].title.clone();
+                let secs = s.played_secs();
+                app.stats.add(&title, secs);
+            }
+            let had_gl = matches!(&mode, Mode::Playing(s) if s.gl.is_some());
+            mode = m; // dropping a Session unloads the core and writes the save
+            if had_gl {
+                // A GPU core (Azahar) leaves the window's OpenGL state broken for SDL's
+                // renderer when it shuts down (every image drew as a white box), so build a
+                // fresh window and renderer, with SDL's default GL settings, and reload art.
+                let attr = video.gl_attr();
+                attr.set_context_profile(sdl2::video::GLProfile::Compatibility);
+                attr.set_context_version(2, 1);
+                attr.set_share_with_current_context(false);
+                let fullscreen = app.gfx.canvas.window().fullscreen_state() != FullscreenType::Off;
+                match make_gfx(&video, !fullscreen) {
+                    Ok(g) => {
+                        drop(std::mem::replace(&mut app.gfx, g));
+                        app.arts = app.lib.games.iter().map(|g| load_art(&app.gfx, g)).collect();
+                    }
+                    Err(e) => eprintln!("lantern: could not rebuild the window after the game ({e})"),
+                }
+            }
+            if matches!(mode, Mode::Library) && app.art_dirty {
+                app.art_dirty = false;
+                let t = app.lib.games.get(app.sel).map(|g| g.title.clone());
+                app.reload(t.as_deref());
+            }
+            last = Instant::now();
+            continue;
+        }
+
+        app.gfx.hits.clear();
+        match &mut mode {
+            Mode::Library => app.draw_library(dt),
+            Mode::Bank(view) => view.draw(&mut app.gfx, dt, xbox),
+            Mode::Saves(v) => {
+                v.draw(&mut app.gfx, dt, xbox);
+                if let Some(t) = v.toast.take() {
+                    app.toast(t);
+                }
+                v.changed = false;
+            }
+            Mode::Settings(v) => {
+                if v.want_paste {
+                    let clip = video.clipboard().clipboard_text().ok();
+                    v.paste(clip);
+                }
+                if v.reload {
+                    v.reload = false;
+                    let t = app.lib.games.get(app.sel).map(|g| g.title.clone());
+                    app.reload(t.as_deref());
+                }
+                v.draw(&mut app.gfx, &app.lib, xbox);
+                if let Some(t) = v.toast.take() {
+                    app.toast(t);
+                }
+                let want = v.typing;
+                if want != video.text_input().is_active() {
+                    if want { video.text_input().start() } else { video.text_input().stop() }
+                }
+            }
+            Mode::Controls(v) => {
+                if v.reload {
+                    v.reload = false;
+                    let t = app.lib.games.get(app.sel).map(|g| g.title.clone());
+                    app.reload(t.as_deref());
+                    v.set_library(app.lib.clone());
+                }
+                v.draw(&mut app.gfx, dt, xbox);
+                if let Some(t) = v.toast.take() {
+                    app.toast(t);
+                }
+            }
+            Mode::Add(v) => {
+                v.draw(&mut app.gfx, dt, xbox);
+                if let Some(t) = v.toast.take() {
+                    app.toast(t);
+                }
+                if let Some(title) = v.reload.take() {
+                    app.reload(Some(&title));
+                    v.set_library(app.lib.clone());
+                }
+                let want = v.typing;
+                if want != video.text_input().is_active() {
+                    if want { video.text_input().start() } else { video.text_input().stop() }
+                }
+            }
+            Mode::Playing(s) => {
+                if s.menu.is_none() {
+                    let ms = events.mouse_state();
+                    let fired = s.sample_input(&events.keyboard_state(), &pads, (ms.x(), ms.y(), ms.left()));
+                    for h in fired {
+                        match h {
+                            "menu" => {
+                                s.menu = Some(0);
+                                s.audio.pause();
+                            }
+                            "ff_toggle" => {
+                                s.ff = if s.ff.is_some() { None } else { Some(settings::get().ff_speed) };
+                                s.ff_acc = 0.0;
+                                app.toast(match s.ff {
+                                    Some(v) => format!("Fast-forward on ({})", settings::ff_label(v)),
+                                    None => "Fast-forward off".into(),
+                                });
+                            }
+                            "reset" => {
+                                s.core.reset();
+                                app.toast("Soft reset");
+                            }
+                            "save_state" => {
+                                let m = s.save_state();
+                                app.toast(m);
+                            }
+                            "load_state" => {
+                                let m = s.load_state();
+                                app.toast(m);
+                            }
+                            "route_panel" => s.toggle_hud(),
+                            "swap_screens" => s.ds_swap = !s.ds_swap,
+                            "fullscreen" => {
+                                let w = app.gfx.canvas.window_mut();
+                                let ft = if w.fullscreen_state() == FullscreenType::Off { FullscreenType::Desktop } else { FullscreenType::Off };
+                                let _ = w.set_fullscreen(ft);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if s.step(s.ff_hold) == 0 {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    s.guide.poll(&mut s.core);
+                    for m in retro::with_host(|h| std::mem::take(&mut h.messages)).unwrap_or_default() {
+                        app.toast(m);
+                    }
+                }
+                s.upload(&mut app.gfx);
+                let title = app.lib.games[s.idx].title.clone();
+                s.draw(&mut app.gfx, &title);
+            }
+            Mode::External { .. } => {}
+        }
+        // Automatic setup: new games waiting to be decrypted / unscrambled are handled in
+        // the background (checked at startup and then every minute on the library screen).
+        if app.auto_rx.is_none() && matches!(mode, Mode::Library) && app.auto_checked.elapsed() > Duration::from_secs(60) {
+            app.auto_checked = Instant::now();
+            let jobs = auto::pending(&app.lib);
+            if !jobs.is_empty() {
+                app.auto_rx = Some(auto::start(jobs));
+            }
+        }
+        if let Some(rx) = app.auto_rx.take() {
+            let mut keep = true;
+            while let Ok(m) = rx.try_recv() {
+                match m {
+                    auto::Msg::Progress(t) => app.toast(t),
+                    auto::Msg::Done { changed, summary } => {
+                        keep = false;
+                        if changed {
+                            let t = app.lib.games.get(app.sel).map(|g| g.title.clone());
+                            app.reload(t.as_deref());
+                        }
+                        if !summary.is_empty() {
+                            app.notice = Some(format!("Lantern set up your new game files:\n{}", summary.join("\n")));
+                        }
+                    }
+                }
+            }
+            if keep {
+                app.auto_rx = Some(rx);
+            }
+        }
+        app.draw_notice();
+        app.draw_toast();
+        if let Some(path) = &shot {
+            if t0.elapsed().as_secs_f32() >= shot_secs {
+                let (w, h) = app.gfx.canvas.output_size().unwrap_or((1, 1));
+                if let Ok(px) = app.gfx.canvas.read_pixels(None, PixelFormatEnum::ABGR8888) {
+                    if let Some(img) = image::RgbaImage::from_raw(w, h, px) {
+                        let _ = img.save(path);
+                    }
+                }
+                // Test hook: LANTERN_DUMP_RAM=prefix writes main RAM (and GBA IWRAM) to prefix.ewram / prefix.iwram.
+                if let (Ok(dump), Mode::Playing(s)) = (std::env::var("LANTERN_DUMP_RAM"), &mut mode) {
+                    for (ext, at, len) in [("ewram", 0x0200_0000u32, 0x40_0000usize), ("ewram", 0x0200_0000, 0x4_0000), ("iwram", 0x0300_0000, 0x8000)] {
+                        let mut buf = vec![0u8; len];
+                        let path = format!("{dump}.{ext}");
+                        if s.core.read_mem(at, &mut buf) && (ext == "iwram" || !std::path::Path::new(&path).exists()) {
+                            let _ = std::fs::write(&path, &buf);
+                        }
+                    }
+                }
+                if let (Ok(dump), Mode::Playing(_)) = (std::env::var("LANTERN_DUMP_FRAME"), &mode) {
+                    retro::with_host(|h| {
+                        if h.frame_32bit {
+                            let px: Vec<u8> = h.frame.chunks(4).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+                            if let Some(img) = image::RgbaImage::from_raw(h.frame_w, h.frame_h, px) { let _ = img.save(&dump); }
+                        } else {
+                            let px: Vec<u8> = h.frame.chunks(2).flat_map(|p| {
+                                let v = u16::from_le_bytes([p[0], p[1]]);
+                                [((v >> 11) << 3) as u8, (((v >> 5) & 63) << 2) as u8, ((v & 31) << 3) as u8, 255]
+                            }).collect();
+                            if let Some(img) = image::RgbaImage::from_raw(h.frame_w, h.frame_h, px) { let _ = img.save(&dump); }
+                        }
+                    });
+                }
+                break 'main;
+            }
+        }
+        app.gfx.canvas.present();
+    }
+
+    if let Mode::Playing(s) = &mode {
+        let title = app.lib.games[s.idx].title.clone();
+        app.stats.add(&title, s.played_secs());
+    }
+    drop(mode);
+    Ok(())
+}

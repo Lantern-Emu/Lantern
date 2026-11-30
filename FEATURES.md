@@ -1,0 +1,130 @@
+# Lantern — features and how complete they are
+
+Last updated: 2026-11-30
+
+✅ done and tested · 🟡 built, not yet tested in real use · 🟠 partly done · ❌ not started
+
+## Playing games
+
+| Feature | Status | Notes |
+|---|---|---|
+| Built-in GBA / DS emulation (PokeDaisy cores) | ✅ | |
+| Built-in 3DS emulation (Azahar) | ✅ | Ultra Sun, Alpha Sapphire, X, Sun boot |
+| Menus stay intact after quitting a 3DS game | ✅ | Lantern rebuilds its window after a 3DS game |
+| DS screens side by side or stacked; "Swap DS screens" hotkey (L3 / F3) swaps them | ✅ | |
+| Raw DS dumps unscrambled with your own `bios7.bin` | ✅ | Platinum and Black 2 fixed and booting; originals kept as `.secure-area.bak` |
+| Encrypted 3DS games decrypted with your own `aes_keys.txt` | ✅ | X (+ update 1.5) and Sun (+ update 1.2) done |
+| 3DS games that use seed encryption (Pokémon Sun) | ✅ | Uses your `seeddb.bin` |
+| Pause menu: save/load state, reset, set as artwork | ✅ | |
+| Fast-forward (2×, 3×, 4×, 8×, Max; hold Tab) | ✅ | |
+| Option descriptions with shiny-hunting notes | ✅ | |
+| Save profiles (several saves per game, ★ favorite) | ✅ | |
+| Long messages shown in a box until dismissed | ✅ | |
+| Controller hold-to-repeat in menus | 🟡 | Not tried with a real controller yet |
+
+## Controls
+
+| Feature | Status | Notes |
+|---|---|---|
+| Emulator cores' own shortcuts removed | ✅ | Cores only get the buttons the real console has (no L2/R2/L3/R3 on GBA / DS, no L3/R3 on 3DS), so their screen-swap / touch-mode buttons never fire |
+| Built-in layouts true to each console, for the detected controller | ✅ | Xbox / PlayStation / Nintendo pads recognised; face buttons by letter or by position (Auto picks per pad). Tested: no clashes on GBA, DS, 3DS for keyboard and controller |
+| Lantern hotkeys, keyboard + controller, combinations allowed | ✅ | Pause menu (Guide / Esc), fast-forward hold (Tab) and on/off (both sticks / `), soft reset (Guide + Start / Ctrl+R), save / load state (Guide + RB / LB, F2 / F4), route panel (R3 / H), swap DS screens (L3 / F3), full screen (F11) |
+| Settings → Controls: rebind anything by pressing it | 🟡 | Clashes shown as you set them; "none" and "default" per row. Built and screenshotted; rebinding not yet tried with your controller |
+| Controls for a single game | 🟡 | "Settings for" dropdown on the Controls screen; game changes override All games. Applied when the game starts |
+| Button hints use your controller's names (Circle, +, Home…) | ✅ | |
+| Windows packaging | ❌ | Needs Windows builds of the emulator cores |
+
+## Route guide and in-game panel
+
+| Feature | Status | Notes |
+|---|---|---|
+| Wild Pokémon for every official game, FireRed → Ultra Sun (grass, water, fishing, gifts…) | ✅ | Built in, offline (PokeAPI data) |
+| Follows location + party live: FireRed, HeartGold, Black | ✅ | |
+| Live tracking: Platinum, Black 2, LeafGreen, Emerald, Ruby/Sapphire, SoulSilver, White (2) | 🟡 | Platinum addresses are for a later revision than your copy |
+| 3DS games | 🟠 | Lists work; you pick the place in the pause menu (no live tracking) |
+| Hacks read from their own files: Blaze Black, Heartfelt Gold | ✅ | Hack-specific Pokémon names included |
+| Unbound wild-Pokémon lists | 🟠 | All 165 areas read; place names need you in the game world (untested) |
+| Hide / show (H, right-stick click, Settings) | ✅ | |
+
+## Poké Bank
+
+| Feature | Status | Notes |
+|---|---|---|
+| Reads the favorited save for each game | ✅ | |
+| Rescan changed saves (X) / Force rescan (Y) | ✅ | |
+| Long lists scroll (games, Pokémon, actions menu) with scroll bars; only visible rows clickable | ✅ | |
+| Read FireRed, HeartGold, Heartfelt Gold, Black | ✅ | |
+| Read Black 2 | 🟡 | Same format as Black; no save yet |
+| Read Ultra Sun, Alpha Sapphire, X/Y, Sun/Moon | ✅ | Party and boxes verified |
+| Read Unbound | 🟠 | Party only; PC boxes not readable yet |
+| Store Unbound Pokémon in the bank (and from there into other games) | ✅ | Its own species and move numbers are matched to official ones from its ROM (731 of its moves, every Gen 1–7 one; Gen 8+ moves can't be stored); becomes a Gen 5 Pokémon, or Gen 6 / 7 when its species or moves need it. Keeps the level the game shows; held items aren't kept. Tested: your Gible stored, then converted to Gen 4 / 5 / 6 / 7 and read back intact |
+| Read Essentials fan games | ✅ | |
+| Read + write Platinum, Diamond/Pearl | 🟡 | Layout matches PKHeX exactly and passes a made-up-save test; confirm once you save Platinum in-game |
+| Read Gen 1/2 | ❌ | |
+| Works out unknown saves on its own (new games, hacks with new header codes or moved layouts): `lantern --analyze-save FILE [--import]`, and automatically in the Bank on every scan (normal or forced) for any game whose own reader can't make sense of its save, including PC games (looks for save files in the game folder and Wine prefix) | ✅ | Fingerprints the save family (Gen 3 sectors, learning the signature; Gen 4 footers; Gen 5 checksums; 3DS block table; Gen 1/2 checksums) and tries every known layout; if none fits cleanly, scans the file for Pokémon (checksum + sanity checks, party told apart by its stats). Tested: scanning finds exactly the same Pokémon as the known layouts on FireRed, HeartGold, Heartfelt Gold, Platinum, Black, Ultra Sun, Y Legacy; Unbound's party found with no ROM; nothing found in random data or a ROM. Y Legacy now readable in the Bank. Read-only: Pokémon can be copied into the bank, the save is never written. CFRU Pokémon (Unbound) are shown but can't be stored (their species numbering lives in the ROM) |
+| Transfer + convert between FireRed, HeartGold, Heartfelt Gold, Black | ✅ | All 10 pairs round-trip; games accept the edited saves |
+| Transfer into Black 2 | 🟡 | Uses Black's tested writer |
+| Transfer into Platinum / Diamond / Pearl | 🟡 | Same converter as HeartGold; waiting on a real Platinum save |
+| Transfer into X/Y, Omega Ruby / Alpha Sapphire (from FireRed, HeartGold, Heartfelt Gold, Black, Black 2, Platinum) | ✅ | Converted the official way (Poké Transporter rules); one-way like the real games. Tested: 5 Pokémon copied into Alpha Sapphire and the game loads the save |
+| Transfer into Sun/Moon, Ultra Sun/Ultra Moon | ✅ | Saves are re-signed (MemeCrypto, ported from PKHeX with its save key, built in). Re-signing your untouched Ultra Sun save reproduces the game's own bytes exactly. Tested: 5 Pokémon from FireRed, HeartGold, Heartfelt Gold, Black and Alpha Sapphire into Ultra Sun; the game loads the save |
+| Transfer into Unbound | ❌ | |
+| Compatibility checks with reasons before writing | ✅ | |
+| Backups before every read and write | ✅ | |
+| Event gifts (Wonder Cards) for DS games: Saves screen → Event gifts, or `lantern --gifts` / `--send-gift` | ✅ | PKHeX's official event database bundled (590 Gen 4 + 709 Gen 5 cards) plus your files in ~/Games/Gifts; only cards the game can receive are listed |
+| Special-event keys: Secret Key (Rotom), Member Card (Darkrai), Oak's Letter (Shaymin) for Platinum; Liberty Pass (Victini) for Black / Blaze Black | ✅ | Tested: Liberty Pass into Black and Jirachi into HeartGold, both games load the edited saves |
+| Collecting a gift from the in-game deliveryman | 🟡 | Written exactly as PKHeX does; not yet collected in a playthrough |
+| Event gifts for X/Y, Omega Ruby / Alpha Sapphire (WC6) | ✅ | PKHeX's WC6 database bundled (only cards the game can receive are listed). Tested: Volcanion into Alpha Sapphire, game loads the save |
+| Event gifts for Sun/Moon, Ultra Sun/Ultra Moon (WC7) | ✅ | PKHeX's WC7 database bundled. Tested: Marshadow into Ultra Sun, save signed and loaded by the game (collecting it in-game not yet tried) |
+| Gen 3 events | ❌ | |
+
+## Windows / PC fan games
+
+| Feature | Status | Notes |
+|---|---|---|
+| Launch through Wine / native | ✅ | |
+| Lantern's menu over the game (Guide or Back+Start), game paused | ✅ | Tested on Unbreakable Ties |
+| Speed-up 2×–8× | ✅ | Measured on Rejuvenation |
+| Route info: where you are | ✅ | Unbreakable Ties |
+| Route info: party and wild Pokémon | 🟡 | Coded for Essentials and Rejuvenation's engine; not seen on an outdoor map yet |
+| F10 opens the menu | 🟡 | Controller button always works |
+| Axon, Gamma Emerald | 🟠 | Menu + quit only (not mkxp-z games) |
+| Undo the hook in every game | ✅ | `lantern --pc-unhook` |
+
+## Library and setup
+
+| Feature | Status | Notes |
+|---|---|---|
+| Automatic setup when game files are added (Add Game or dropped into the game folders) | ✅ | Recognises the game from its header, decrypts 3DS packages (games added, updates/DLC installed), unscrambles raw DS dumps, then shows what's ready (route data, live tracking, Poké Bank). Tested with a scrambled DS dump and a 3DS update |
+| Background pickup of waiting files (at startup, then every minute on the library screen) | ✅ | Handled files are remembered in `auto-done.txt` |
+| `lantern --setup`: what's set up for every game | ✅ | |
+| Shelves (official / hacks / fan games), mouse + keyboard | ✅ | |
+| Add Game auto-detect (ROMs, patches, archives, 3DS packages, PC games) | ✅ | |
+| Add Game file explorer: places sidebar (Home, Downloads, Games, ROMs, Patches, drives…), clickable path, Name / Kind / Size / Modified columns, Show and Sort dropdowns | ✅ | ◀ moves to places, B goes up a folder, Esc leaves |
+| Patch a game: patch file → a library game or a game file → new patched game or replace | ✅ | Library games are checked against the patch (made-for ✓ listed first). Replace keeps the game's saves and states and the clean ROM. Tested all three ways with Blaze Black on copies; also `lantern --patch` |
+| 3DS patch sets (the Legacy patcher's format, e.g. Pokémon Y Legacy): folder, zip or 7z | ✅ | Done natively, offline (no makerom / downloaded tools): every file of the clean game checked against `_base_manifest.json` (SHA-256), BPS + GARC patches applied (each checked), result written as a new unencrypted .cxi with correct ExeFS / RomFS hashes and its own title + save. Tested: Y Legacy 1.1.0 onto your Y cartridge dump in 16 s; independent hash checks pass and it boots in the 3DS core. Needs a cartridge dump (.3ds / .cci); the eShop .cxi has a different exheader |
+| Patch from a whole zip / 7z download | ✅ | Unpacked into ~/Games/Patches/<download>/ and kept there; one patch inside is used directly, several are listed by name and folder to pick from (`lantern --patch` picks the one made for the game). Tested: Blaze Black zip → byte-identical to your existing Blaze Black build |
+| Remove a game (Add Game → Remove <game>…), asked twice | ✅ | Library only, or also move the game file to the Trash (restorable); the final "Are you sure?" starts on "No, keep it". Saves, states and profiles are never deleted; library.toml.bak keeps the previous list. Tested both ways in a sandbox |
+| Add several files at once (tick with Space / X / the box, then "Add N ticked") | ✅ | Each one gets the automatic setup; results listed together |
+| Mouse: hover highlights list entries, wheel scrolls the list under the pointer, right-click = back | ✅ | |
+| Keyboard: Page Up / Page Down, Home / End in lists | ✅ | |
+| Adding a DS game all the way through art picking | 🟡 | Full flow not confirmed |
+| ROM patching (IPS / BPS / xdelta) | ✅ | |
+| Art: offline scan and picker with previews | ✅ | |
+| Art picker: Cover / Background / Logo buttons on each image (one image can fill several) | ✅ | Click, or ◀ ▶ and A |
+| Art: online search (SteamGridDB, box art) | 🟡 | Not confirmed end to end |
+| Settings (themes, SteamGridDB key, speeds, panel) with dropdowns | ✅ | 8 rows instead of 10; Add Game's Shelf and Copy / Move are dropdowns too |
+| Settings → Import console files…: pick a zip, 7z, folder or single file | ✅ | Finds aes_keys.txt, seeddb.bin, boot9 / boot11 (3DS), bios7, bios9, firmware (DS) and gba_bios (GBA) by name, checks each by its contents (size / layout), and copies it into Lantern's folder and ~/Games/System Files (SHA1SUMS refreshed). A different file already there is kept as `.old-<date>`; other files in the zip are left alone; key values are never shown. Tested with a zip of copies of your files: checksums match, and importing it again changes nothing |
+| Pause menu tidy-up (fewer rows, Speed as a dropdown, Controls for this game) | ❌ | Not done yet |
+| Save export / import (zip) | ✅ | |
+| `lantern --doctor` health check | ✅ | |
+
+## Your console files
+
+Kept together in `~/Games/System Files/` (3DS/, DS/, README with where each emulator wants them, SHA1SUMS), ready for any emulator. Add more with Settings → Import console files…. Lantern uses its own copies in `~/.config/lantern/` and falls back to that folder (tested with a fresh home). They stay out of Lantern itself. The Gen 7 save-signing key is built in (from PKHeX).
+
+| File | Used for |
+|---|---|
+| `ds/bios7.bin` | Unscrambling raw DS dumps (done for Platinum and Black 2) |
+| `ds/bios9.bin` | Kept for later; not needed by anything yet |
+| `3ds/aes_keys.txt` | Decrypting 3DS games and updates |
+| `3ds/seeddb.bin` | Seed-encrypted 3DS games (used for Pokémon Sun) |

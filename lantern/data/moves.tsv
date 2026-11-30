@@ -1,0 +1,844 @@
+1	Pound	pound
+2	Karate Chop	karate-chop
+3	Double Slap	double-slap
+4	Comet Punch	comet-punch
+5	Mega Punch	mega-punch
+6	Pay Day	pay-day
+7	Fire Punch	fire-punch
+8	Ice Punch	ice-punch
+9	Thunder Punch	thunder-punch
+10	Scratch	scratch
+11	Vise Grip	vice-grip
+12	Guillotine	guillotine
+13	Razor Wind	razor-wind
+14	Swords Dance	swords-dance
+15	Cut	cut
+16	Gust	gust
+17	Wing Attack	wing-attack
+18	Whirlwind	whirlwind
+19	Fly	fly
+20	Bind	bind
+21	Slam	slam
+22	Vine Whip	vine-whip
+23	Stomp	stomp
+24	Double Kick	double-kick
+25	Mega Kick	mega-kick
+26	Jump Kick	jump-kick
+27	Rolling Kick	rolling-kick
+28	Sand Attack	sand-attack
+29	Headbutt	headbutt
+30	Horn Attack	horn-attack
+31	Fury Attack	fury-attack
+32	Horn Drill	horn-drill
+33	Tackle	tackle
+34	Body Slam	body-slam
+35	Wrap	wrap
+36	Take Down	take-down
+37	Thrash	thrash
+38	Double-Edge	double-edge
+39	Tail Whip	tail-whip
+40	Poison Sting	poison-sting
+41	Twineedle	twineedle
+42	Pin Missile	pin-missile
+43	Leer	leer
+44	Bite	bite
+45	Growl	growl
+46	Roar	roar
+47	Sing	sing
+48	Supersonic	supersonic
+49	Sonic Boom	sonic-boom
+50	Disable	disable
+51	Acid	acid
+52	Ember	ember
+53	Flamethrower	flamethrower
+54	Mist	mist
+55	Water Gun	water-gun
+56	Hydro Pump	hydro-pump
+57	Surf	surf
+58	Ice Beam	ice-beam
+59	Blizzard	blizzard
+60	Psybeam	psybeam
+61	Bubble Beam	bubble-beam
+62	Aurora Beam	aurora-beam
+63	Hyper Beam	hyper-beam
+64	Peck	peck
+65	Drill Peck	drill-peck
+66	Submission	submission
+67	Low Kick	low-kick
+68	Counter	counter
+69	Seismic Toss	seismic-toss
+70	Strength	strength
+71	Absorb	absorb
+72	Mega Drain	mega-drain
+73	Leech Seed	leech-seed
+74	Growth	growth
+75	Razor Leaf	razor-leaf
+76	Solar Beam	solar-beam
+77	Poison Powder	poison-powder
+78	Stun Spore	stun-spore
+79	Sleep Powder	sleep-powder
+80	Petal Dance	petal-dance
+81	String Shot	string-shot
+82	Dragon Rage	dragon-rage
+83	Fire Spin	fire-spin
+84	Thunder Shock	thunder-shock
+85	Thunderbolt	thunderbolt
+86	Thunder Wave	thunder-wave
+87	Thunder	thunder
+88	Rock Throw	rock-throw
+89	Earthquake	earthquake
+90	Fissure	fissure
+91	Dig	dig
+92	Toxic	toxic
+93	Confusion	confusion
+94	Psychic	psychic
+95	Hypnosis	hypnosis
+96	Meditate	meditate
+97	Agility	agility
+98	Quick Attack	quick-attack
+99	Rage	rage
+100	Teleport	teleport
+101	Night Shade	night-shade
+102	Mimic	mimic
+103	Screech	screech
+104	Double Team	double-team
+105	Recover	recover
+106	Harden	harden
+107	Minimize	minimize
+108	Smokescreen	smokescreen
+109	Confuse Ray	confuse-ray
+110	Withdraw	withdraw
+111	Defense Curl	defense-curl
+112	Barrier	barrier
+113	Light Screen	light-screen
+114	Haze	haze
+115	Reflect	reflect
+116	Focus Energy	focus-energy
+117	Bide	bide
+118	Metronome	metronome
+119	Mirror Move	mirror-move
+120	Self-Destruct	self-destruct
+121	Egg Bomb	egg-bomb
+122	Lick	lick
+123	Smog	smog
+124	Sludge	sludge
+125	Bone Club	bone-club
+126	Fire Blast	fire-blast
+127	Waterfall	waterfall
+128	Clamp	clamp
+129	Swift	swift
+130	Skull Bash	skull-bash
+131	Spike Cannon	spike-cannon
+132	Constrict	constrict
+133	Amnesia	amnesia
+134	Kinesis	kinesis
+135	Soft-Boiled	soft-boiled
+136	High Jump Kick	high-jump-kick
+137	Glare	glare
+138	Dream Eater	dream-eater
+139	Poison Gas	poison-gas
+140	Barrage	barrage
+141	Leech Life	leech-life
+142	Lovely Kiss	lovely-kiss
+143	Sky Attack	sky-attack
+144	Transform	transform
+145	Bubble	bubble
+146	Dizzy Punch	dizzy-punch
+147	Spore	spore
+148	Flash	flash
+149	Psywave	psywave
+150	Splash	splash
+151	Acid Armor	acid-armor
+152	Crabhammer	crabhammer
+153	Explosion	explosion
+154	Fury Swipes	fury-swipes
+155	Bonemerang	bonemerang
+156	Rest	rest
+157	Rock Slide	rock-slide
+158	Hyper Fang	hyper-fang
+159	Sharpen	sharpen
+160	Conversion	conversion
+161	Tri Attack	tri-attack
+162	Super Fang	super-fang
+163	Slash	slash
+164	Substitute	substitute
+165	Struggle	struggle
+166	Sketch	sketch
+167	Triple Kick	triple-kick
+168	Thief	thief
+169	Spider Web	spider-web
+170	Mind Reader	mind-reader
+171	Nightmare	nightmare
+172	Flame Wheel	flame-wheel
+173	Snore	snore
+174	Curse	curse
+175	Flail	flail
+176	Conversion 2	conversion-2
+177	Aeroblast	aeroblast
+178	Cotton Spore	cotton-spore
+179	Reversal	reversal
+180	Spite	spite
+181	Powder Snow	powder-snow
+182	Protect	protect
+183	Mach Punch	mach-punch
+184	Scary Face	scary-face
+185	Feint Attack	feint-attack
+186	Sweet Kiss	sweet-kiss
+187	Belly Drum	belly-drum
+188	Sludge Bomb	sludge-bomb
+189	Mud-Slap	mud-slap
+190	Octazooka	octazooka
+191	Spikes	spikes
+192	Zap Cannon	zap-cannon
+193	Foresight	foresight
+194	Destiny Bond	destiny-bond
+195	Perish Song	perish-song
+196	Icy Wind	icy-wind
+197	Detect	detect
+198	Bone Rush	bone-rush
+199	Lock-On	lock-on
+200	Outrage	outrage
+201	Sandstorm	sandstorm
+202	Giga Drain	giga-drain
+203	Endure	endure
+204	Charm	charm
+205	Rollout	rollout
+206	False Swipe	false-swipe
+207	Swagger	swagger
+208	Milk Drink	milk-drink
+209	Spark	spark
+210	Fury Cutter	fury-cutter
+211	Steel Wing	steel-wing
+212	Mean Look	mean-look
+213	Attract	attract
+214	Sleep Talk	sleep-talk
+215	Heal Bell	heal-bell
+216	Return	return
+217	Present	present
+218	Frustration	frustration
+219	Safeguard	safeguard
+220	Pain Split	pain-split
+221	Sacred Fire	sacred-fire
+222	Magnitude	magnitude
+223	Dynamic Punch	dynamic-punch
+224	Megahorn	megahorn
+225	Dragon Breath	dragon-breath
+226	Baton Pass	baton-pass
+227	Encore	encore
+228	Pursuit	pursuit
+229	Rapid Spin	rapid-spin
+230	Sweet Scent	sweet-scent
+231	Iron Tail	iron-tail
+232	Metal Claw	metal-claw
+233	Vital Throw	vital-throw
+234	Morning Sun	morning-sun
+235	Synthesis	synthesis
+236	Moonlight	moonlight
+237	Hidden Power	hidden-power
+238	Cross Chop	cross-chop
+239	Twister	twister
+240	Rain Dance	rain-dance
+241	Sunny Day	sunny-day
+242	Crunch	crunch
+243	Mirror Coat	mirror-coat
+244	Psych Up	psych-up
+245	Extreme Speed	extreme-speed
+246	Ancient Power	ancient-power
+247	Shadow Ball	shadow-ball
+248	Future Sight	future-sight
+249	Rock Smash	rock-smash
+250	Whirlpool	whirlpool
+251	Beat Up	beat-up
+252	Fake Out	fake-out
+253	Uproar	uproar
+254	Stockpile	stockpile
+255	Spit Up	spit-up
+256	Swallow	swallow
+257	Heat Wave	heat-wave
+258	Hail	hail
+259	Torment	torment
+260	Flatter	flatter
+261	Will-O-Wisp	will-o-wisp
+262	Memento	memento
+263	Facade	facade
+264	Focus Punch	focus-punch
+265	Smelling Salts	smelling-salts
+266	Follow Me	follow-me
+267	Nature Power	nature-power
+268	Charge	charge
+269	Taunt	taunt
+270	Helping Hand	helping-hand
+271	Trick	trick
+272	Role Play	role-play
+273	Wish	wish
+274	Assist	assist
+275	Ingrain	ingrain
+276	Superpower	superpower
+277	Magic Coat	magic-coat
+278	Recycle	recycle
+279	Revenge	revenge
+280	Brick Break	brick-break
+281	Yawn	yawn
+282	Knock Off	knock-off
+283	Endeavor	endeavor
+284	Eruption	eruption
+285	Skill Swap	skill-swap
+286	Imprison	imprison
+287	Refresh	refresh
+288	Grudge	grudge
+289	Snatch	snatch
+290	Secret Power	secret-power
+291	Dive	dive
+292	Arm Thrust	arm-thrust
+293	Camouflage	camouflage
+294	Tail Glow	tail-glow
+295	Luster Purge	luster-purge
+296	Mist Ball	mist-ball
+297	Feather Dance	feather-dance
+298	Teeter Dance	teeter-dance
+299	Blaze Kick	blaze-kick
+300	Mud Sport	mud-sport
+301	Ice Ball	ice-ball
+302	Needle Arm	needle-arm
+303	Slack Off	slack-off
+304	Hyper Voice	hyper-voice
+305	Poison Fang	poison-fang
+306	Crush Claw	crush-claw
+307	Blast Burn	blast-burn
+308	Hydro Cannon	hydro-cannon
+309	Meteor Mash	meteor-mash
+310	Astonish	astonish
+311	Weather Ball	weather-ball
+312	Aromatherapy	aromatherapy
+313	Fake Tears	fake-tears
+314	Air Cutter	air-cutter
+315	Overheat	overheat
+316	Odor Sleuth	odor-sleuth
+317	Rock Tomb	rock-tomb
+318	Silver Wind	silver-wind
+319	Metal Sound	metal-sound
+320	Grass Whistle	grass-whistle
+321	Tickle	tickle
+322	Cosmic Power	cosmic-power
+323	Water Spout	water-spout
+324	Signal Beam	signal-beam
+325	Shadow Punch	shadow-punch
+326	Extrasensory	extrasensory
+327	Sky Uppercut	sky-uppercut
+328	Sand Tomb	sand-tomb
+329	Sheer Cold	sheer-cold
+330	Muddy Water	muddy-water
+331	Bullet Seed	bullet-seed
+332	Aerial Ace	aerial-ace
+333	Icicle Spear	icicle-spear
+334	Iron Defense	iron-defense
+335	Block	block
+336	Howl	howl
+337	Dragon Claw	dragon-claw
+338	Frenzy Plant	frenzy-plant
+339	Bulk Up	bulk-up
+340	Bounce	bounce
+341	Mud Shot	mud-shot
+342	Poison Tail	poison-tail
+343	Covet	covet
+344	Volt Tackle	volt-tackle
+345	Magical Leaf	magical-leaf
+346	Water Sport	water-sport
+347	Calm Mind	calm-mind
+348	Leaf Blade	leaf-blade
+349	Dragon Dance	dragon-dance
+350	Rock Blast	rock-blast
+351	Shock Wave	shock-wave
+352	Water Pulse	water-pulse
+353	Doom Desire	doom-desire
+354	Psycho Boost	psycho-boost
+355	Roost	roost
+356	Gravity	gravity
+357	Miracle Eye	miracle-eye
+358	Wake-Up Slap	wake-up-slap
+359	Hammer Arm	hammer-arm
+360	Gyro Ball	gyro-ball
+361	Healing Wish	healing-wish
+362	Brine	brine
+363	Natural Gift	natural-gift
+364	Feint	feint
+365	Pluck	pluck
+366	Tailwind	tailwind
+367	Acupressure	acupressure
+368	Metal Burst	metal-burst
+369	U-turn	u-turn
+370	Close Combat	close-combat
+371	Payback	payback
+372	Assurance	assurance
+373	Embargo	embargo
+374	Fling	fling
+375	Psycho Shift	psycho-shift
+376	Trump Card	trump-card
+377	Heal Block	heal-block
+378	Wring Out	wring-out
+379	Power Trick	power-trick
+380	Gastro Acid	gastro-acid
+381	Lucky Chant	lucky-chant
+382	Me First	me-first
+383	Copycat	copycat
+384	Power Swap	power-swap
+385	Guard Swap	guard-swap
+386	Punishment	punishment
+387	Last Resort	last-resort
+388	Worry Seed	worry-seed
+389	Sucker Punch	sucker-punch
+390	Toxic Spikes	toxic-spikes
+391	Heart Swap	heart-swap
+392	Aqua Ring	aqua-ring
+393	Magnet Rise	magnet-rise
+394	Flare Blitz	flare-blitz
+395	Force Palm	force-palm
+396	Aura Sphere	aura-sphere
+397	Rock Polish	rock-polish
+398	Poison Jab	poison-jab
+399	Dark Pulse	dark-pulse
+400	Night Slash	night-slash
+401	Aqua Tail	aqua-tail
+402	Seed Bomb	seed-bomb
+403	Air Slash	air-slash
+404	X-Scissor	x-scissor
+405	Bug Buzz	bug-buzz
+406	Dragon Pulse	dragon-pulse
+407	Dragon Rush	dragon-rush
+408	Power Gem	power-gem
+409	Drain Punch	drain-punch
+410	Vacuum Wave	vacuum-wave
+411	Focus Blast	focus-blast
+412	Energy Ball	energy-ball
+413	Brave Bird	brave-bird
+414	Earth Power	earth-power
+415	Switcheroo	switcheroo
+416	Giga Impact	giga-impact
+417	Nasty Plot	nasty-plot
+418	Bullet Punch	bullet-punch
+419	Avalanche	avalanche
+420	Ice Shard	ice-shard
+421	Shadow Claw	shadow-claw
+422	Thunder Fang	thunder-fang
+423	Ice Fang	ice-fang
+424	Fire Fang	fire-fang
+425	Shadow Sneak	shadow-sneak
+426	Mud Bomb	mud-bomb
+427	Psycho Cut	psycho-cut
+428	Zen Headbutt	zen-headbutt
+429	Mirror Shot	mirror-shot
+430	Flash Cannon	flash-cannon
+431	Rock Climb	rock-climb
+432	Defog	defog
+433	Trick Room	trick-room
+434	Draco Meteor	draco-meteor
+435	Discharge	discharge
+436	Lava Plume	lava-plume
+437	Leaf Storm	leaf-storm
+438	Power Whip	power-whip
+439	Rock Wrecker	rock-wrecker
+440	Cross Poison	cross-poison
+441	Gunk Shot	gunk-shot
+442	Iron Head	iron-head
+443	Magnet Bomb	magnet-bomb
+444	Stone Edge	stone-edge
+445	Captivate	captivate
+446	Stealth Rock	stealth-rock
+447	Grass Knot	grass-knot
+448	Chatter	chatter
+449	Judgment	judgment
+450	Bug Bite	bug-bite
+451	Charge Beam	charge-beam
+452	Wood Hammer	wood-hammer
+453	Aqua Jet	aqua-jet
+454	Attack Order	attack-order
+455	Defend Order	defend-order
+456	Heal Order	heal-order
+457	Head Smash	head-smash
+458	Double Hit	double-hit
+459	Roar of Time	roar-of-time
+460	Spacial Rend	spacial-rend
+461	Lunar Dance	lunar-dance
+462	Crush Grip	crush-grip
+463	Magma Storm	magma-storm
+464	Dark Void	dark-void
+465	Seed Flare	seed-flare
+466	Ominous Wind	ominous-wind
+467	Shadow Force	shadow-force
+468	Hone Claws	hone-claws
+469	Wide Guard	wide-guard
+470	Guard Split	guard-split
+471	Power Split	power-split
+472	Wonder Room	wonder-room
+473	Psyshock	psyshock
+474	Venoshock	venoshock
+475	Autotomize	autotomize
+476	Rage Powder	rage-powder
+477	Telekinesis	telekinesis
+478	Magic Room	magic-room
+479	Smack Down	smack-down
+480	Storm Throw	storm-throw
+481	Flame Burst	flame-burst
+482	Sludge Wave	sludge-wave
+483	Quiver Dance	quiver-dance
+484	Heavy Slam	heavy-slam
+485	Synchronoise	synchronoise
+486	Electro Ball	electro-ball
+487	Soak	soak
+488	Flame Charge	flame-charge
+489	Coil	coil
+490	Low Sweep	low-sweep
+491	Acid Spray	acid-spray
+492	Foul Play	foul-play
+493	Simple Beam	simple-beam
+494	Entrainment	entrainment
+495	After You	after-you
+496	Round	round
+497	Echoed Voice	echoed-voice
+498	Chip Away	chip-away
+499	Clear Smog	clear-smog
+500	Stored Power	stored-power
+501	Quick Guard	quick-guard
+502	Ally Switch	ally-switch
+503	Scald	scald
+504	Shell Smash	shell-smash
+505	Heal Pulse	heal-pulse
+506	Hex	hex
+507	Sky Drop	sky-drop
+508	Shift Gear	shift-gear
+509	Circle Throw	circle-throw
+510	Incinerate	incinerate
+511	Quash	quash
+512	Acrobatics	acrobatics
+513	Reflect Type	reflect-type
+514	Retaliate	retaliate
+515	Final Gambit	final-gambit
+516	Bestow	bestow
+517	Inferno	inferno
+518	Water Pledge	water-pledge
+519	Fire Pledge	fire-pledge
+520	Grass Pledge	grass-pledge
+521	Volt Switch	volt-switch
+522	Struggle Bug	struggle-bug
+523	Bulldoze	bulldoze
+524	Frost Breath	frost-breath
+525	Dragon Tail	dragon-tail
+526	Work Up	work-up
+527	Electroweb	electroweb
+528	Wild Charge	wild-charge
+529	Drill Run	drill-run
+530	Dual Chop	dual-chop
+531	Heart Stamp	heart-stamp
+532	Horn Leech	horn-leech
+533	Sacred Sword	sacred-sword
+534	Razor Shell	razor-shell
+535	Heat Crash	heat-crash
+536	Leaf Tornado	leaf-tornado
+537	Steamroller	steamroller
+538	Cotton Guard	cotton-guard
+539	Night Daze	night-daze
+540	Psystrike	psystrike
+541	Tail Slap	tail-slap
+542	Hurricane	hurricane
+543	Head Charge	head-charge
+544	Gear Grind	gear-grind
+545	Searing Shot	searing-shot
+546	Techno Blast	techno-blast
+547	Relic Song	relic-song
+548	Secret Sword	secret-sword
+549	Glaciate	glaciate
+550	Bolt Strike	bolt-strike
+551	Blue Flare	blue-flare
+552	Fiery Dance	fiery-dance
+553	Freeze Shock	freeze-shock
+554	Ice Burn	ice-burn
+555	Snarl	snarl
+556	Icicle Crash	icicle-crash
+557	V-create	v-create
+558	Fusion Flare	fusion-flare
+559	Fusion Bolt	fusion-bolt
+560	Flying Press	flying-press
+561	Mat Block	mat-block
+562	Belch	belch
+563	Rototiller	rototiller
+564	Sticky Web	sticky-web
+565	Fell Stinger	fell-stinger
+566	Phantom Force	phantom-force
+567	Trick-or-Treat	trick-or-treat
+568	Noble Roar	noble-roar
+569	Ion Deluge	ion-deluge
+570	Parabolic Charge	parabolic-charge
+571	Forest’s Curse	forests-curse
+572	Petal Blizzard	petal-blizzard
+573	Freeze-Dry	freeze-dry
+574	Disarming Voice	disarming-voice
+575	Parting Shot	parting-shot
+576	Topsy-Turvy	topsy-turvy
+577	Draining Kiss	draining-kiss
+578	Crafty Shield	crafty-shield
+579	Flower Shield	flower-shield
+580	Grassy Terrain	grassy-terrain
+581	Misty Terrain	misty-terrain
+582	Electrify	electrify
+583	Play Rough	play-rough
+584	Fairy Wind	fairy-wind
+585	Moonblast	moonblast
+586	Boomburst	boomburst
+587	Fairy Lock	fairy-lock
+588	King’s Shield	kings-shield
+589	Play Nice	play-nice
+590	Confide	confide
+591	Diamond Storm	diamond-storm
+592	Steam Eruption	steam-eruption
+593	Hyperspace Hole	hyperspace-hole
+594	Water Shuriken	water-shuriken
+595	Mystical Fire	mystical-fire
+596	Spiky Shield	spiky-shield
+597	Aromatic Mist	aromatic-mist
+598	Eerie Impulse	eerie-impulse
+599	Venom Drench	venom-drench
+600	Powder	powder
+601	Geomancy	geomancy
+602	Magnetic Flux	magnetic-flux
+603	Happy Hour	happy-hour
+604	Electric Terrain	electric-terrain
+605	Dazzling Gleam	dazzling-gleam
+606	Celebrate	celebrate
+607	Hold Hands	hold-hands
+608	Baby-Doll Eyes	baby-doll-eyes
+609	Nuzzle	nuzzle
+610	Hold Back	hold-back
+611	Infestation	infestation
+612	Power-Up Punch	power-up-punch
+613	Oblivion Wing	oblivion-wing
+614	Thousand Arrows	thousand-arrows
+615	Thousand Waves	thousand-waves
+616	Land’s Wrath	lands-wrath
+617	Light of Ruin	light-of-ruin
+618	Origin Pulse	origin-pulse
+619	Precipice Blades	precipice-blades
+620	Dragon Ascent	dragon-ascent
+621	Hyperspace Fury	hyperspace-fury
+622	Breakneck Blitz	breakneck-blitz--physical
+623	Breakneck Blitz	breakneck-blitz--special
+624	All-Out Pummeling	all-out-pummeling--physical
+625	All-Out Pummeling	all-out-pummeling--special
+626	Supersonic Skystrike	supersonic-skystrike--physical
+627	Supersonic Skystrike	supersonic-skystrike--special
+628	Acid Downpour	acid-downpour--physical
+629	Acid Downpour	acid-downpour--special
+630	Tectonic Rage	tectonic-rage--physical
+631	Tectonic Rage	tectonic-rage--special
+632	Continental Crush	continental-crush--physical
+633	Continental Crush	continental-crush--special
+634	Savage Spin-Out	savage-spin-out--physical
+635	Savage Spin-Out	savage-spin-out--special
+636	Never-Ending Nightmare	never-ending-nightmare--physical
+637	Never-Ending Nightmare	never-ending-nightmare--special
+638	Corkscrew Crash	corkscrew-crash--physical
+639	Corkscrew Crash	corkscrew-crash--special
+640	Inferno Overdrive	inferno-overdrive--physical
+641	Inferno Overdrive	inferno-overdrive--special
+642	Hydro Vortex	hydro-vortex--physical
+643	Hydro Vortex	hydro-vortex--special
+644	Bloom Doom	bloom-doom--physical
+645	Bloom Doom	bloom-doom--special
+646	Gigavolt Havoc	gigavolt-havoc--physical
+647	Gigavolt Havoc	gigavolt-havoc--special
+648	Shattered Psyche	shattered-psyche--physical
+649	Shattered Psyche	shattered-psyche--special
+650	Subzero Slammer	subzero-slammer--physical
+651	Subzero Slammer	subzero-slammer--special
+652	Devastating Drake	devastating-drake--physical
+653	Devastating Drake	devastating-drake--special
+654	Black Hole Eclipse	black-hole-eclipse--physical
+655	Black Hole Eclipse	black-hole-eclipse--special
+656	Twinkle Tackle	twinkle-tackle--physical
+657	Twinkle Tackle	twinkle-tackle--special
+658	Catastropika	catastropika
+659	Shore Up	shore-up
+660	First Impression	first-impression
+661	Baneful Bunker	baneful-bunker
+662	Spirit Shackle	spirit-shackle
+663	Darkest Lariat	darkest-lariat
+664	Sparkling Aria	sparkling-aria
+665	Ice Hammer	ice-hammer
+666	Floral Healing	floral-healing
+667	High Horsepower	high-horsepower
+668	Strength Sap	strength-sap
+669	Solar Blade	solar-blade
+670	Leafage	leafage
+671	Spotlight	spotlight
+672	Toxic Thread	toxic-thread
+673	Laser Focus	laser-focus
+674	Gear Up	gear-up
+675	Throat Chop	throat-chop
+676	Pollen Puff	pollen-puff
+677	Anchor Shot	anchor-shot
+678	Psychic Terrain	psychic-terrain
+679	Lunge	lunge
+680	Fire Lash	fire-lash
+681	Power Trip	power-trip
+682	Burn Up	burn-up
+683	Speed Swap	speed-swap
+684	Smart Strike	smart-strike
+685	Purify	purify
+686	Revelation Dance	revelation-dance
+687	Core Enforcer	core-enforcer
+688	Trop Kick	trop-kick
+689	Instruct	instruct
+690	Beak Blast	beak-blast
+691	Clanging Scales	clanging-scales
+692	Dragon Hammer	dragon-hammer
+693	Brutal Swing	brutal-swing
+694	Aurora Veil	aurora-veil
+695	Sinister Arrow Raid	sinister-arrow-raid
+696	Malicious Moonsault	malicious-moonsault
+697	Oceanic Operetta	oceanic-operetta
+698	Guardian of Alola	guardian-of-alola
+699	Soul-Stealing 7-Star Strike	soul-stealing-7-star-strike
+700	Stoked Sparksurfer	stoked-sparksurfer
+701	Pulverizing Pancake	pulverizing-pancake
+702	Extreme Evoboost	extreme-evoboost
+703	Genesis Supernova	genesis-supernova
+704	Shell Trap	shell-trap
+705	Fleur Cannon	fleur-cannon
+706	Psychic Fangs	psychic-fangs
+707	Stomping Tantrum	stomping-tantrum
+708	Shadow Bone	shadow-bone
+709	Accelerock	accelerock
+710	Liquidation	liquidation
+711	Prismatic Laser	prismatic-laser
+712	Spectral Thief	spectral-thief
+713	Sunsteel Strike	sunsteel-strike
+714	Moongeist Beam	moongeist-beam
+715	Tearful Look	tearful-look
+716	Zing Zap	zing-zap
+717	Nature’s Madness	natures-madness
+718	Multi-Attack	multi-attack
+719	10,000,000 Volt Thunderbolt	10-000-000-volt-thunderbolt
+720	Mind Blown	mind-blown
+721	Plasma Fists	plasma-fists
+722	Photon Geyser	photon-geyser
+723	Light That Burns the Sky	light-that-burns-the-sky
+724	Searing Sunraze Smash	searing-sunraze-smash
+725	Menacing Moonraze Maelstrom	menacing-moonraze-maelstrom
+726	Let’s Snuggle Forever	lets-snuggle-forever
+727	Splintered Stormshards	splintered-stormshards
+728	Clangorous Soulblaze	clangorous-soulblaze
+729	Zippy Zap	zippy-zap
+730	Splishy Splash	splishy-splash
+731	Floaty Fall	floaty-fall
+732	Pika Papow	pika-papow
+733	Bouncy Bubble	bouncy-bubble
+734	Buzzy Buzz	buzzy-buzz
+735	Sizzly Slide	sizzly-slide
+736	Glitzy Glow	glitzy-glow
+737	Baddy Bad	baddy-bad
+738	Sappy Seed	sappy-seed
+739	Freezy Frost	freezy-frost
+740	Sparkly Swirl	sparkly-swirl
+741	Veevee Volley	veevee-volley
+742	Double Iron Bash	double-iron-bash
+743	Max Guard	max-guard
+744	Dynamax Cannon	dynamax-cannon
+745	Snipe Shot	snipe-shot
+746	Jaw Lock	jaw-lock
+747	Stuff Cheeks	stuff-cheeks
+748	No Retreat	no-retreat
+749	Tar Shot	tar-shot
+750	Magic Powder	magic-powder
+751	Dragon Darts	dragon-darts
+752	Teatime	teatime
+753	Octolock	octolock
+754	Bolt Beak	bolt-beak
+755	Fishious Rend	fishious-rend
+756	Court Change	court-change
+757	Max Flare	max-flare
+758	Max Flutterby	max-flutterby
+759	Max Lightning	max-lightning
+760	Max Strike	max-strike
+761	Max Knuckle	max-knuckle
+762	Max Phantasm	max-phantasm
+763	Max Hailstorm	max-hailstorm
+764	Max Ooze	max-ooze
+765	Max Geyser	max-geyser
+766	Max Airstream	max-airstream
+767	Max Starfall	max-starfall
+768	Max Wyrmwind	max-wyrmwind
+769	Max Mindstorm	max-mindstorm
+770	Max Rockfall	max-rockfall
+771	Max Quake	max-quake
+772	Max Darkness	max-darkness
+773	Max Overgrowth	max-overgrowth
+774	Max Steelspike	max-steelspike
+775	Clangorous Soul	clangorous-soul
+776	Body Press	body-press
+777	Decorate	decorate
+778	Drum Beating	drum-beating
+779	Snap Trap	snap-trap
+780	Pyro Ball	pyro-ball
+781	Behemoth Blade	behemoth-blade
+782	Behemoth Bash	behemoth-bash
+783	Aura Wheel	aura-wheel
+784	Breaking Swipe	breaking-swipe
+785	Branch Poke	branch-poke
+786	Overdrive	overdrive
+787	Apple Acid	apple-acid
+788	Grav Apple	grav-apple
+789	Spirit Break	spirit-break
+790	Strange Steam	strange-steam
+791	Life Dew	life-dew
+792	Obstruct	obstruct
+793	False Surrender	false-surrender
+794	Meteor Assault	meteor-assault
+795	Eternabeam	eternabeam
+796	Steel Beam	steel-beam
+797	Expanding Force	expanding-force
+798	Steel Roller	steel-roller
+799	Scale Shot	scale-shot
+800	Meteor Beam	meteor-beam
+801	Shell Side Arm	shell-side-arm
+802	Misty Explosion	misty-explosion
+803	Grassy Glide	grassy-glide
+804	Rising Voltage	rising-voltage
+805	Terrain Pulse	terrain-pulse
+806	Skitter Smack	skitter-smack
+807	Burning Jealousy	burning-jealousy
+808	Lash Out	lash-out
+809	Poltergeist	poltergeist
+810	Corrosive Gas	corrosive-gas
+811	Coaching	coaching
+812	Flip Turn	flip-turn
+813	Triple Axel	triple-axel
+814	Dual Wingbeat	dual-wingbeat
+815	Scorching Sands	scorching-sands
+816	Jungle Healing	jungle-healing
+817	Wicked Blow	wicked-blow
+818	Surging Strikes	surging-strikes
+819	Thunder Cage	thunder-cage
+820	Dragon Energy	dragon-energy
+821	Freezing Glare	freezing-glare
+822	Fiery Wrath	fiery-wrath
+823	Thunderous Kick	thunderous-kick
+824	Glacial Lance	glacial-lance
+825	Astral Barrage	astral-barrage
+826	Eerie Spell	eerie-spell
+10001	Shadow Rush	shadow-rush
+10002	Shadow Blast	shadow-blast
+10003	Shadow Blitz	shadow-blitz
+10004	Shadow Bolt	shadow-bolt
+10005	Shadow Break	shadow-break
+10006	Shadow Chill	shadow-chill
+10007	Shadow End	shadow-end
+10008	Shadow Fire	shadow-fire
+10009	Shadow Rave	shadow-rave
+10010	Shadow Storm	shadow-storm
+10011	Shadow Wave	shadow-wave
+10012	Shadow Down	shadow-down
+10013	Shadow Half	shadow-half
+10014	Shadow Hold	shadow-hold
+10015	Shadow Mist	shadow-mist
+10016	Shadow Panic	shadow-panic
+10017	Shadow Shed	shadow-shed
+10018	Shadow Sky	shadow-sky

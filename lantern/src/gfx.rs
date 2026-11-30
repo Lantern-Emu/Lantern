@@ -1,0 +1,351 @@
+//! Drawing helpers: text, images, gradients, rounded shapes. Layout is done in a
+//! 1080-pixel-tall logical space and scaled to the window by `s`.
+
+use image::{imageops, RgbaImage};
+use sdl2::pixels::{Color, PixelFormatEnum};
+use sdl2::rect::Rect;
+use sdl2::render::{BlendMode, Canvas, Texture, TextureCreator};
+use sdl2::video::{Window, WindowContext};
+use std::collections::HashMap;
+use std::path::Path;
+
+/// Something on screen the mouse can click.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hit {
+    /// Acts like pressing this key.
+    Key(sdl2::keyboard::Keycode),
+    /// Library card (game index).
+    Card(usize),
+    /// Entry in a list (list id, index): 0 bank games, 1 bank rows, 2 menus, 3 add-game rows.
+    Item(u8, usize),
+}
+
+pub struct Gfx {
+    /// Clickable areas drawn this frame (window pixels).
+    pub hits: Vec<(Rect, Hit)>,
+    pub canvas: Canvas<Window>,
+    pub tc: TextureCreator<WindowContext>,
+    regular: fontdue::Font,
+    bold: fontdue::Font,
+    /// Used per character when the main font lacks a glyph (♂ ♀ ★ ✓ …).
+    fallback: Option<fontdue::Font>,
+    text: HashMap<(String, u32, bool), Texture>,
+    grad_v: Texture,
+    grad_h: Texture,
+    circle: Texture,
+    /// Window pixels per logical pixel.
+    pub s: f32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+fn load_font(paths: &[&str]) -> Result<fontdue::Font, String> {
+    for p in paths {
+        if let Ok(bytes) = std::fs::read(p) {
+            return fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())
+                .map_err(|e| e.to_string());
+        }
+    }
+    Err(format!("no UI font found (looked for {})", paths.join(", ")))
+}
+
+pub fn texture_from_rgba(tc: &TextureCreator<WindowContext>, img: &RgbaImage) -> Option<Texture> {
+    let mut t = tc
+        .create_texture_static(PixelFormatEnum::ABGR8888, img.width(), img.height())
+        .ok()?;
+    t.update(None, img.as_raw(), img.width() as usize * 4).ok()?;
+    t.set_blend_mode(BlendMode::Blend);
+    Some(t)
+}
+
+impl Gfx {
+    pub fn new(canvas: Canvas<Window>) -> Result<Gfx, String> {
+        sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "1");
+        let tc = canvas.texture_creator();
+        let regular = load_font(&[
+            "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/TTF/NotoSans-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        ])?;
+        let bold = load_font(&[
+            "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+            "/usr/share/fonts/TTF/NotoSans-Bold.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+        ])?;
+        let fallback = load_font(&[
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ])
+        .ok();
+        let ramp: Vec<u8> = (0..256).flat_map(|a| [255, 255, 255, a as u8]).collect();
+        let grad_v = texture_from_rgba(&tc, &RgbaImage::from_raw(1, 256, ramp.clone()).unwrap())
+            .ok_or("texture")?;
+        let grad_h =
+            texture_from_rgba(&tc, &RgbaImage::from_raw(256, 1, ramp).unwrap()).ok_or("texture")?;
+        let n = 128u32;
+        let circle_img = RgbaImage::from_fn(n, n, |x, y| {
+            let c = n as f32 / 2.0;
+            let d = ((x as f32 + 0.5 - c).powi(2) + (y as f32 + 0.5 - c).powi(2)).sqrt();
+            let a = (c - d).clamp(0.0, 1.0);
+            image::Rgba([255, 255, 255, (a * 255.0) as u8])
+        });
+        let circle = texture_from_rgba(&tc, &circle_img).ok_or("texture")?;
+        let mut g = Gfx { hits: Vec::new(), canvas, tc, regular, bold, fallback, text: HashMap::new(), grad_v, grad_h, circle, s: 1.0 };
+        g.update_scale();
+        Ok(g)
+    }
+
+    /// Renderer pixels per logical pixel.
+    pub fn scale(&self) -> f32 {
+        self.s
+    }
+
+    pub fn update_scale(&mut self) {
+        let (_, h) = self.canvas.output_size().unwrap_or((1920, 1080));
+        self.s = h as f32 / 1080.0;
+    }
+
+    /// Logical width of the window (height is always 1080).
+    pub fn lw(&self) -> f32 {
+        let (w, _) = self.canvas.output_size().unwrap_or((1920, 1080));
+        w as f32 / self.s
+    }
+
+    pub fn r(&self, x: f32, y: f32, w: f32, h: f32) -> Rect {
+        let s = self.s;
+        Rect::new(
+            (x * s).round() as i32,
+            (y * s).round() as i32,
+            ((w * s).round() as u32).max(1),
+            ((h * s).round() as u32).max(1),
+        )
+    }
+
+    /// Registers a clickable logical rect.
+    pub fn hit(&mut self, x: f32, y: f32, w: f32, h: f32, what: Hit) {
+        let r = self.r(x, y, w, h);
+        self.hits.push((r, what));
+    }
+
+    /// Topmost clickable thing under a window-pixel point.
+    pub fn hit_at(&self, x: i32, y: i32) -> Option<Hit> {
+        self.hits.iter().rev().find(|(r, _)| r.contains_point((x, y))).map(|(_, h)| *h)
+    }
+
+    pub fn fill(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color) {
+        let r = self.r(x, y, w, h);
+        self.canvas.set_blend_mode(BlendMode::Blend);
+        self.canvas.set_draw_color(c);
+        let _ = self.canvas.fill_rect(r);
+    }
+
+    /// Vertical gradient: alpha a0 at the top to a1 at the bottom.
+    pub fn grad_v(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color, a0: u8, a1: u8) {
+        let r = self.r(x, y, w, h);
+        let (lo, hi, flip) = if a0 <= a1 { (a0, a1, false) } else { (a1, a0, true) };
+        let src = Rect::new(0, lo as i32, 1, (hi - lo).max(1) as u32);
+        self.grad_v.set_color_mod(c.r, c.g, c.b);
+        self.grad_v.set_alpha_mod(c.a);
+        let _ = self.canvas.copy_ex(&self.grad_v, src, r, 0.0, None, false, flip);
+    }
+
+    /// Horizontal gradient: alpha a0 at the left to a1 at the right.
+    pub fn grad_h(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color, a0: u8, a1: u8) {
+        let r = self.r(x, y, w, h);
+        let (lo, hi, flip) = if a0 <= a1 { (a0, a1, false) } else { (a1, a0, true) };
+        let src = Rect::new(lo as i32, 0, (hi - lo).max(1) as u32, 1);
+        self.grad_h.set_color_mod(c.r, c.g, c.b);
+        self.grad_h.set_alpha_mod(c.a);
+        let _ = self.canvas.copy_ex(&self.grad_h, src, r, 0.0, None, flip, false);
+    }
+
+    pub fn circle(&mut self, cx: f32, cy: f32, radius: f32, c: Color) {
+        let r = self.r(cx - radius, cy - radius, radius * 2.0, radius * 2.0);
+        self.circle.set_color_mod(c.r, c.g, c.b);
+        self.circle.set_alpha_mod(c.a);
+        let _ = self.canvas.copy(&self.circle, None, r);
+    }
+
+    /// Pill: a rectangle with fully rounded ends.
+    pub fn pill(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color) {
+        let rad = h / 2.0;
+        self.circle(x + rad, y + rad, rad, c);
+        self.circle(x + w - rad, y + rad, rad, c);
+        self.fill(x + rad, y, (w - h).max(0.0), h, c);
+    }
+
+    fn text_tex(&mut self, s: &str, px: f32, bold: bool) -> Option<&Texture> {
+        if s.is_empty() {
+            return None;
+        }
+        let size = (px * self.s).round().max(4.0) as u32;
+        let key = (s.to_string(), size, bold);
+        if !self.text.contains_key(&key) {
+            if self.text.len() > 600 {
+                for (_, t) in self.text.drain() {
+                    unsafe { t.destroy() };
+                }
+            }
+            let font = if bold { &self.bold } else { &self.regular };
+            let mut fonts: Vec<&fontdue::Font> = vec![font];
+            if let Some(f) = &self.fallback {
+                fonts.push(f);
+            }
+            let mut layout =
+                fontdue::layout::Layout::new(fontdue::layout::CoordinateSystem::PositiveYDown);
+            // Split into runs: main font where it has the glyph, fallback otherwise.
+            let mut run = String::new();
+            let mut run_font = 0usize;
+            for ch in s.chars() {
+                let fi = if fonts.len() > 1 && font.lookup_glyph_index(ch) == 0 && !ch.is_whitespace() { 1 } else { 0 };
+                if fi != run_font && !run.is_empty() {
+                    layout.append(&fonts, &fontdue::layout::TextStyle::new(&run, size as f32, run_font));
+                    run.clear();
+                }
+                run_font = fi;
+                run.push(ch);
+            }
+            if !run.is_empty() {
+                layout.append(&fonts, &fontdue::layout::TextStyle::new(&run, size as f32, run_font));
+            }
+            let glyphs = layout.glyphs();
+            let w = glyphs
+                .iter()
+                .map(|g| (g.x + g.width as f32).ceil() as i32)
+                .max()
+                .unwrap_or(1)
+                .max(1) as u32
+                + 2;
+            let h = layout.height().ceil().max(1.0) as u32 + 2;
+            let mut img = RgbaImage::from_pixel(w, h, image::Rgba([255, 255, 255, 0]));
+            for g in glyphs {
+                if g.width == 0 {
+                    continue;
+                }
+                let (_, cov) = fonts[g.font_index].rasterize_config(g.key);
+                for gy in 0..g.height {
+                    for gx in 0..g.width {
+                        let x = g.x as i32 + gx as i32;
+                        let y = g.y as i32 + gy as i32;
+                        if x >= 0 && y >= 0 && (x as u32) < w && (y as u32) < h {
+                            let a = cov[gy * g.width + gx];
+                            let p = img.get_pixel_mut(x as u32, y as u32);
+                            p.0[3] = p.0[3].max(a);
+                        }
+                    }
+                }
+            }
+            let t = texture_from_rgba(&self.tc, &img)?;
+            self.text.insert(key.clone(), t);
+        }
+        self.text.get(&key)
+    }
+
+    /// Size of rendered text in logical pixels.
+    pub fn measure(&mut self, s: &str, px: f32, bold: bool) -> (f32, f32) {
+        let sc = self.s;
+        match self.text_tex(s, px, bold) {
+            Some(t) => {
+                let q = t.query();
+                (q.width as f32 / sc, q.height as f32 / sc)
+            }
+            None => (0.0, 0.0),
+        }
+    }
+
+    /// Draws text with its top edge at y. Returns the drawn width.
+    pub fn text(&mut self, s: &str, px: f32, bold: bool, x: f32, y: f32, c: Color, align: Align) -> f32 {
+        let sc = self.s;
+        let Some(t) = self.text_tex(s, px, bold) else { return 0.0 };
+        let q = t.query();
+        let w = q.width as f32 / sc;
+        let x = match align {
+            Align::Left => x,
+            Align::Center => x - w / 2.0,
+            Align::Right => x - w,
+        };
+        let r = Rect::new((x * sc).round() as i32, (y * sc).round() as i32, q.width, q.height);
+        // text_tex returned a shared borrow; re-fetch mutably for colour mods.
+        let size = (px * sc).round().max(4.0) as u32;
+        if let Some(t) = self.text.get_mut(&(s.to_string(), size, bold)) {
+            t.set_color_mod(c.r, c.g, c.b);
+            t.set_alpha_mod(c.a);
+            let _ = self.canvas.copy(t, None, r);
+        }
+        w
+    }
+
+    /// Draws `tex` to cover the logical rect (cropping, keeping aspect).
+    pub fn image_cover(&mut self, tex: &mut Texture, x: f32, y: f32, w: f32, h: f32, alpha: u8) {
+        let q = tex.query();
+        let (tw, th) = (q.width as f32, q.height as f32);
+        let scale = (w / tw).max(h / th);
+        let (cw, ch) = (w / scale, h / scale);
+        let src = Rect::new(((tw - cw) / 2.0) as i32, ((th - ch) / 2.0) as i32, cw as u32, ch as u32);
+        tex.set_alpha_mod(alpha);
+        let _ = self.canvas.copy(tex, src, self.r(x, y, w, h));
+    }
+
+    /// Draws `tex` fitted inside the logical box, anchored left/top. Returns drawn size.
+    pub fn image_fit(&mut self, tex: &mut Texture, x: f32, y: f32, w: f32, h: f32, alpha: u8) -> (f32, f32) {
+        let q = tex.query();
+        let scale = (w / q.width as f32).min(h / q.height as f32);
+        let (dw, dh) = (q.width as f32 * scale, q.height as f32 * scale);
+        tex.set_alpha_mod(alpha);
+        let _ = self.canvas.copy(tex, None, self.r(x, y + (h - dh), dw, dh));
+        (dw, dh)
+    }
+}
+
+// ---- image preparation -----------------------------------------------------
+
+pub fn open_image(path: &Path) -> Option<RgbaImage> {
+    image::open(path).ok().map(|i| i.to_rgba8())
+}
+
+/// Center-crop to the aspect w:h and resize to exactly w x h.
+pub fn crop_to(img: &RgbaImage, w: u32, h: u32) -> RgbaImage {
+    let (iw, ih) = (img.width() as f32, img.height() as f32);
+    let target = w as f32 / h as f32;
+    let (cw, ch) = if iw / ih > target { (ih * target, ih) } else { (iw, iw / target) };
+    let cropped = imageops::crop_imm(
+        img,
+        ((iw - cw) / 2.0) as u32,
+        ((ih - ch) / 2.0) as u32,
+        cw as u32,
+        ch as u32,
+    )
+    .to_image();
+    imageops::resize(&cropped, w, h, imageops::FilterType::Triangle)
+}
+
+pub fn round_corners(img: &mut RgbaImage, r: f32) {
+    let (w, h) = (img.width() as f32, img.height() as f32);
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+        let cx = if fx < r { r } else if fx > w - r { w - r } else { continue };
+        let cy = if fy < r { r } else if fy > h - r { h - r } else { continue };
+        let d = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
+        let a = (r - d + 0.5).clamp(0.0, 1.0);
+        p.0[3] = (p.0[3] as f32 * a) as u8;
+    }
+}
+
+/// A soft, dark backdrop from any artwork.
+pub fn backdrop(img: &RgbaImage) -> RgbaImage {
+    let small = crop_to(img, 320, 180);
+    let mut b = imageops::blur(&small, 5.0);
+    for p in b.pixels_mut() {
+        for c in 0..3 {
+            p.0[c] = (p.0[c] as f32 * 0.55) as u8;
+        }
+        p.0[3] = 255;
+    }
+    b
+}

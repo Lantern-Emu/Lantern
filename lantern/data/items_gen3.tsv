@@ -1,0 +1,309 @@
+1	Master Ball	master-ball
+2	Ultra Ball	ultra-ball
+3	Great Ball	great-ball
+4	Poké Ball	poke-ball
+5	Safari Ball	safari-ball
+6	Net Ball	net-ball
+7	Dive Ball	dive-ball
+8	Nest Ball	nest-ball
+9	Repeat Ball	repeat-ball
+10	Timer Ball	timer-ball
+11	Luxury Ball	luxury-ball
+12	Premier Ball	premier-ball
+13	Potion	potion
+14	Antidote	antidote
+15	Burn Heal	burn-heal
+16	Ice Heal	ice-heal
+17	Awakening	awakening
+18	Paralyze Heal	paralyze-heal
+19	Full Restore	full-restore
+20	Max Potion	max-potion
+21	Hyper Potion	hyper-potion
+22	Super Potion	super-potion
+23	Full Heal	full-heal
+24	Revive	revive
+25	Max Revive	max-revive
+26	Fresh Water	fresh-water
+27	Soda Pop	soda-pop
+28	Lemonade	lemonade
+29	Moomoo Milk	moomoo-milk
+30	Energy Powder	energy-powder
+31	Energy Root	energy-root
+32	Heal Powder	heal-powder
+33	Revival Herb	revival-herb
+34	Ether	ether
+35	Max Ether	max-ether
+36	Elixir	elixir
+37	Max Elixir	max-elixir
+38	Lava Cookie	lava-cookie
+44	Berry Juice	berry-juice
+45	Sacred Ash	sacred-ash
+63	HP Up	hp-up
+64	Protein	protein
+65	Iron	iron
+66	Carbos	carbos
+67	Calcium	calcium
+68	Rare Candy	rare-candy
+69	PP Up	pp-up
+70	Zinc	zinc
+71	PP Max	pp-max
+73	Guard Spec.	guard-spec
+74	Dire Hit	dire-hit
+75	X Attack	x-attack
+76	X Defense	x-defense
+77	X Speed	x-speed
+78	X Accuracy	x-accuracy
+79	X Sp. Atk	x-sp-atk
+80	Poké Doll	poke-doll
+81	Fluffy Tail	fluffy-tail
+39	Blue Flute	blue-flute
+40	Yellow Flute	yellow-flute
+41	Red Flute	red-flute
+42	Black Flute	black-flute
+43	White Flute	white-flute
+46	Shoal Salt	shoal-salt
+47	Shoal Shell	shoal-shell
+48	Red Shard	red-shard
+49	Blue Shard	blue-shard
+50	Yellow Shard	yellow-shard
+51	Green Shard	green-shard
+83	Super Repel	super-repel
+84	Max Repel	max-repel
+85	Escape Rope	escape-rope
+86	Repel	repel
+93	Sun Stone	sun-stone
+94	Moon Stone	moon-stone
+95	Fire Stone	fire-stone
+96	Thunder Stone	thunder-stone
+97	Water Stone	water-stone
+98	Leaf Stone	leaf-stone
+103	Tiny Mushroom	tiny-mushroom
+104	Big Mushroom	big-mushroom
+106	Pearl	pearl
+107	Big Pearl	big-pearl
+108	Stardust	stardust
+109	Star Piece	star-piece
+110	Nugget	nugget
+111	Heart Scale	heart-scale
+286	Root Fossil	root-fossil
+287	Claw Fossil	claw-fossil
+357	Helix Fossil	helix-fossil
+358	Dome Fossil	dome-fossil
+354	Old Amber	old-amber
+133	Cheri Berry	cheri-berry
+134	Chesto Berry	chesto-berry
+135	Pecha Berry	pecha-berry
+136	Rawst Berry	rawst-berry
+137	Aspear Berry	aspear-berry
+138	Leppa Berry	leppa-berry
+139	Oran Berry	oran-berry
+140	Persim Berry	persim-berry
+141	Lum Berry	lum-berry
+142	Sitrus Berry	sitrus-berry
+143	Figy Berry	figy-berry
+144	Wiki Berry	wiki-berry
+145	Mago Berry	mago-berry
+146	Aguav Berry	aguav-berry
+147	Iapapa Berry	iapapa-berry
+148	Razz Berry	razz-berry
+149	Bluk Berry	bluk-berry
+150	Nanab Berry	nanab-berry
+151	Wepear Berry	wepear-berry
+152	Pinap Berry	pinap-berry
+153	Pomeg Berry	pomeg-berry
+154	Kelpsy Berry	kelpsy-berry
+155	Qualot Berry	qualot-berry
+156	Hondew Berry	hondew-berry
+157	Grepa Berry	grepa-berry
+158	Tamato Berry	tamato-berry
+159	Cornn Berry	cornn-berry
+160	Magost Berry	magost-berry
+161	Rabuta Berry	rabuta-berry
+162	Nomel Berry	nomel-berry
+163	Spelon Berry	spelon-berry
+164	Pamtre Berry	pamtre-berry
+165	Watmel Berry	watmel-berry
+166	Durin Berry	durin-berry
+167	Belue Berry	belue-berry
+168	Liechi Berry	liechi-berry
+169	Ganlon Berry	ganlon-berry
+170	Salac Berry	salac-berry
+171	Petaya Berry	petaya-berry
+172	Apicot Berry	apicot-berry
+173	Lansat Berry	lansat-berry
+174	Starf Berry	starf-berry
+175	Enigma Berry	enigma-berry
+179	Bright Powder	bright-powder
+180	White Herb	white-herb
+181	Macho Brace	macho-brace
+182	Exp. Share	exp-share
+183	Quick Claw	quick-claw
+184	Soothe Bell	soothe-bell
+185	Mental Herb	mental-herb
+186	Choice Band	choice-band
+187	King’s Rock	kings-rock
+188	Silver Powder	silver-powder
+189	Amulet Coin	amulet-coin
+190	Cleanse Tag	cleanse-tag
+191	Soul Dew	soul-dew
+192	Deep Sea Tooth	deep-sea-tooth
+193	Deep Sea Scale	deep-sea-scale
+194	Smoke Ball	smoke-ball
+195	Everstone	everstone
+196	Focus Band	focus-band
+197	Lucky Egg	lucky-egg
+198	Scope Lens	scope-lens
+199	Metal Coat	metal-coat
+200	Leftovers	leftovers
+201	Dragon Scale	dragon-scale
+202	Light Ball	light-ball
+203	Soft Sand	soft-sand
+204	Hard Stone	hard-stone
+205	Miracle Seed	miracle-seed
+206	Black Glasses	black-glasses
+207	Black Belt	black-belt
+208	Magnet	magnet
+209	Mystic Water	mystic-water
+210	Sharp Beak	sharp-beak
+211	Poison Barb	poison-barb
+212	Never-Melt Ice	never-melt-ice
+213	Spell Tag	spell-tag
+214	Twisted Spoon	twisted-spoon
+215	Charcoal	charcoal
+216	Dragon Fang	dragon-fang
+217	Silk Scarf	silk-scarf
+218	Upgrade	up-grade
+219	Shell Bell	shell-bell
+220	Sea Incense	sea-incense
+221	Lax Incense	lax-incense
+222	Lucky Punch	lucky-punch
+223	Metal Powder	metal-powder
+224	Thick Club	thick-club
+225	Leek	stick
+254	Red Scarf	red-scarf
+255	Blue Scarf	blue-scarf
+256	Pink Scarf	pink-scarf
+257	Green Scarf	green-scarf
+258	Yellow Scarf	yellow-scarf
+289	TM01	tm01
+290	TM02	tm02
+291	TM03	tm03
+292	TM04	tm04
+293	TM05	tm05
+294	TM06	tm06
+295	TM07	tm07
+296	TM08	tm08
+297	TM09	tm09
+298	TM10	tm10
+299	TM11	tm11
+300	TM12	tm12
+301	TM13	tm13
+302	TM14	tm14
+303	TM15	tm15
+304	TM16	tm16
+305	TM17	tm17
+306	TM18	tm18
+307	TM19	tm19
+308	TM20	tm20
+309	TM21	tm21
+310	TM22	tm22
+311	TM23	tm23
+312	TM24	tm24
+313	TM25	tm25
+314	TM26	tm26
+315	TM27	tm27
+316	TM28	tm28
+317	TM29	tm29
+318	TM30	tm30
+319	TM31	tm31
+320	TM32	tm32
+321	TM33	tm33
+322	TM34	tm34
+323	TM35	tm35
+324	TM36	tm36
+325	TM37	tm37
+326	TM38	tm38
+327	TM39	tm39
+328	TM40	tm40
+329	TM41	tm41
+330	TM42	tm42
+331	TM43	tm43
+332	TM44	tm44
+333	TM45	tm45
+334	TM46	tm46
+335	TM47	tm47
+336	TM48	tm48
+337	TM49	tm49
+338	TM50	tm50
+339	HM01	hm01
+340	HM02	hm02
+341	HM03	hm03
+342	HM04	hm04
+343	HM05	hm05
+344	HM06	hm06
+345	HM07	hm07
+346	HM08	hm08
+361	Town Map	town-map
+362	Vs. Seeker	vs-seeker
+260	Coin Case	coin-case
+262	Old Rod	old-rod
+263	Good Rod	good-rod
+264	Super Rod	super-rod
+360	Bicycle	bicycle
+265	S.S. Ticket	ss-ticket
+266	Contest Pass	contest-pass
+285	Storage Key	storage-key
+351	Secret Key	secret-key
+261	Dowsing Machine	dowsing-machine
+276	Red Orb	red-orb
+277	Blue Orb	blue-orb
+355	Card Key	card-key
+271	Basement Key	basement-key
+121	Orange Mail	orange-mail
+122	Harbor Mail	harbor-mail
+123	Glitter Mail	glitter-mail
+124	Mech Mail	mech-mail
+125	Wood Mail	wood-mail
+126	Wave Mail	wave-mail
+127	Bead Mail	bead-mail
+128	Shadow Mail	shadow-mail
+129	Tropic Mail	tropic-mail
+130	Dream Mail	dream-mail
+131	Fab Mail	fab-mail
+132	Retro Mail	retro-mail
+259	Mach Bike	mach-bike
+272	Acro Bike	acro-bike
+268	Wailmer Pail	wailmer-pail
+269	Devon Goods	devon-goods
+270	Soot Sack	soot-sack
+273	Pokéblock Case	pokeblock-case
+274	Letter	letter
+275	Eon Ticket	eon-ticket
+278	Scanner	scanner
+279	Go-Goggles	go-goggles
+280	Meteorite	meteorite
+281	Rm. 1 Key	rm-1-key
+282	Rm. 2 Key	rm-2-key
+283	Rm. 4 Key	rm-4-key
+284	Rm. 6 Key	rm-6-key
+288	Devon Scope	devon-scope
+349	Oak's Parcel	oaks-parcel
+350	Poké Flute	poke-flute
+352	Bike Voucher	bike-voucher
+353	Gold Teeth	gold-teeth
+356	Lift Key	lift-key
+359	Silph Scope	silph-scope
+363	Fame Checker	fame-checker
+364	TM Case	tm-case
+365	Berry Pouch	berry-pouch
+366	Teachy TV	teachy-tv
+367	Tri-Pass	tri-pass
+368	Rainbow Pass	rainbow-pass
+369	Tea	tea
+370	MysticTicket	mysticticket
+371	AuroraTicket	auroraticket
+372	Powder Jar	powder-jar
+373	Ruby	ruby
+374	Sapphire	sapphire
+375	Magma Emblem	magma-emblem
+376	Old Sea Map	old-sea-map

@@ -1,0 +1,22 @@
+# Build output
+/lantern/target/
+**/*.rs.bk
+
+# Local-only files
+*.bak
+*.tmp
+.claude/settings.local.json
+
+# Console keys, BIOS and game files never belong here
+aes_keys.txt
+seeddb.bin
+bios7.bin
+bios9.bin
+firmware.bin
+*.gba
+*.nds
+*.3ds
+*.cia
+*.cxi
+*.sav
+*.srm

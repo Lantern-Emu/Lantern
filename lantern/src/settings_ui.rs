@@ -1,0 +1,363 @@
+//! Settings screen. Every row has a plain description shown at the bottom.
+
+use crate::config::{config_dir, write_atomic, Library};
+use crate::gfx::{Align, Gfx, Hit};
+use crate::settings::{self, ff_label, with_alpha, FF_SPEEDS, THEMES};
+use crate::ui::{self, Popup};
+use sdl2::event::Event;
+use sdl2::keyboard::Keycode;
+use sdl2::pixels::Color;
+
+const WHITE: Color = Color::RGBA(255, 255, 255, 255);
+
+pub enum Act {
+    None,
+    Close,
+    /// Open Settings → Controls.
+    Controls,
+    /// Open the explorer to import console files.
+    Import,
+}
+
+pub struct SettingsView {
+    sel: usize,
+    pub typing: bool,
+    typed: String,
+    /// The app should read the clipboard and call `paste`.
+    pub want_paste: bool,
+    pub toast: Option<String>,
+    /// library.toml changed (button layout / DS screens): the app reloads it.
+    pub reload: bool,
+    popup: Option<Popup>,
+}
+
+fn key_path() -> std::path::PathBuf {
+    config_dir().join("steamgriddb-key.txt")
+}
+
+fn has_key() -> bool {
+    std::fs::read_to_string(key_path()).map(|k| k.trim().len() >= 16).unwrap_or(false)
+}
+
+/// Replaces `key = ...` in library.toml (adds it at the top if missing).
+pub fn set_library_value(key: &str, value: &str) -> Result<(), String> {
+    let p = Library::path();
+    let text = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
+    let line = format!("{key} = {value:?}");
+    let mut found = false;
+    let mut out: Vec<String> = text
+        .lines()
+        .map(|l| {
+            if !found && l.trim_start().starts_with(&format!("{key} =")) {
+                found = true;
+                line.clone()
+            } else {
+                l.to_string()
+            }
+        })
+        .collect();
+    if !found {
+        out.insert(0, line);
+    }
+    write_atomic(&p, (out.join("\n") + "\n").as_bytes()).map_err(|e| e.to_string())
+}
+
+/// One settings row: label, current value (dropdown rows), description.
+struct Item {
+    label: &'static str,
+    value: Option<String>,
+    desc: &'static str,
+}
+
+impl SettingsView {
+    pub fn new() -> Self {
+        SettingsView { sel: 0, typing: false, typed: String::new(), want_paste: false, toast: None, reload: false, popup: None }
+    }
+
+    fn items(&self, lib: &Library) -> Vec<Item> {
+        let s = settings::get();
+        let fam = crate::controls::pad_family();
+        vec![
+            Item { label: "Theme", value: Some(s.theme.clone()), desc: "Colour palette for Lantern's menus and backgrounds." },
+            Item {
+                label: "Fast-forward speed",
+                value: Some(ff_label(s.ff_speed)),
+                desc: "How fast games run with fast-forward (hold Tab, or the hotkey you set in Controls). Max runs as fast as your computer can; sound is muted meanwhile.",
+            },
+            Item {
+                label: "Face buttons",
+                value: Some(match lib.button_layout.as_str() {
+                    "xbox" => "By letter".into(),
+                    "nintendo" => "By position".into(),
+                    _ => format!("Auto ({})", if crate::controls::by_letter("auto", fam) { "by letter" } else { "by position" }),
+                }),
+                desc: "By letter: the button marked A is A (Xbox-style pads). By position: the right-hand face button is A, as on the DS, 3DS and GBA. Auto picks for the controller you plug in.",
+            },
+            Item {
+                label: "DS screens",
+                value: Some(if lib.ds_screens == "stacked" { "Stacked".into() } else { "Side by side".into() }),
+                desc: "Side by side makes both screens as big as possible on a wide monitor; Stacked keeps them one above the other like the real console.",
+            },
+            Item {
+                label: "Route guide panel",
+                value: Some(if s.route_hud { "Shown".into() } else { "Hidden".into() }),
+                desc: "The panel beside the game: where you are, your party, and every wild Pokémon that can appear there. Its hotkey (H / right-stick click) shows / hides it while playing.",
+            },
+            Item {
+                label: "SteamGridDB key",
+                value: Some(if has_key() { "Added ✓".into() } else { "Not added".into() }),
+                desc: "Optional. With a free key from steamgriddb.com (Preferences → API), Add Game's online search also finds covers, backgrounds and logos for fan games and ROM hacks. Stored only on this computer.",
+            },
+            Item { label: "Controls…", value: None, desc: "Keyboard and controller buttons for games, Lantern's hotkeys (fast-forward, soft reset, save states…), and controls for single games." },
+            Item {
+                label: "Import console files…",
+                value: None,
+                desc: "Your own 3DS keys (aes_keys.txt), seeddb.bin, boot9 / boot11, DS bios7 / bios9 / firmware and GBA BIOS: pick a zip, 7z, folder or single file. Each file is checked, then copied into Lantern and ~/Games/System Files; anything it replaces is kept as .old.",
+            },
+            Item { label: "Back", value: None, desc: "Return to the library. Settings are saved as you change them." },
+        ]
+    }
+
+    /// Options for a dropdown row, and which one is current.
+    fn options(&self, i: usize, lib: &Library) -> Option<(Vec<String>, usize)> {
+        let s = settings::get();
+        Some(match i {
+            0 => (THEMES.iter().map(|t| t.name.to_string()).collect(), THEMES.iter().position(|t| t.name == s.theme).unwrap_or(0)),
+            1 => (FF_SPEEDS.iter().map(|v| ff_label(*v)).collect(), FF_SPEEDS.iter().position(|v| *v == s.ff_speed).unwrap_or(0)),
+            2 => (
+                vec!["Auto (match my controller)".into(), "By letter".into(), "By position".into()],
+                match lib.button_layout.as_str() {
+                    "xbox" => 1,
+                    "nintendo" => 2,
+                    _ => 0,
+                },
+            ),
+            3 => (vec!["Side by side".into(), "Stacked".into()], (lib.ds_screens == "stacked") as usize),
+            4 => (vec!["Shown".into(), "Hidden".into()], (!s.route_hud) as usize),
+            5 => (vec!["Paste key from clipboard".into(), "Type the key".into(), "Remove key".into()], 0),
+            _ => return None,
+        })
+    }
+
+    fn choose(&mut self, row: usize, k: usize) {
+        let mut s = settings::get();
+        match row {
+            0 => {
+                s.theme = THEMES[k.min(THEMES.len() - 1)].name.into();
+                settings::save(&s);
+            }
+            1 => {
+                s.ff_speed = FF_SPEEDS[k.min(FF_SPEEDS.len() - 1)];
+                settings::save(&s);
+            }
+            2 => {
+                if let Err(e) = set_library_value("button_layout", ["auto", "xbox", "nintendo"][k.min(2)]) {
+                    self.toast = Some(e);
+                }
+                self.reload = true;
+            }
+            3 => {
+                if let Err(e) = set_library_value("ds_screens", if k == 1 { "stacked" } else { "side_by_side" }) {
+                    self.toast = Some(e);
+                }
+                self.reload = true;
+            }
+            4 => {
+                s.route_hud = k == 0;
+                settings::save(&s);
+            }
+            5 => match k {
+                0 => self.want_paste = true,
+                1 => {
+                    self.typing = true;
+                    self.typed.clear();
+                }
+                _ => {
+                    let _ = std::fs::remove_file(key_path());
+                    self.toast = Some("SteamGridDB key removed".into());
+                }
+            },
+            _ => {}
+        }
+    }
+
+    /// Highlights the row with this label (coming back from a sub-screen).
+    pub fn select_label(&mut self, label: &str, lib: &Library) {
+        if let Some(i) = self.items(lib).iter().position(|it| it.label == label) {
+            self.sel = i;
+        }
+    }
+
+    pub fn popup_hover(&mut self, i: usize) {
+        if let Some(p) = &mut self.popup {
+            p.sel = i.min(p.options.len().saturating_sub(1));
+        }
+    }
+
+    pub fn popup_click(&mut self, i: usize, lib: &Library) {
+        self.popup_hover(i);
+        self.accept(lib);
+    }
+
+    fn store_key(&mut self, k: &str) {
+        let k = k.trim();
+        if k.len() < 16 || !k.chars().all(|c| c.is_ascii_alphanumeric()) {
+            self.toast = Some("That doesn't look like a SteamGridDB key (it's a long string of letters and numbers)".into());
+            return;
+        }
+        match write_atomic(&key_path(), k.as_bytes()) {
+            Ok(_) => self.toast = Some("SteamGridDB key saved".into()),
+            Err(e) => self.toast = Some(format!("Couldn't save the key: {e}")),
+        }
+    }
+
+    pub fn paste(&mut self, text: Option<String>) {
+        self.want_paste = false;
+        match text {
+            Some(t) if !t.trim().is_empty() => self.store_key(&t),
+            _ => self.toast = Some("The clipboard is empty".into()),
+        }
+    }
+
+    pub fn text_event(&mut self, ev: &Event) -> bool {
+        match ev {
+            Event::TextInput { text, .. } => self.typed.push_str(text),
+            Event::KeyDown { keycode: Some(Keycode::Backspace), .. } => {
+                self.typed.pop();
+            }
+            Event::KeyDown { keycode: Some(Keycode::Return | Keycode::KpEnter), .. } => {
+                self.typing = false;
+                let t = std::mem::take(&mut self.typed);
+                self.store_key(&t);
+            }
+            Event::KeyDown { keycode: Some(Keycode::Escape), .. } => {
+                self.typing = false;
+                self.typed.clear();
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn click(&mut self, i: usize) -> bool {
+        if self.popup.is_some() {
+            return false;
+        }
+        self.sel = i;
+        true
+    }
+
+    pub fn hover(&mut self, i: usize) {
+        if self.popup.is_none() {
+            self.sel = i;
+        }
+    }
+
+    pub fn nav(&mut self, up: bool, down: bool, back: bool, lib: &Library) -> Act {
+        if let Some(p) = &mut self.popup {
+            if back {
+                self.popup = None;
+            } else {
+                p.nav(up, down);
+            }
+            return Act::None;
+        }
+        let n = self.items(lib).len();
+        if up && self.sel > 0 {
+            self.sel -= 1;
+        }
+        if down && self.sel + 1 < n {
+            self.sel += 1;
+        }
+        if back { Act::Close } else { Act::None }
+    }
+
+    pub fn accept(&mut self, lib: &Library) -> Act {
+        if let Some(p) = self.popup.take() {
+            self.choose(p.owner, p.sel);
+            return Act::None;
+        }
+        if let Some((o, cur)) = self.options(self.sel, lib) {
+            self.popup = Some(Popup::new(self.sel, o, cur));
+            return Act::None;
+        }
+        match self.items(lib).get(self.sel).map(|i| i.label) {
+            Some("Controls…") => Act::Controls,
+            Some("Import console files…") => Act::Import,
+            _ => Act::Close,
+        }
+    }
+
+    pub fn draw(&mut self, gfx: &mut Gfx, lib: &Library, xbox: bool) {
+        let th = settings::theme();
+        let lw = gfx.lw();
+        gfx.canvas.set_draw_color(th.bg);
+        gfx.canvas.clear();
+        gfx.grad_v(0.0, 0.0, lw, 420.0, with_alpha(th.accent, 255), 70, 0);
+        let m = 100.0;
+        gfx.text("SETTINGS", 20.0, true, m, 50.0, with_alpha(WHITE, 170), Align::Left);
+        gfx.text("Lantern", 40.0, true, m, 84.0, WHITE, Align::Left);
+        gfx.text("Everything here works offline.", 20.0, false, m, 140.0, with_alpha(WHITE, 160), Align::Left);
+        let items = self.items(lib);
+        let w = (lw - 2.0 * m).min(1100.0);
+        let mut popup_at = None;
+        for (i, it) in items.iter().enumerate() {
+            let y = 210.0 + i as f32 * 62.0;
+            let on = match &self.popup {
+                Some(p) => p.owner == i,
+                None => i == self.sel,
+            };
+            gfx.hit(m - 18.0, y - 8.0, w, 54.0, Hit::Item(4, i));
+            if on {
+                crate::rounded_rect(gfx, m - 18.0, y - 8.0, w, 54.0, 16.0, WHITE);
+            }
+            match &it.value {
+                Some(v) => {
+                    let bx = ui::dropdown_row(gfx, it.label, v, m, y + 2.0, w, on, true);
+                    if self.popup.as_ref().map(|p| p.owner == i).unwrap_or(false) {
+                        popup_at = Some((bx, y + 46.0));
+                    }
+                }
+                None => {
+                    let c = if on { Color::RGBA(12, 14, 20, 255) } else { WHITE };
+                    gfx.text(it.label, 22.0, on, m, y + 2.0, c, Align::Left);
+                }
+            }
+        }
+        // Description of the highlighted row.
+        let dy = 210.0 + items.len() as f32 * 62.0 + 30.0;
+        crate::rounded_rect(gfx, m - 18.0, dy - 14.0, w, 130.0, 16.0, th.panel);
+        if self.typing {
+            let shown = if self.typed.is_empty() { "…".to_string() } else { "•".repeat(self.typed.len().min(40)) };
+            gfx.text("Type the key, Enter to save, Esc to cancel:", 19.0, true, m, dy, Color::RGBA(255, 210, 120, 255), Align::Left);
+            gfx.text(&shown, 22.0, false, m, dy + 36.0, WHITE, Align::Left);
+        } else if let Some(it) = items.get(self.sel) {
+            for (k, l) in crate::wrap(gfx, it.desc, 19.0, w - 40.0).iter().enumerate().take(4) {
+                gfx.text(l, 19.0, false, m, dy + k as f32 * 27.0, with_alpha(WHITE, 200), Align::Left);
+            }
+        }
+        // Theme swatches.
+        let sx = m + w + 40.0;
+        if sx + 200.0 < lw {
+            for (i, t) in THEMES.iter().enumerate() {
+                let y = 210.0 + i as f32 * 44.0;
+                crate::rounded_rect(gfx, sx, y, 36.0, 30.0, 8.0, t.accent);
+                let cur = t.name == th.name;
+                gfx.text(t.name, 18.0, cur, sx + 50.0, y + 3.0, with_alpha(WHITE, if cur { 255 } else { 140 }), Align::Left);
+            }
+        }
+        if let (Some(p), Some((x, y))) = (&mut self.popup, popup_at) {
+            p.x = x;
+            p.y = y;
+            p.w = 360.0;
+        }
+        if let Some(p) = &self.popup {
+            p.draw(gfx);
+        }
+        if self.popup.is_some() {
+            crate::hints(gfx, &[("A", "Choose"), ("B", "Close")], xbox);
+        } else {
+            crate::hints(gfx, &[("A", "Open"), ("B", "Back")], xbox);
+        }
+    }
+}

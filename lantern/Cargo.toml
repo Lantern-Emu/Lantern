@@ -1,0 +1,28 @@
+[package]
+name = "lantern"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+sdl2 = { version = "0.37", features = ["unsafe_textures"] }
+libloading = "0.8"
+fontdue = "0.9"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+gl = "0.14"
+ureq = { version = "2", features = ["json"] }
+serde_json = "1"
+aes = "0.8"
+cbc = "0.1"
+ctr = "0.9"
+sha2 = "0.10"
+sevenz-rust = "0.6"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = "1"
+sha1 = "0.10"
+
+[profile.release]
+opt-level = 3
+debug = false

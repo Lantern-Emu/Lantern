@@ -1,0 +1,571 @@
+//! Saves screen: save profiles per game, export everything to a zip, import saves
+//! (from a zip, a folder or single files) sorted newest first, as new profiles.
+
+use crate::config::{data_dir, expand, home, Game, Library};
+use crate::gfx::{Align, Gfx, Hit};
+use crate::profiles;
+use crate::settings::{self, with_alpha};
+use sdl2::pixels::Color;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver};
+
+const WHITE: Color = Color::RGBA(255, 255, 255, 255);
+const SAVE_EXTS: [&str; 6] = ["srm", "sav", "dsv", "sa1", "sav1", "rxdata"];
+
+pub enum Act {
+    None,
+    Close,
+}
+
+#[derive(Clone)]
+pub struct Found {
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub when: Option<chrono::NaiveDateTime>,
+    pub guess: Option<String>,
+}
+
+enum Page {
+    Home,
+    Profiles,
+    ProfileActions(String),
+    Browse { dir: PathBuf, entries: Vec<(PathBuf, bool)> },
+    Working(String, Receiver<Result<Vec<Found>, String>>),
+    Exporting(Receiver<Result<PathBuf, String>>),
+    Pick(Vec<Found>),
+    Target(Found),
+    Msg(String),
+    /// Event gifts this game can receive, and the card ids already waiting in its save.
+    Gifts(Vec<crate::gifts::Gift>, Vec<u16>),
+    GiftConfirm(crate::gifts::Gift),
+}
+
+pub struct SavesView {
+    lib: Library,
+    game: Option<Game>,
+    page: Page,
+    sel: usize,
+    scroll: f32,
+    pub toast: Option<String>,
+    /// The app should refresh the library's profile labels.
+    pub changed: bool,
+}
+
+fn ext(p: &Path) -> String {
+    p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// DeSmuME .dsv = raw save + a footer ending in "|-DESMUME SAVE-|": keep the raw part.
+fn raw_save(name: &str, b: Vec<u8>) -> Vec<u8> {
+    if name.to_lowercase().ends_with(".dsv") && b.ends_with(b"|-DESMUME SAVE-|") && b.len() > 122 {
+        return b[..b.len() - 122].to_vec();
+    }
+    b
+}
+
+fn guess_game(name: &str, len: usize, lib: &Library) -> Option<String> {
+    let stem = Path::new(name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let n = crate::art::norm(stem.split('@').next().unwrap_or(""));
+    let emu: Vec<&Game> = lib.games.iter().filter(|g| profiles::supported(g)).collect();
+    // 1. The save's name contains the game's title ("…Fire Red Version…" → FireRed) or ROM name.
+    let short = |g: &Game| crate::art::norm(g.title.trim_start_matches("Pokémon ").trim_start_matches("Pokemon "));
+    let by_name = emu
+        .iter()
+        .filter(|g| {
+            let rom = crate::art::norm(&expand(&g.path).file_stem().unwrap_or_default().to_string_lossy());
+            let t = short(g);
+            !n.is_empty() && (rom == n || (t.len() >= 3 && n.contains(&t)))
+        })
+        .max_by_key(|g| short(g).len()); // "Black 2" beats "Black"
+    if let Some(g) = by_name {
+        return Some(g.title.clone());
+    }
+    // 2. Save size tells the system; prefer official games over hacks.
+    let sys = match len {
+        0x8000 | 0x10000 | 0x20000 => "gba",
+        0x2000 | 0x40000 | 0x80000 | 0x100000 => "nds",
+        _ => return None,
+    };
+    emu.iter()
+        .filter(|g| g.system == sys)
+        .min_by_key(|g| g.kind.as_deref() == Some("hack"))
+        .map(|g| g.title.clone())
+}
+
+fn collect(path: &Path, lib: &Library) -> Result<Vec<Found>, String> {
+    let mut out = Vec::new();
+    let mut push = |name: String, bytes: Vec<u8>, when: Option<chrono::NaiveDateTime>| {
+        let bytes = raw_save(&name, bytes);
+        if bytes.is_empty() || bytes.len() > 4 << 20 {
+            return;
+        }
+        let guess = guess_game(&name, bytes.len(), lib);
+        out.push(Found { name, bytes, when, guess });
+    };
+    let file_time = |p: &Path| {
+        std::fs::metadata(p).and_then(|m| m.modified()).ok().map(|t| chrono::DateTime::<chrono::Local>::from(t).naive_local())
+    };
+    if path.is_dir() {
+        let mut stack = vec![path.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if SAVE_EXTS.contains(&ext(&p).as_str()) {
+                    if let Ok(b) = std::fs::read(&p) {
+                        let rel = p.strip_prefix(path).unwrap_or(&p).to_string_lossy().into_owned();
+                        push(rel, b, file_time(&p));
+                    }
+                }
+            }
+        }
+    } else if ext(path) == "zip" {
+        let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut z = zip::ZipArchive::new(f).map_err(|e| format!("not a readable zip: {e}"))?;
+        for i in 0..z.len() {
+            let mut e = z.by_index(i).map_err(|e| e.to_string())?;
+            let name = e.name().to_string();
+            if e.is_dir() || !SAVE_EXTS.contains(&ext(Path::new(&name)).as_str()) {
+                continue;
+            }
+            let when = e.last_modified().and_then(|d| {
+                chrono::NaiveDate::from_ymd_opt(d.year() as i32, d.month() as u32, d.day() as u32)
+                    .and_then(|day| day.and_hms_opt(d.hour() as u32, d.minute() as u32, d.second() as u32))
+            });
+            let mut b = Vec::new();
+            e.read_to_end(&mut b).map_err(|e| e.to_string())?;
+            push(name, b, when);
+        }
+    } else {
+        let b = std::fs::read(path).map_err(|e| e.to_string())?;
+        push(path.file_name().unwrap_or_default().to_string_lossy().into_owned(), b, file_time(path));
+    }
+    // Newest first.
+    out.sort_by(|a, b| b.when.cmp(&a.when));
+    if out.is_empty() {
+        return Err("no save files found there (.srm, .sav, .dsv, .sa1, .rxdata)".into());
+    }
+    Ok(out)
+}
+
+/// Zips every Lantern save, state and profile, plus PC fan-game saves, into Downloads.
+fn export(lib: &Library) -> Result<PathBuf, String> {
+    let name = format!("Lantern saves {}.zip", chrono::Local::now().format("%Y-%m-%d %H%M"));
+    let dest = home().join("Downloads").join(name);
+    std::fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
+    let f = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
+    let mut z = zip::ZipWriter::new(f);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut add = |z: &mut zip::ZipWriter<std::fs::File>, src: &Path, as_name: &str| -> Result<(), String> {
+        let b = std::fs::read(src).map_err(|e| e.to_string())?;
+        let mut o = opts;
+        if let Ok(t) = std::fs::metadata(src).and_then(|m| m.modified()) {
+            let t = chrono::DateTime::<chrono::Local>::from(t).naive_local();
+            use chrono::{Datelike, Timelike};
+            if let Ok(d) = zip::DateTime::from_date_and_time(t.year() as u16, t.month() as u8, t.day() as u8, t.hour() as u8, t.minute() as u8, t.second() as u8) {
+                o = o.last_modified_time(d);
+            }
+        }
+        z.start_file(as_name, o).map_err(|e| e.to_string())?;
+        z.write_all(&b).map_err(|e| e.to_string())
+    };
+    for sub in ["saves", "states"] {
+        for e in std::fs::read_dir(data_dir().join(sub)).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_file() && !p.to_string_lossy().ends_with(".tmp") {
+                add(&mut z, &p, &format!("{sub}/{}", e.file_name().to_string_lossy()))?;
+            }
+        }
+    }
+    if data_dir().join("profiles.toml").exists() {
+        add(&mut z, &data_dir().join("profiles.toml"), "profiles.toml")?;
+    }
+    for r in crate::bank::scan(lib) {
+        if let (Some(s), false) = (&r.save, r.gen3.is_some() || r.engine.starts_with("Gen")) {
+            if s.extension().map(|e| e == "rxdata").unwrap_or(false) {
+                add(&mut z, s, &format!("pc/{}/{}", r.title.replace('/', "-"), s.file_name().unwrap_or_default().to_string_lossy()))?;
+            }
+        }
+    }
+    z.finish().map_err(|e| e.to_string())?;
+    Ok(dest)
+}
+
+impl SavesView {
+    pub fn new(lib: Library, game: Option<Game>) -> Self {
+        SavesView { lib, game, page: Page::Home, sel: 0, scroll: 0.0, toast: None, changed: false }
+    }
+
+    fn go(&mut self, p: Page) {
+        self.page = p;
+        self.sel = 0;
+        self.scroll = 0.0;
+    }
+
+    fn browse(&mut self, dir: PathBuf) {
+        let mut entries: Vec<(PathBuf, bool)> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| !p.file_name().map(|n| n.to_string_lossy().starts_with('.')).unwrap_or(true))
+            .filter(|p| p.is_dir() || ext(p) == "zip" || SAVE_EXTS.contains(&ext(p).as_str()))
+            .map(|p| {
+                let d = p.is_dir();
+                (p, d)
+            })
+            .collect();
+        entries.sort_by_key(|(p, d)| (!d, p.file_name().unwrap_or_default().to_string_lossy().to_lowercase()));
+        self.go(Page::Browse { dir, entries });
+    }
+
+    fn items(&self) -> Vec<(String, String, bool)> {
+        let fmt = |d: Option<chrono::NaiveDateTime>| d.map(|d| d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_else(|| "date unknown".into());
+        match &self.page {
+            Page::Home => {
+                let mut v = Vec::new();
+                if let Some(g) = &self.game {
+                    let ok = profiles::supported(g);
+                    v.push((
+                        format!("Save profiles for {}", g.title),
+                        if ok { "Several separate saves for one game; pick which one to play".into() } else { "Only for emulated games (GB, GBA, DS) so far".to_string() },
+                        ok,
+                    ));
+                }
+                if let Some(g) = &self.game {
+                    if crate::gifts::target(g).is_some() {
+                        v.push((
+                            format!("Event gifts for {}", g.title),
+                            "Official Wonder Cards: event Pokémon, items, and keys to special events".into(),
+                            true,
+                        ));
+                    }
+                }
+                v.push(("Export all saves to a zip".into(), "Saves, save states, profiles and PC fan-game saves → Downloads".into(), true));
+                v.push(("Import saves…".into(), "From a zip, a folder or save files; newest first; added as new profiles".into(), true));
+                v.push(("Close".into(), String::new(), true));
+                v
+            }
+            Page::Profiles => {
+                let g = self.game.as_ref().unwrap();
+                let fav = profiles::favorite(g);
+                let mut v: Vec<(String, String, bool)> = profiles::list(g)
+                    .into_iter()
+                    .map(|p| {
+                        let when = profiles::modified(g, &p).map(|d| format!("saved {}", d.format("%Y-%m-%d %H:%M"))).unwrap_or_else(|| "not saved yet".into());
+                        (format!("{}{p}", if p == fav { "★ " } else { "" }), when, true)
+                    })
+                    .collect();
+                v.push(("New empty save profile".into(), "Starts the game fresh in its own save".into(), true));
+                v.push(("Back".into(), String::new(), true));
+                v
+            }
+            Page::ProfileActions(p) => vec![
+                ("Make this the favorite".into(), "The library launches the favorite unless you pick another with LB / RB".into(), true),
+                ("Duplicate".into(), "Copies this save into a new profile".into(), true),
+                ("Delete".into(), "Moves it to the backups folder (Main can't be deleted)".into(), p != profiles::MAIN),
+                ("Back".into(), String::new(), true),
+            ],
+            Page::Browse { dir, entries } => {
+                let mut v = vec![
+                    ("..  Up one folder".to_string(), String::new(), dir.parent().is_some()),
+                    ("Use this whole folder".to_string(), "Every save file inside it".into(), true),
+                ];
+                for (p, d) in entries {
+                    let n = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    v.push((if *d { format!("{n}/") } else { n }, if *d { "folder".into() } else { String::new() }, true));
+                }
+                v
+            }
+            Page::Pick(found) => {
+                let mut v: Vec<(String, String, bool)> = found
+                    .iter()
+                    .map(|f| (f.name.clone(), format!("{} · {} KB · {}", fmt(f.when), f.bytes.len() / 1024, f.guess.clone().unwrap_or_else(|| "game unknown".into())), true))
+                    .collect();
+                v.push(("Back".into(), String::new(), true));
+                v
+            }
+            Page::Target(f) => {
+                let mut games: Vec<&Game> = self.lib.games.iter().filter(|g| profiles::supported(g)).collect();
+                games.sort_by_key(|g| Some(&g.title) != f.guess.as_ref());
+                let mut v: Vec<(String, String, bool)> = games
+                    .iter()
+                    .map(|g| (g.title.clone(), if Some(&g.title) == f.guess.as_ref() { "best match".into() } else { String::new() }, true))
+                    .collect();
+                v.push(("Back".into(), String::new(), true));
+                v
+            }
+            Page::Msg(_) => vec![("OK".into(), String::new(), true)],
+            Page::Gifts(list, waiting) => {
+                let mut v: Vec<(String, String, bool)> = list
+                    .iter()
+                    .map(|g| {
+                        let wait = if waiting.contains(&g.card_id) { " · waiting in your save" } else { "" };
+                        let src = if g.source == "Event database" { String::new() } else { format!(" · {}", g.source) };
+                        (format!("{}{}", if g.special { "★ " } else { "" }, g.title), format!("{}{src}{wait}", g.what), true)
+                    })
+                    .collect();
+                v.push(("Back".into(), String::new(), true));
+                v
+            }
+            Page::GiftConfirm(g) => vec![
+                (format!("Send to {}", self.game.as_ref().map(|x| x.title.as_str()).unwrap_or("the game")), "A backup of the save is made first".into(), true),
+                ("Cancel".into(), String::new(), true),
+            ],
+            Page::Working(..) | Page::Exporting(_) => vec![],
+        }
+    }
+
+    pub fn click(&mut self, i: usize) -> bool {
+        let again = self.sel == i;
+        self.sel = i;
+        again || !matches!(self.page, Page::Browse { .. })
+    }
+
+    pub fn nav(&mut self, up: bool, down: bool, back: bool) -> Act {
+        let n = self.items().len();
+        if up && self.sel > 0 {
+            self.sel -= 1;
+        }
+        if down && self.sel + 1 < n {
+            self.sel += 1;
+        }
+        if back {
+            match self.page {
+                Page::Home => return Act::Close,
+                Page::ProfileActions(_) => self.go(Page::Profiles),
+                Page::Working(..) | Page::Exporting(_) => {}
+                _ => self.go(Page::Home),
+            }
+        }
+        Act::None
+    }
+
+    pub fn accept(&mut self) -> Act {
+        let items = self.items();
+        let Some((label, _, enabled)) = items.get(self.sel).cloned() else { return Act::None };
+        if !enabled {
+            return Act::None;
+        }
+        let sel = self.sel;
+        match std::mem::replace(&mut self.page, Page::Home) {
+            Page::Home => {
+                if label.starts_with("Save profiles") {
+                    self.go(Page::Profiles);
+                } else if label.starts_with("Event gifts") {
+                    let g = self.game.clone().unwrap();
+                    let list = crate::gifts::list(&g);
+                    let waiting = crate::gifts::waiting(&g);
+                    self.go(Page::Gifts(list, waiting));
+                } else if label.starts_with("Export") {
+                    let lib = self.lib.clone();
+                    let (tx, rx) = channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(export(&lib));
+                    });
+                    self.go(Page::Exporting(rx));
+                } else if label.starts_with("Import") {
+                    let d = home().join("Downloads");
+                    self.browse(if d.exists() { d } else { home() });
+                } else {
+                    return Act::Close;
+                }
+            }
+            Page::Profiles => {
+                let g = self.game.clone().unwrap();
+                let list = profiles::list(&g);
+                if sel < list.len() {
+                    self.go(Page::ProfileActions(list[sel].clone()));
+                } else if sel == list.len() {
+                    match profiles::create(&g, "Save", None) {
+                        Ok(n) => {
+                            self.toast = Some(format!("Created empty profile “{n}”"));
+                            self.changed = true;
+                        }
+                        Err(e) => self.toast = Some(e),
+                    }
+                    self.page = Page::Profiles;
+                    self.sel = sel;
+                } else {
+                    self.go(Page::Home);
+                }
+            }
+            Page::ProfileActions(p) => {
+                let g = self.game.clone().unwrap();
+                let r = match sel {
+                    0 => profiles::set_favorite(&g, &p).map(|_| format!("“{p}” is now the favorite")),
+                    1 => profiles::create(&g, &format!("{p} copy"), Some(&p)).map(|n| format!("Duplicated into “{n}”")),
+                    2 => profiles::delete(&g, &p).map(|_| format!("Deleted “{p}” (kept in the backups folder)")),
+                    _ => {
+                        self.go(Page::Profiles);
+                        return Act::None;
+                    }
+                };
+                self.toast = Some(r.unwrap_or_else(|e| e));
+                self.changed = true;
+                self.go(Page::Profiles);
+            }
+            Page::Browse { dir, entries } => {
+                let target = match sel {
+                    0 => {
+                        let p = dir.parent().map(Path::to_path_buf).unwrap_or(dir.clone());
+                        self.browse(p);
+                        return Act::None;
+                    }
+                    1 => dir.clone(),
+                    i => match entries.get(i - 2) {
+                        Some((p, true)) => {
+                            let p = p.clone();
+                            self.browse(p);
+                            return Act::None;
+                        }
+                        Some((p, false)) => p.clone(),
+                        None => return Act::None,
+                    },
+                };
+                let lib = self.lib.clone();
+                let (tx, rx) = channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(collect(&target, &lib));
+                });
+                self.go(Page::Working("Looking for saves…".into(), rx));
+            }
+            Page::Pick(found) => match found.get(sel).cloned() {
+                Some(f) if f.name.to_lowercase().ends_with(".rxdata") => {
+                    self.go(Page::Msg("That's a PC fan-game save. Lantern exports those, but importing them into PC games isn't supported yet.".into()));
+                }
+                Some(f) => self.go(Page::Target(f)),
+                None => self.go(Page::Home),
+            },
+            Page::Target(f) => {
+                let mut games: Vec<Game> = self.lib.games.iter().filter(|g| profiles::supported(g)).cloned().collect();
+                games.sort_by_key(|g| Some(&g.title) != f.guess.as_ref());
+                if let Some(g) = games.get(sel) {
+                    let name = format!("Imported {}", f.when.map(|d| d.format("%Y-%m-%d %H%M").to_string()).unwrap_or_else(|| "save".into()));
+                    match profiles::import(g, &name, &f.bytes) {
+                        Ok(n) => {
+                            self.changed = true;
+                            self.go(Page::Msg(format!(
+                                "Imported into {} as the profile “{n}”. Nothing was overwritten. Pick it on the library with LB / RB (or [ and ]) before pressing Play, or make it the favorite in Save profiles.",
+                                g.title
+                            )));
+                        }
+                        Err(e) => self.go(Page::Msg(e)),
+                    }
+                } else {
+                    self.go(Page::Home);
+                }
+            }
+            Page::Gifts(list, waiting) => match list.get(sel).cloned() {
+                Some(g) => self.go(Page::GiftConfirm(g)),
+                None => self.go(Page::Home),
+            },
+            Page::GiftConfirm(gift) => {
+                let g = self.game.clone().unwrap();
+                if sel == 0 {
+                    let msg = match crate::gifts::send(&g, &gift) {
+                        Ok(m) => m,
+                        Err(e) => format!("Not sent: {e}"),
+                    };
+                    self.changed = true;
+                    self.go(Page::Msg(msg));
+                } else {
+                    let list = crate::gifts::list(&g);
+                    let waiting = crate::gifts::waiting(&g);
+                    self.go(Page::Gifts(list, waiting));
+                }
+            }
+            Page::Msg(_) => self.go(Page::Home),
+            p => self.page = p,
+        }
+        Act::None
+    }
+
+    fn poll(&mut self) {
+        match &self.page {
+            Page::Working(_, rx) => match rx.try_recv() {
+                Ok(Ok(found)) => self.go(Page::Pick(found)),
+                Ok(Err(e)) => self.go(Page::Msg(e)),
+                Err(_) => {}
+            },
+            Page::Exporting(rx) => match rx.try_recv() {
+                Ok(Ok(p)) => self.go(Page::Msg(format!("Exported to {}", p.display()))),
+                Ok(Err(e)) => self.go(Page::Msg(format!("Export failed: {e}"))),
+                Err(_) => {}
+            },
+            _ => {}
+        }
+    }
+
+    pub fn draw(&mut self, gfx: &mut Gfx, dt: f32, xbox: bool) {
+        self.poll();
+        let th = settings::theme();
+        let lw = gfx.lw();
+        gfx.canvas.set_draw_color(th.bg);
+        gfx.canvas.clear();
+        gfx.grad_v(0.0, 0.0, lw, 420.0, th.accent, 70, 0);
+        let m = 100.0;
+        gfx.text("SAVES", 20.0, true, m, 50.0, with_alpha(WHITE, 170), Align::Left);
+        let (h, d) = match &self.page {
+            Page::Home => ("Saves".to_string(), "Profiles, export and import. Lantern never overwrites a save when importing.".to_string()),
+            Page::Profiles => (format!("Save profiles · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")), "★ marks the favorite, which the library launches by default.".into()),
+            Page::ProfileActions(p) => (format!("Profile “{p}”"), String::new()),
+            Page::Browse { dir, .. } => ("Import saves from…".into(), dir.display().to_string()),
+            Page::Working(l, _) => (l.clone(), String::new()),
+            Page::Exporting(_) => ("Exporting…".into(), String::new()),
+            Page::Pick(_) => ("Saves found (newest first)".into(), "Choose one to import as a new profile.".into()),
+            Page::Target(f) => (format!("Import “{}” into…", f.name), "It becomes a new profile; the game's other saves are untouched.".into()),
+            Page::Msg(t) => ("Saves".into(), t.clone()),
+            Page::Gifts(list, _) => (
+                format!("Event gifts · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")),
+                format!("{} Wonder Cards this game can receive (★ unlocks a special event). From PKHeX's event database and your ~/Games/Gifts folder.", list.len()),
+            ),
+            Page::GiftConfirm(g) => (
+                g.title.clone(),
+                format!("{}. Lantern puts this Wonder Card into your save the way the official distribution did; the deliveryman then hands it over in the game. Close the game first if it's running.", g.what),
+            ),
+        };
+        gfx.text(&h, 40.0, true, m, 84.0, WHITE, Align::Left);
+        let mut dy = 140.0;
+        for l in crate::wrap(gfx, &d, 20.0, lw - 2.0 * m) {
+            gfx.text(&l, 20.0, false, m, dy, with_alpha(WHITE, 160), Align::Left);
+            dy += 28.0;
+        }
+        if matches!(self.page, Page::Working(..) | Page::Exporting(_)) {
+            gfx.text("Please wait…", 26.0, false, m, 240.0, with_alpha(WHITE, 180), Align::Left);
+            return;
+        }
+        let items = self.items();
+        let top = dy + 40.0;
+        let row_h = 58.0;
+        let visible = ((1080.0 - top - 110.0) / row_h).floor().max(1.0) as usize;
+        let target = (self.sel as f32 - visible as f32 / 2.0 + 1.0).clamp(0.0, items.len().saturating_sub(visible) as f32);
+        self.scroll += (target - self.scroll) * (1.0 - (-dt * 14.0).exp());
+        let w = (lw - 2.0 * m).min(1300.0);
+        gfx.canvas.set_clip_rect(Some(gfx.r(m - 30.0, top - 10.0, w + 60.0, visible as f32 * row_h + 10.0)));
+        for (i, (label, detail, enabled)) in items.iter().enumerate() {
+            let y = top + (i as f32 - self.scroll) * row_h;
+            if y < top - row_h || y > top + visible as f32 * row_h {
+                continue;
+            }
+            let on = i == self.sel;
+            gfx.hit(m - 18.0, y - 6.0, w, 50.0, Hit::Item(5, i));
+            if on {
+                crate::rounded_rect(gfx, m - 18.0, y - 6.0, w, 50.0, 16.0, if *enabled { WHITE } else { Color::RGBA(70, 72, 82, 255) });
+            }
+            let c = match (on, *enabled) {
+                (true, true) => Color::RGBA(12, 14, 20, 255),
+                (_, false) => with_alpha(WHITE, 95),
+                _ => WHITE,
+            };
+            let lwid = gfx.text(label, 22.0, on, m, y, c, Align::Left);
+            if !detail.is_empty() && lwid < w - 300.0 {
+                gfx.text(detail, 17.0, false, m + w - 40.0, y + 5.0, if on { Color::RGBA(12, 14, 20, 160) } else { with_alpha(WHITE, 120) }, Align::Right);
+            }
+        }
+        gfx.canvas.set_clip_rect(None);
+        crate::hints(gfx, &[("A", "Choose"), ("B", "Back")], xbox);
+    }
+}

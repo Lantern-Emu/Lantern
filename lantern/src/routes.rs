@@ -1,0 +1,710 @@
+//! The route guide: every wild Pokémon in every area of the official games, built in
+//! (data/encounters.tsv, from PokeAPI), plus a live read of where the player is and
+//! what's in their party, straight from the running game's memory.
+//!
+//! Memory locations are the ones PokeDaisy's companion uses (GPL-3.0, keewhi/pokedaisy-brick;
+//! the DS map-number -> place-name tables in data/places_*.tsv come from it too).
+
+use crate::bank::dex::dex;
+use crate::config::{expand, Game};
+use crate::retro::Core;
+use std::collections::HashMap;
+use std::io::Read;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+static ENCOUNTERS: &str = include_str!("../data/encounters.tsv");
+static GEN3_MAPSEC: &str = include_str!("../data/gen3_mapsec.tsv");
+static PLACES_PT: &str = include_str!("../data/places_platinum.tsv");
+static PLACES_HG: &str = include_str!("../data/places_heartgold.tsv");
+pub static PLACES_BW: &str = include_str!("../data/places_black.tsv");
+pub static PLACES_B2: &str = include_str!("../data/places_black2.tsv");
+
+pub struct Enc {
+    pub method: &'static str,
+    pub species: u16,
+    pub min: u8,
+    pub max: u8,
+    pub rate: &'static str,
+    pub note: &'static str,
+    /// The game's own name for the Pokémon (ROM hacks); "" = the built-in name.
+    pub name: &'static str,
+}
+
+impl Enc {
+    pub fn display_name(&self) -> String {
+        if self.name.is_empty() { species_name(self.species) } else { self.name.to_string() }
+    }
+}
+
+pub struct Area {
+    /// "" for a location with one area, else e.g. "B1F".
+    pub name: &'static str,
+    pub encs: Vec<Enc>,
+}
+
+pub struct Location {
+    pub name: &'static str,
+    pub areas: Vec<Area>,
+}
+
+/// "Route 10" after "Route 9": compares runs of digits as numbers.
+fn natural_key(s: &str) -> Vec<(String, u32)> {
+    let mut out = Vec::new();
+    let mut text = String::new();
+    let mut num = String::new();
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            num.push(c);
+        } else {
+            if !num.is_empty() {
+                out.push((std::mem::take(&mut text), num.parse().unwrap_or(0)));
+                num.clear();
+            }
+            text.push(c.to_ascii_lowercase());
+        }
+    }
+    out.push((text, num.parse().unwrap_or(0)));
+    out
+}
+
+/// All locations with wild Pokémon in one game version (PokeAPI's version identifier).
+pub fn locations(version: &str) -> &'static [Location] {
+    static CACHE: OnceLock<Mutex<HashMap<String, &'static [Location]>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(v) = c.get(version) {
+        return v;
+    }
+    let mut locs: Vec<Location> = Vec::new();
+    let mut index: HashMap<&'static str, usize> = HashMap::new();
+    for line in ENCOUNTERS.lines() {
+        if line.starts_with('#') {
+            continue;
+        }
+        let f: Vec<&'static str> = line.split('\t').collect();
+        if f.len() < 9 || f[0] != version {
+            continue;
+        }
+        let li = *index.entry(f[1]).or_insert_with(|| {
+            locs.push(Location { name: f[1], areas: Vec::new() });
+            locs.len() - 1
+        });
+        let loc = &mut locs[li];
+        let ai = match loc.areas.iter().position(|a| a.name == f[2]) {
+            Some(i) => i,
+            None => {
+                loc.areas.push(Area { name: f[2], encs: Vec::new() });
+                loc.areas.len() - 1
+            }
+        };
+        loc.areas[ai].encs.push(Enc {
+            method: f[3],
+            species: f[4].parse().unwrap_or(0),
+            min: f[5].parse().unwrap_or(0),
+            max: f[6].parse().unwrap_or(0),
+            rate: f[7],
+            note: f[8],
+            name: "",
+        });
+    }
+    sort_locations(&mut locs);
+    let leaked: &'static [Location] = Box::leak(locs.into_boxed_slice());
+    c.insert(version.to_string(), leaked);
+    leaked
+}
+
+/// Natural order for places; within each area, grass before water before one-offs.
+pub fn sort_locations(locs: &mut [Location]) {
+    locs.sort_by_key(|l| natural_key(l.name));
+    for l in locs.iter_mut() {
+        for a in &mut l.areas {
+            a.encs.sort_by_key(|e| method_rank(e.method)); // stable: keeps rate order within a method
+        }
+    }
+}
+
+/// The order methods are listed in: what you meet walking first, gifts and one-offs last.
+fn method_rank(m: &str) -> usize {
+    const ORDER: [&str; 20] = [
+        "walk", "dark-grass", "grass-spots", "cave-spots", "bridge-spots", "yellow-flowers", "purple-flowers", "red-flowers",
+        "rough-terrain", "horde", "sos", "surf", "surf-spots", "old-rod", "good-rod", "super-rod", "super-rod-spots",
+        "rock-smash", "headbutt", "honey-tree",
+    ];
+    ORDER.iter().position(|x| *x == m).unwrap_or(match m {
+        "gift" | "gift-egg" | "static" | "npc-trade" => 40,
+        _ => 30,
+    })
+}
+
+/// How each encounter method reads in the guide.
+pub fn method_label(m: &str) -> &str {
+    match m {
+        "walk" => "Grass & caves",
+        "dark-grass" => "Dark grass",
+        "grass-spots" => "Shaking grass",
+        "cave-spots" => "Dust clouds",
+        "bridge-spots" => "Bridge shadows",
+        "surf" => "Surfing",
+        "surf-spots" => "Rippling water (surfing)",
+        "old-rod" => "Old Rod",
+        "good-rod" => "Good Rod",
+        "super-rod" => "Super Rod",
+        "super-rod-spots" => "Rippling water (Super Rod)",
+        "rock-smash" => "Rock Smash",
+        "headbutt" | "headbutt-low" | "headbutt-normal" | "headbutt-high" => "Headbutt trees",
+        "gift" => "Gifts",
+        "gift-egg" => "Gift eggs",
+        "static" | "overworld-special" => "One-time encounters",
+        "roaming-grass" | "roaming-water" | "wanderer" | "wanderer-water" => "Roaming",
+        "honey-tree" => "Honey trees",
+        "sos" | "sos-from-bubbling-spot" => "SOS calls",
+        "island-scan" => "Island Scan",
+        "bubbling-spots" => "Bubbling spots (fishing)",
+        "berry-trees" => "Berry trees",
+        "npc-trade" => "In-game trades",
+        "horde" => "Horde encounters",
+        "yellow-flowers" => "Yellow flowers",
+        "purple-flowers" => "Purple flowers",
+        "red-flowers" => "Red flowers",
+        "rough-terrain" => "Rough terrain",
+        "seaweed" => "Seaweed (diving)",
+        "devon-scope" => "Devon Scope",
+        "feebas-tile-fishing" => "Feebas tiles (fishing)",
+        "squirt-bottle" => "Squirt Bottle",
+        "wailmer-pail" => "Wailmer Pail",
+        "pokeflute" => "Poké Flute",
+        "hidden-grotto" => "Hidden Grottos",
+        _ => m,
+    }
+}
+
+fn norm(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'é' | 'É' => 'e',
+            c => c.to_ascii_lowercase(),
+        })
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect()
+}
+
+/// The location in `version` whose name matches a place name the game showed.
+#[cfg(test)]
+pub fn find_location(version: &str, place: &str) -> Option<usize> {
+    find_in(locations(version), place)
+}
+
+fn find_in(locs: &[Location], place: &str) -> Option<usize> {
+    let n = norm(place);
+    if n.is_empty() {
+        return None;
+    }
+    locs.iter()
+        .position(|l| norm(l.name) == n)
+        .or_else(|| locs.iter().position(|l| norm(l.name).trim_start_matches("mount") == n.trim_start_matches("mt")))
+}
+
+#[cfg(test)]
+pub fn place_table(text: &'static str) -> HashMap<u32, &'static str> {
+    table(text)
+}
+
+fn table(text: &'static str) -> HashMap<u32, &'static str> {
+    text.lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter_map(|(a, b)| Some((a.parse().ok()?, b)))
+        .collect()
+}
+
+// ---- which game is this ------------------------------------------------------
+
+fn rom_head(path: &std::path::Path) -> Vec<u8> {
+    let mut b = vec![0u8; 0x200];
+    let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut b)).unwrap_or(0);
+    b.truncate(n);
+    b
+}
+
+/// The PokeAPI version identifier for an official game, from its ROM header (GBA/DS)
+/// or its title (3DS). None for ROM hacks: they change their wild Pokémon.
+pub fn version_for(game: &Game) -> Option<&'static str> {
+    if is_hack(game) {
+        return None;
+    }
+    base_version(game)
+}
+
+/// The official game a ROM is (or, for a hack, is built on).
+fn base_version(game: &Game) -> Option<&'static str> {
+    match game.system.as_str() {
+        "gba" => {
+            let h = rom_head(&expand(&game.path));
+            Some(match h.get(0xAC..0xAF)? {
+                b"BPR" => "firered",
+                b"BPG" => "leafgreen",
+                b"BPE" => "emerald",
+                b"AXV" => "ruby",
+                b"AXP" => "sapphire",
+                _ => return None,
+            })
+        }
+        "nds" => {
+            let h = rom_head(&expand(&game.path));
+            Some(match h.get(0x0C..0x0F)? {
+                b"CPU" => "platinum",
+                b"IPK" => "heartgold",
+                b"IPG" => "soulsilver",
+                b"ADA" => "diamond",
+                b"APA" => "pearl",
+                b"IRB" => "black",
+                b"IRA" => "white",
+                b"IRE" => "black-2",
+                b"IRD" => "white-2",
+                _ => return None,
+            })
+        }
+        "3ds" => {
+            let t = game.title.to_lowercase();
+            let has = |w: &str| t.split(|c: char| !c.is_alphanumeric()).any(|x| x == w);
+            Some(if t.contains("alpha sapphire") {
+                "alpha-sapphire"
+            } else if t.contains("omega ruby") {
+                "omega-ruby"
+            } else if t.contains("ultra sun") {
+                "ultra-sun"
+            } else if t.contains("ultra moon") {
+                "ultra-moon"
+            } else if has("sun") {
+                "sun"
+            } else if has("moon") {
+                "moon"
+            } else if has("x") {
+                "x"
+            } else if has("y") {
+                "y"
+            } else {
+                return None;
+            })
+        }
+        _ => None,
+    }
+}
+
+// ---- live reads ---------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct PartyMon {
+    pub species: u16,
+    pub level: u8,
+    pub hp: u16,
+    pub max_hp: u16,
+    pub shiny: bool,
+    pub egg: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Reader {
+    /// gMapHeader (region map section at +0x14), gPlayerParty, gPlayerPartyCount.
+    Gen3 { map_header: u32, party: u32, count: u32 },
+    /// sSaveDataPtr, the save body's offset, the Location and Party inside it.
+    Gen4 { save_ptr: u32, body: u32, location: u32, party: u32 },
+    /// The GameSystem pointer (live zone) and SaveControl pointer (party).
+    Gen5 { game_system: u32, save_control: u32 },
+    /// A GBA hack: SaveBlock1 pointer (map group / number at +4 / +5) and gMapHeader.
+    Gen3Hack { sb1_ptr: u32, map_header: u32 },
+    None,
+}
+
+/// A hack's wild Pokémon, read from its ROM on a background thread.
+enum RomData {
+    Gen3(crate::romguide::Gen3Rom),
+    Hgss(crate::romguide::HgssData),
+    Bw(crate::romguide::BwData),
+}
+
+pub struct Tracker {
+    pub version: Option<&'static str>,
+    reader: Reader,
+    places: HashMap<u32, &'static str>,
+    /// The place name the game is showing right now.
+    pub place: Option<String>,
+    /// Index into `locations(version)` for `place`.
+    pub location: Option<usize>,
+    pub party: Vec<PartyMon>,
+    /// Whether Lantern can follow the player in this game at all.
+    pub live: bool,
+    last: Instant,
+    /// ROM hacks: the guide read from the game's own files.
+    rom_locs: Option<&'static [Location]>,
+    rom_data: Option<RomData>,
+    rom_rx: Option<std::sync::mpsc::Receiver<Option<RomData>>>,
+    last_try_groups: Instant,
+    /// Still reading the ROM (or waiting for the game to load, for the parts that need RAM).
+    pub rom_pending: bool,
+}
+
+const MAIN_RAM: std::ops::Range<u32> = 0x0200_0000..0x0240_0000;
+
+impl Tracker {
+    pub fn new(game: &Game) -> Tracker {
+        let version = version_for(game);
+        // DS hacks keep their base game's maps and memory layout, so Lantern can still
+        // follow where you are and your party (GBA hacks like Unbound redo both).
+        let base_any = base_version(game);
+        let hack = version.is_none() && base_any.is_some();
+        let base = base_any.filter(|_| version.is_some() || game.system == "nds");
+        let (mut reader, places) = match base {
+            Some("firered" | "leafgreen") => (Reader::Gen3 { map_header: 0x02036DFC, party: 0x02024284, count: 0x02024029 }, table(GEN3_MAPSEC)),
+            Some("emerald") => (Reader::Gen3 { map_header: 0x02037318, party: 0x020244EC, count: 0x020244E9 }, table(GEN3_MAPSEC)),
+            Some("ruby" | "sapphire") => (Reader::Gen3 { map_header: 0x0202E828, party: 0x03004360, count: 0x03004350 }, table(GEN3_MAPSEC)),
+            Some("platinum") => (Reader::Gen4 { save_ptr: 0x021C0794, body: 0x14, location: 0x1280, party: 0x98 }, table(PLACES_PT)),
+            // Heartfelt Gold grew the bag, moving the Location 0x1F0 further in (PokeDaisy's notes).
+            Some("heartgold" | "soulsilver") if game.title.to_lowercase().contains("heartfelt") => {
+                (Reader::Gen4 { save_ptr: 0x021D2228, body: 0x10, location: 0x1424, party: 0x90 }, table(PLACES_HG))
+            }
+            Some("heartgold" | "soulsilver") => (Reader::Gen4 { save_ptr: 0x021D2228, body: 0x10, location: 0x1234, party: 0x90 }, table(PLACES_HG)),
+            Some("black") => (Reader::Gen5 { game_system: 0x02146248, save_control: 0x020A7298 }, table(PLACES_BW)),
+            Some("white") => (Reader::Gen5 { game_system: 0x02146268, save_control: 0x020A72B8 }, table(PLACES_BW)),
+            Some("black-2") => (Reader::Gen5 { game_system: 0x021410F4, save_control: 0x0209A338 }, table(PLACES_B2)),
+            Some("white-2") => (Reader::Gen5 { game_system: 0x02141134, save_control: 0x0209A378 }, table(PLACES_B2)),
+            _ => (Reader::None, HashMap::new()),
+        };
+        // Hacks: read their wild Pokémon from the ROM, off the main thread.
+        let mut rom_rx = None;
+        if hack || (version.is_none() && game.system == "gba" && is_hack(game)) {
+            let path = expand(&game.path);
+            let kind = base_any.unwrap_or("");
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let d = match kind {
+                    "heartgold" | "soulsilver" => crate::romguide::hgss_files(&path).map(RomData::Hgss),
+                    "black" | "white" | "black-2" | "white-2" => crate::romguide::bw_data(&path).map(RomData::Bw),
+                    "firered" | "leafgreen" | "emerald" | "ruby" | "sapphire" | "" => crate::romguide::Gen3Rom::read(&path).map(RomData::Gen3),
+                    _ => None,
+                };
+                let _ = tx.send(d);
+            });
+            rom_rx = Some(rx);
+            if game.system == "gba" {
+                reader = match base_any {
+                    Some("emerald") => Reader::Gen3Hack { sb1_ptr: 0x03005D8C, map_header: 0x02037318 },
+                    Some("firered" | "leafgreen") => Reader::Gen3Hack { sb1_ptr: 0x03005008, map_header: 0x02036DFC },
+                    _ => Reader::None,
+                };
+            }
+        }
+        Tracker {
+            rom_pending: rom_rx.is_some(),
+            rom_rx,
+            rom_locs: None,
+            rom_data: None,
+            version,
+            live: !matches!(reader, Reader::None),
+            reader,
+            places,
+            place: None,
+            location: None,
+            party: Vec::new(),
+            last: Instant::now() - Duration::from_secs(5),
+            last_try_groups: Instant::now(),
+        }
+    }
+
+    /// Whether there's anything to show beside the game.
+    pub fn has_panel(&self) -> bool {
+        self.version.is_some() || self.live || self.rom_pending || self.rom_locs.is_some()
+    }
+
+    /// Hacks add species past the official ones.
+    fn max_species(&self, official: u16) -> u16 {
+        if self.version.is_some() { official } else { 2047 }
+    }
+
+    /// A Pokémon's name as this game spells it.
+    pub fn species_label(&self, n: u16) -> String {
+        match &self.rom_data {
+            Some(RomData::Hgss(d)) => d.species(n),
+            Some(RomData::Gen3(g)) => g.species(n),
+            _ => species_name(n),
+        }
+    }
+
+    /// Every place with wild Pokémon: the built-in tables, or the hack's own.
+    pub fn locs(&self) -> &'static [Location] {
+        match (self.version, self.rom_locs) {
+            (Some(v), _) => locations(v),
+            (None, Some(l)) => l,
+            _ => &[],
+        }
+    }
+
+    /// Builds a hack's guide once its ROM is read (and, where needed, the game is running).
+    fn build_rom_guide(&mut self, core: &mut Core) {
+        if let Some(rx) = &self.rom_rx {
+            match rx.try_recv() {
+                Ok(d) => {
+                    self.rom_data = d;
+                    self.rom_rx = None;
+                    if self.rom_data.is_none() {
+                        self.rom_pending = false;
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(_) => {
+                    self.rom_rx = None;
+                    self.rom_pending = false;
+                }
+            }
+        }
+        if self.rom_locs.is_some() || !self.rom_pending {
+            return;
+        }
+        let Some(data) = &self.rom_data else { return };
+        let locs = match data {
+            RomData::Bw(d) => Some(crate::romguide::bw_guide(d, &self.places)),
+            RomData::Hgss(files) => {
+                // The map header table lives in the running game's RAM.
+                let mut ram = vec![0u8; 0x30_0000];
+                if !core.read_mem(0x0200_0000, &mut ram) {
+                    return;
+                }
+                let n_headers = self.places.keys().max().map(|m| *m as usize + 1).unwrap_or(0);
+                let Some(t) = crate::romguide::hgss_header_table(&ram, n_headers, files.len()) else {
+                    self.rom_pending = false;
+                    return;
+                };
+                let lookup = |h: usize| Some(ram[t + 24 * h] as usize).filter(|v| *v != 0xFF);
+                Some(crate::romguide::hgss_guide(files, &lookup, &self.places))
+            }
+            RomData::Gen3(g) => {
+                // Place names need the map table, found from the map the player is on.
+                let Reader::Gen3Hack { sb1_ptr, map_header } = self.reader else {
+                    self.rom_locs = Some(g.guide(None));
+                    self.rom_pending = false;
+                    return;
+                };
+                let Some(sb1) = core.read_u32(sb1_ptr).filter(|p| (0x0200_0000..0x0204_0000).contains(p)) else { return };
+                let mut loc = [0u8; 2];
+                let mut hdr = [0u8; 0x1C];
+                if !core.read_mem(sb1 + 4, &mut loc) || !core.read_mem(map_header, &mut hdr) || hdr[..4] == [0; 4] {
+                    return;
+                }
+                let groups = g.find_map_groups(loc[0], loc[1], &hdr);
+                if groups.is_none() && self.last_try_groups.elapsed() < Duration::from_secs(20) {
+                    return; // maybe mid-warp; try again for a while before settling for numbered areas
+                }
+                Some(g.guide(groups))
+            }
+        };
+        self.rom_locs = locs;
+        self.rom_pending = false;
+        if let Some(p) = self.place.clone() {
+            self.location = self.rom_locs.and_then(|l| find_in(l, &p));
+        }
+    }
+
+    /// Re-reads the game's memory (at most a few times a second).
+    pub fn poll(&mut self, core: &mut Core) {
+        if !(self.live || self.rom_pending) || self.last.elapsed() < Duration::from_millis(400) {
+            return;
+        }
+        self.last = Instant::now();
+        self.build_rom_guide(core);
+        let (place, party): (Option<String>, Vec<PartyMon>) = match self.reader {
+            Reader::Gen3 { map_header, party, count } => {
+                let mut sec = [0u8; 1];
+                let place = core
+                    .read_mem(map_header + 0x14, &mut sec)
+                    .then(|| self.places.get(&(sec[0] as u32)).map(|s| s.to_string()))
+                    .flatten();
+                (place, read_gen3_party(core, party, count))
+            }
+            Reader::Gen3Hack { map_header, .. } => {
+                let mut sec = [0u8; 1];
+                let place = match &self.rom_data {
+                    Some(RomData::Gen3(g)) if core.read_mem(map_header + 0x14, &mut sec) => g.mapsec_name(sec[0]),
+                    _ => None,
+                };
+                (place, Vec::new())
+            }
+            Reader::Gen4 { save_ptr, body, location, party } => match core.read_u32(save_ptr).filter(|p| MAIN_RAM.contains(p)) {
+                Some(p) => {
+                    let header = core.read_u32(p + body + location).unwrap_or(u32::MAX);
+                    (self.places.get(&header).map(|s| s.to_string()), read_nds_party(core, p + body + party, 236, self.max_species(493)))
+                }
+                None => (None, Vec::new()),
+            },
+            Reader::Gen5 { game_system, save_control } => {
+                let ptr = |core: &mut Core, a: u32| core.read_u32(a).filter(|p| MAIN_RAM.contains(p));
+                let zone = ptr(core, game_system)
+                    .and_then(|gs| ptr(core, gs + 0x1C))
+                    .and_then(|gd| core.read_u16(gd + 0x114));
+                let img = ptr(core, save_control).and_then(|sc| ptr(core, sc + 0x10)).and_then(|bs| ptr(core, bs + 0x34));
+                let max = self.max_species(649);
+                let party = img.map(|img| read_nds_party(core, img + 0x18E00, 220, max)).unwrap_or_default();
+                (zone.and_then(|z| self.places.get(&(z as u32)).map(|s| s.to_string())), party)
+            }
+            Reader::None => (None, Vec::new()),
+        };
+        // Keep the last good party while the game is mid-update (it decrypts in place).
+        if !party.is_empty() || self.party.is_empty() {
+            self.party = party;
+        }
+        // Map 0 and other unnamed maps read "Mystery Zone" (also what a not-yet-loaded save says).
+        let place = place.filter(|p| !p.is_empty() && p != "Mystery Zone");
+        if let Some(p) = place {
+            if self.place.as_deref() != Some(p.as_str()) {
+                self.location = find_in(self.locs(), &p);
+                self.place = Some(p);
+            }
+        }
+    }
+}
+
+fn read_gen3_party(core: &mut Core, party: u32, count: u32) -> Vec<PartyMon> {
+    let mut n = [0u8; 1];
+    if !core.read_mem(count, &mut n) || n[0] == 0 || n[0] > 6 {
+        return Vec::new();
+    }
+    let mut raw = vec![0u8; 600];
+    if !core.read_mem(party, &mut raw) {
+        return Vec::new();
+    }
+    (0..n[0] as usize)
+        .filter_map(|i| {
+            let b = &raw[i * 100..i * 100 + 100];
+            let m = crate::bank::gen3::read_mon(b, true, String::new(), crate::bank::Place::Party(0))?;
+            if m.problem.is_some() {
+                return None;
+            }
+            Some(PartyMon {
+                species: m.national.unwrap_or(0),
+                level: m.level,
+                hp: u16::from_le_bytes([b[0x56], b[0x57]]),
+                max_hp: u16::from_le_bytes([b[0x58], b[0x59]]),
+                shiny: m.shiny,
+                egg: m.egg,
+            })
+        })
+        .collect()
+}
+
+/// Gen 4 / Gen 5 Party { capacity, count, Pokémon[6] } (236 / 220 bytes each, encrypted).
+fn read_nds_party(core: &mut Core, addr: u32, size: usize, max_species: u16) -> Vec<PartyMon> {
+    let n = core.read_u32(addr + 4).unwrap_or(0);
+    if n == 0 || n > 6 {
+        return Vec::new();
+    }
+    let mut raw = vec![0u8; size * n as usize];
+    if !core.read_mem(addr + 8, &mut raw) {
+        return Vec::new();
+    }
+    raw.chunks(size).filter_map(|b| decode_pk45(b, max_species)).collect()
+}
+
+const BLOCKS: [&str; 24] = [
+    "ABCD", "ABDC", "ACBD", "ACDB", "ADBC", "ADCB", "BACD", "BADC", "BCAD", "BCDA", "BDAC", "BDCA",
+    "CABD", "CADB", "CBAD", "CBDA", "CDAB", "CDBA", "DABC", "DACB", "DBAC", "DBCA", "DCAB", "DCBA",
+];
+
+fn crypt(data: &mut [u8], seed: u32) {
+    let mut s = seed;
+    for w in data.chunks_exact_mut(2) {
+        s = s.wrapping_mul(0x41C6_4E6D).wrapping_add(0x6073);
+        let v = u16::from_le_bytes([w[0], w[1]]) ^ (s >> 16) as u16;
+        w.copy_from_slice(&v.to_le_bytes());
+    }
+}
+
+/// One party Pokémon in the DS games' format (PK4 / PK5).
+fn decode_pk45(b: &[u8], max_species: u16) -> Option<PartyMon> {
+    if b.len() < 0x94 {
+        return None;
+    }
+    let pid = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    let checksum = u16::from_le_bytes([b[6], b[7]]);
+    let mut data = b[8..0x88].to_vec();
+    crypt(&mut data, checksum as u32);
+    let sum = data.chunks_exact(2).fold(0u16, |a, w| a.wrapping_add(u16::from_le_bytes([w[0], w[1]])));
+    if sum != checksum {
+        return None;
+    }
+    let order = BLOCKS[(((pid >> 13) & 31) % 24) as usize].as_bytes();
+    let block = |c: u8| {
+        let i = order.iter().position(|&x| x == c).unwrap_or(0);
+        &data[i * 32..i * 32 + 32]
+    };
+    let a = block(b'A');
+    let species = u16::from_le_bytes([a[0], a[1]]);
+    if species == 0 || species > max_species {
+        return None;
+    }
+    let otid = u32::from_le_bytes([a[4], a[5], a[6], a[7]]);
+    let ivw = {
+        let bb = block(b'B');
+        u32::from_le_bytes([bb[0x10], bb[0x11], bb[0x12], bb[0x13]])
+    };
+    let mut stats = b[0x88..b.len().min(0xEC)].to_vec();
+    crypt(&mut stats, pid);
+    let shiny = ((otid & 0xFFFF) ^ (otid >> 16) ^ (pid & 0xFFFF) ^ (pid >> 16)) < 8;
+    Some(PartyMon {
+        species,
+        level: stats[4],
+        hp: u16::from_le_bytes([stats[6], stats[7]]),
+        max_hp: u16::from_le_bytes([stats[8], stats[9]]),
+        shiny,
+        egg: (ivw >> 30) & 1 == 1,
+    })
+}
+
+pub fn species_name(n: u16) -> String {
+    dex().name(n)
+}
+
+pub fn is_hack(game: &Game) -> bool {
+    // Test hook: LANTERN_TEST_AS_HACK reads any game the way a hack is read.
+    game.kind.as_deref() == Some("hack") || game.patch.is_some() || std::env::var_os("LANTERN_TEST_AS_HACK").is_some()
+}
+
+/// The explanation shown in the guide for a game without data (by its era note).
+pub const NO_DATA: &str = "Lantern couldn't find this game's wild Pokémon in its files. It reads them from FireRed-based GBA hacks (like Unbound) and HeartGold- or Black-based DS hacks; other hacks aren't supported yet.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn data_loads() {
+        let fr = locations("firered");
+        assert!(fr.iter().any(|l| l.name == "Route 1"));
+        assert!(find_location("platinum", "Mt. Coronet").is_some());
+        assert!(find_location("heartgold", "Route 29").is_some());
+        assert!(find_location("black", "Route 1").is_some());
+    }
+
+    #[test]
+    fn pk4_roundtrip() {
+        // Build a fake party Pokémon, encrypt it the game's way, and read it back.
+        let pid: u32 = 0x1234_5678;
+        let mut plain = vec![0u8; 0x80];
+        let order = BLOCKS[(((pid >> 13) & 31) % 24) as usize].as_bytes();
+        let ai = order.iter().position(|&x| x == b'A').unwrap();
+        plain[ai * 32..ai * 32 + 2].copy_from_slice(&25u16.to_le_bytes());
+        let sum = plain.chunks_exact(2).fold(0u16, |a, w| a.wrapping_add(u16::from_le_bytes([w[0], w[1]])));
+        let mut mon = vec![0u8; 236];
+        mon[0..4].copy_from_slice(&pid.to_le_bytes());
+        mon[6..8].copy_from_slice(&sum.to_le_bytes());
+        let mut enc = plain.clone();
+        crypt(&mut enc, sum as u32);
+        mon[8..0x88].copy_from_slice(&enc);
+        let mut st = vec![0u8; 236 - 0x88];
+        st[4] = 17;
+        st[6..8].copy_from_slice(&40u16.to_le_bytes());
+        st[8..10].copy_from_slice(&52u16.to_le_bytes());
+        crypt(&mut st, pid);
+        mon[0x88..].copy_from_slice(&st);
+        let m = decode_pk45(&mon, 493).unwrap();
+        assert_eq!((m.species, m.level, m.hp, m.max_hp), (25, 17, 40, 52));
+    }
+}
