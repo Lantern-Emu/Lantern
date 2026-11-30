@@ -166,3 +166,33 @@ mod tests {
         }
     }
 }
+
+/// What stops library games from starting on this computer: a console with no core, or
+/// Windows fan games with no Wine. Empty when everything can start.
+pub fn problems(lib: &Library) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for g in &lib.games {
+        if !seen.insert(g.system.clone()) {
+            continue;
+        }
+        let n = lib.games.iter().filter(|x| x.system == g.system).count();
+        let games = if n == 1 { "1 game".to_string() } else { format!("{n} games") };
+        match g.system.as_str() {
+            "wine" => {
+                let has_wine = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("wine").is_file()));
+                if !cfg!(windows) && !has_wine {
+                    out.push(format!("Wine isn't installed, so {games} (Windows fan games) can't start"));
+                }
+            }
+            "native" => {}
+            sys => {
+                let set = lib.cores.get(sys).or_else(|| if sys == "gb" { lib.cores.get("gbc") } else { None }).map(|p| crate::config::expand(p));
+                if !set.is_some_and(|p| p.exists()) && find_core(sys).is_none() {
+                    out.push(format!("No {} emulator core, so {games} can't start (install it in RetroArch)", crate::config::system_label(sys)));
+                }
+            }
+        }
+    }
+    out
+}
