@@ -172,6 +172,33 @@ fn tgdb_images(v: &serde_json::Value, id: u64) -> (Option<String>, Option<String
     (find("boxart", Some("front")), find("fanart", None), find("clearlogo", None))
 }
 
+/// Every image TheGamesDB lists for a game, as (what it is, URL): box art front and
+/// back, fan art, clear logos, banners, title screens and screenshots.
+fn tgdb_all(v: &serde_json::Value, id: u64) -> Vec<(String, String)> {
+    let base = v["data"]["base_url"]["original"].as_str().unwrap_or("https://cdn.thegamesdb.net/images/original/");
+    v["data"]["images"][id.to_string()]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|i| {
+                    let f = i["filename"].as_str()?;
+                    let what = match (i["type"].as_str()?, i["side"].as_str()) {
+                        ("boxart", Some("back")) => "box art (back)",
+                        ("boxart", _) => "box art",
+                        ("fanart", _) => "fan art",
+                        ("clearlogo", _) => "logo",
+                        ("banner", _) => "banner",
+                        ("titlescreen", _) => "title screen",
+                        ("screenshot", _) => "screenshot",
+                        _ => return None,
+                    };
+                    Some((what.to_string(), format!("{base}{f}")))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 struct Tgdb {
     key: String,
 }
@@ -225,6 +252,16 @@ impl Tgdb {
         Ok(first)
     }
 
+    /// Every image of every kind for a game (for the online search's picker).
+    fn all_images(&self, id: u64) -> Vec<(String, String)> {
+        self.json(&format!(
+            "https://api.thegamesdb.net/v1/Games/Images?apikey={}&games_id={id}&filter%5Btype%5D=boxart%2Cfanart%2Cclearlogo%2Cbanner%2Ctitlescreen%2Cscreenshot",
+            pct(&self.key)
+        ))
+        .map(|v| tgdb_all(&v, id))
+        .unwrap_or_default()
+    }
+
     fn images(&self, id: u64) -> (Option<String>, Option<String>, Option<String>) {
         self.json(&format!(
             "https://api.thegamesdb.net/v1/Games/Images?apikey={}&games_id={id}&filter%5Btype%5D=boxart%2Cfanart%2Cclearlogo",
@@ -235,53 +272,73 @@ impl Tgdb {
     }
 }
 
-/// Online artwork for one game as candidates the user chooses from (nothing is saved here).
-/// Only PNG/APNG/JPEG files are returned. Call only after the user agreed to go online.
+/// How many of each kind of image the online search takes from one source, and in all.
+const PER_KIND: usize = 8;
+const MOST: usize = 64;
+
+/// Online artwork for one game as candidates the user chooses from (nothing is saved here):
+/// several of every kind each source has. Only PNG/APNG/JPEG files are returned. Call
+/// only after the user agreed to go online. Downloads run 8 at a time.
 pub fn online_candidates(g: &Game) -> Vec<crate::addgame::ArtCand> {
     let mut urls: Vec<(String, String)> = Vec::new();
     let is_hack = g.kind.as_deref() == Some("hack") || g.patch.is_some();
     if let (Some(repo), false) = (libretro_repo(&g.system), is_hack) {
         if let Some(name) = match_boxart(&g.title, &libretro_index(repo)) {
-            urls.push((
-                format!("Box art: {name}"),
-                format!("https://raw.githubusercontent.com/libretro-thumbnails/{repo}/master/Named_Boxarts/{}.png", pct(&name)),
-            ));
+            for (dir, what) in [("Named_Boxarts", "box art"), ("Named_Titles", "title screen"), ("Named_Snaps", "screenshot")] {
+                urls.push((
+                    format!("libretro {what}: {name}"),
+                    format!("https://raw.githubusercontent.com/libretro-thumbnails/{repo}/master/{dir}/{}.png", pct(&name)),
+                ));
+            }
         }
     }
-    let key = std::env::var("STEAMGRIDDB_API_KEY")
-        .ok()
-        .or_else(|| std::fs::read_to_string(config_dir().join("steamgriddb-key.txt")).ok().map(|s| s.trim().to_string()))
-        .filter(|k| !k.is_empty());
-    if let Some(key) = key {
+    if let Some(key) = key_from("STEAMGRIDDB_API_KEY", "steamgriddb-key.txt") {
         let s = Sgdb { key };
         if let Ok(Some((id, name))) = s.find(&g.title) {
             for (kind, q, label) in [
                 ("grids", "dimensions=600x900&types=static", "cover"),
                 ("heroes", "types=static", "background"),
                 ("logos", "types=static", "logo"),
+                ("grids", "dimensions=920x430,460x215&types=static", "banner"),
             ] {
-                if let Some(u) = s.first(kind, id, q) {
-                    urls.push((format!("SteamGridDB {label}: {name}"), u));
+                for (k, u) in s.some(kind, id, q, PER_KIND).into_iter().enumerate() {
+                    urls.push((format!("SteamGridDB {label} {}: {name}", k + 1), u));
                 }
             }
         }
     }
     if let Some(t) = Tgdb::get() {
-        if let Ok(Some((_, name, (cover, hero, logo)))) = t.find(&g.title, &g.system) {
-            for (u, label) in [(cover, "box art"), (hero, "background"), (logo, "logo")] {
-                if let Some(u) = u {
-                    urls.push((format!("TheGamesDB {label}: {name}"), u));
+        if let Ok(Some((id, name, _))) = t.find(&g.title, &g.system) {
+            let mut count: std::collections::HashMap<String, usize> = Default::default();
+            for (what, u) in t.all_images(id) {
+                let n = count.entry(what.clone()).or_default();
+                *n += 1;
+                if *n <= PER_KIND {
+                    urls.push((format!("TheGamesDB {what} {n}: {name}"), u));
                 }
             }
         }
     }
-    urls.into_iter()
-        .filter_map(|(label, url)| {
-            let b = get_bytes(&url, None).ok()?;
-            crate::addgame::image_kind(&b)?;
-            crate::addgame::art_candidate(label, b)
-        })
-        .collect()
+    urls.truncate(MOST);
+    // Download 8 at a time, keeping the order above.
+    let mut out: Vec<Option<crate::addgame::ArtCand>> = Vec::new();
+    for chunk in urls.chunks(8) {
+        let got: Vec<Option<crate::addgame::ArtCand>> = std::thread::scope(|sc| {
+            let hs: Vec<_> = chunk
+                .iter()
+                .map(|(label, url)| {
+                    sc.spawn(move || {
+                        let b = get_bytes(url, None).ok()?;
+                        crate::addgame::image_kind(&b)?;
+                        crate::addgame::art_candidate(label.clone(), b)
+                    })
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().ok().flatten()).collect()
+        });
+        out.extend(got);
+    }
+    out.into_iter().flatten().collect()
 }
 
 /// The game's folder in the art directory: an existing folder whose name matches the
@@ -388,6 +445,14 @@ impl Sgdb {
             })
             .unwrap_or_default();
         Ok(hits.into_iter().find(|(_, n)| norm(n) == want))
+    }
+
+    /// Up to `n` image URLs of one kind for a game.
+    fn some(&self, kind: &str, id: u64, query: &str, n: usize) -> Vec<String> {
+        get_json(&format!("https://www.steamgriddb.com/api/v2/{kind}/game/{id}?{query}"), &self.key)
+            .ok()
+            .and_then(|v| v["data"].as_array().map(|a| a.iter().filter_map(|x| x["url"].as_str().map(String::from)).take(n).collect()))
+            .unwrap_or_default()
     }
 
     fn first(&self, kind: &str, id: u64, query: &str) -> Option<String> {
@@ -627,8 +692,11 @@ mod tests {
             path: "/nonexistent/black2.nds".into(),
             ..Default::default()
         };
-        for c in online_candidates(&g) {
-            println!("candidate: {}", c.label);
+        let t0 = std::time::Instant::now();
+        let cands = online_candidates(&g);
+        for c in &cands {
+            println!("candidate: {} ({}x{}, {})", c.label, c.w, c.h, c.role);
         }
+        println!("{} candidates in {:.1}s", cands.len(), t0.elapsed().as_secs_f32());
     }
 }
