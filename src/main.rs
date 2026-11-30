@@ -2037,6 +2037,20 @@ fn draw_pc_overlay(gfx: &mut Gfx, game: &Game, sel: usize, speed: u32, hooked: b
     hints(gfx, &[("A", "Select"), ("B", "Resume")], xbox);
 }
 
+/// Lantern's app icon (an anglerfish with its lure, assets/icons/lantern.svg), built in.
+static APP_ICON: &[u8] = include_bytes!("../assets/icons/lantern-256.png");
+
+/// Puts the app icon on the window (taskbar, alt-tab). Skipped quietly if it can't.
+fn set_window_icon(window: &mut sdl2::video::Window) {
+    let Ok(img) = image::load_from_memory(APP_ICON) else { return };
+    let mut rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    let surface = sdl2::surface::Surface::from_data(&mut rgba, w, h, w * 4, sdl2::pixels::PixelFormatEnum::ABGR8888);
+    if let Ok(s) = surface {
+        window.set_icon(s);
+    }
+}
+
 /// Creates the window and its renderer.
 fn make_gfx(video: &sdl2::VideoSubsystem, windowed: bool) -> Result<Gfx, String> {
     // An OpenGL renderer lets GPU-rendered cores (3DS) share the window.
@@ -2046,7 +2060,8 @@ fn make_gfx(video: &sdl2::VideoSubsystem, windowed: bool) -> Result<Gfx, String>
     if !windowed {
         wb.fullscreen_desktop();
     }
-    let window = wb.build().map_err(|e| e.to_string())?;
+    let mut window = wb.build().map_err(|e| e.to_string())?;
+    set_window_icon(&mut window);
     let canvas = window
         .into_canvas()
         .accelerated()

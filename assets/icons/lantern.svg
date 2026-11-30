@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Lantern's app icon: an original deep-sea anglerfish carrying its glowing lure. -->
+  <defs>
+    <radialGradient id="sea" cx="50%" cy="38%" r="75%">
+      <stop offset="0" stop-color="#123f6e"/>
+      <stop offset="0.6" stop-color="#0a2340"/>
+      <stop offset="1" stop-color="#040b18"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff3b0" stop-opacity="0.85"/>
+      <stop offset="0.35" stop-color="#ffd54a" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#ffd54a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4fb3e8"/>
+      <stop offset="1" stop-color="#1d5fa8"/>
+    </linearGradient>
+    <linearGradient id="belly" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#bfe9ff"/>
+      <stop offset="1" stop-color="#7cc4ef"/>
+    </linearGradient>
+    <radialGradient id="lure" cx="0.4" cy="0.35" r="0.65">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.45" stop-color="#fff0a0"/>
+      <stop offset="1" stop-color="#ffc93a"/>
+    </radialGradient>
+    <clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="url(#sea)"/>
+    <!-- light from the lure -->
+    <circle cx="356" cy="128" r="190" fill="url(#glow)"/>
+
+    <!-- tail -->
+    <path d="M128 300 L52 236 Q70 300 52 368 Z" fill="#1d5fa8"/>
+    <path d="M128 300 L70 258 Q80 300 70 344 Z" fill="#2f86cc"/>
+
+    <!-- body -->
+    <path d="M118 300 C118 218 190 184 262 184 C340 184 392 236 392 300
+             C392 366 336 412 262 412 C190 412 118 380 118 300 Z" fill="url(#body)"/>
+    <!-- belly -->
+    <path d="M168 338 C200 386 300 396 360 352 C340 392 296 410 258 410 C214 410 182 384 168 338 Z" fill="url(#belly)"/>
+    <!-- top fin -->
+    <path d="M200 196 Q214 150 250 160 Q232 176 236 186 Z" fill="#2f86cc"/>
+    <!-- side fin -->
+    <path d="M232 318 Q206 352 220 372 Q248 350 254 322 Z" fill="#2f86cc"/>
+
+    <!-- mouth with small teeth -->
+    <path d="M332 318 Q362 336 392 316 Q372 360 332 318 Z" fill="#0a1a33"/>
+    <path d="M342 322 l5 9 l5 -8 M357 326 l5 9 l5 -10 M373 323 l4 8 l5 -10" stroke="#f4fbff" stroke-width="3" fill="none" stroke-linejoin="round"/>
+
+    <!-- eye -->
+    <circle cx="318" cy="262" r="26" fill="#f4fbff"/>
+    <circle cx="326" cy="264" r="14" fill="#0a1a33"/>
+    <circle cx="331" cy="258" r="5" fill="#ffffff"/>
+
+    <!-- the rod and its lure -->
+    <path d="M286 190 C292 132 322 104 352 120" stroke="#2a74bd" stroke-width="10" fill="none" stroke-linecap="round"/>
+    <circle cx="356" cy="128" r="46" fill="#ffe27a" opacity="0.35"/>
+    <circle cx="356" cy="128" r="28" fill="url(#lure)"/>
+
+    <!-- bubbles -->
+    <circle cx="424" cy="300" r="9" fill="none" stroke="#9fd8ff" stroke-width="4" opacity="0.7"/>
+    <circle cx="446" cy="252" r="6" fill="none" stroke="#9fd8ff" stroke-width="3" opacity="0.6"/>
+    <circle cx="430" cy="214" r="4" fill="#9fd8ff" opacity="0.5"/>
+  </g>
+</svg>

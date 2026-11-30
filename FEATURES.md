@@ -122,6 +122,7 @@ Last updated: 2026-11-30
 | Pause menu tidy-up (fewer rows, Speed as a dropdown, Controls for this game) | ❌ | Not done yet |
 | Save export / import (zip) | ✅ | |
 | `lantern --doctor` health check | ✅ | |
+| App icon: an original anglerfish with a glowing lure (assets/icons/lantern.svg) | ✅ | On the window (taskbar / alt-tab), in the installers (PNG + Windows .ico), and in your app launcher |
 
 ## Your console files
 
