@@ -43,6 +43,17 @@ enum Slot {
     Game(usize),
 }
 
+/// The filter panel's lines: (label, settings word). Sources map to ORIGINS 1, 2, 3, 0.
+const FILTERS: [(&str, &str); 7] = [
+    ("Official games", "official"),
+    ("ROM hacks", "hack"),
+    ("Fan & custom games", "fan"),
+    ("Lantern Bank", "bank"),
+    ("Shiny only", "shiny"),
+    ("Hide eggs", "no-eggs"),
+    ("Clear filters", ""),
+];
+
 /// Sections of the game list, in order.
 const ORIGINS: [&str; 5] = ["Lantern Bank", "Official games", "ROM hacks", "Fan & custom games", "Nothing to read yet"];
 
@@ -71,15 +82,94 @@ pub struct BankView {
     closed: Vec<usize>,
     /// The cursor is on this section's heading (the Pokémon shown stay the last game's).
     head: Option<usize>,
+    /// Active filter words (see FILTERS), remembered in settings.
+    filter: Vec<String>,
+    /// The filter panel is open, with this line selected.
+    filter_sel: Option<usize>,
 }
 
 impl BankView {
     pub fn new(reports: Vec<GameReport>, lib: Library) -> Self {
-        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None };
+        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None };
         let saved = crate::settings::get().bank_closed;
         v.closed = (0..ORIGINS.len()).filter(|&o| saved.iter().any(|s| s == ORIGINS[o])).collect();
         v.sort_games();
         v
+    }
+
+    /// Does this Pokémon pass the filter?
+    fn passes(&self, ri: usize, mi: usize) -> bool {
+        let f = |w: &str| self.filter.iter().any(|x| x == w);
+        let mon = &self.reports[ri].mons[mi];
+        if f("shiny") && !mon.shiny || f("no-eggs") && mon.egg {
+            return false;
+        }
+        let sources = ["bank", "official", "hack", "fan"];
+        if sources.iter().any(|s| f(s)) {
+            return match self.origin(ri) {
+                o @ 0..=3 => f(sources[o]),
+                _ => false,
+            };
+        }
+        true
+    }
+
+    fn filtering(&self) -> bool {
+        !self.filter.is_empty()
+    }
+
+    /// How many of a game's Pokémon pass the filter.
+    fn count(&self, ri: usize) -> usize {
+        (0..self.reports[ri].mons.len()).filter(|&m| self.passes(ri, m)).count()
+    }
+
+    /// "Official games · Shiny only"
+    fn filter_text(&self) -> String {
+        FILTERS.iter().filter(|(_, w)| !w.is_empty() && self.filter.iter().any(|x| x == w)).map(|(l, _)| *l).collect::<Vec<_>>().join(" · ")
+    }
+
+    /// Opens or closes the filter panel (View / V).
+    pub fn toggle_filter(&mut self) {
+        if self.menu.is_some() || self.confirm.is_some() {
+            return;
+        }
+        self.filter_sel = if self.filter_sel.is_some() { None } else { Some(0) };
+    }
+
+    /// Screenshot test hook: set the filter without saving it.
+    pub fn test_filter(&mut self, words: &str, open: bool) {
+        self.filter = words.split(',').filter(|w| !w.is_empty()).map(String::from).collect();
+        if open {
+            self.filter_sel = Some(0);
+        }
+    }
+
+    /// Ticks or unticks a filter line (or clears them all) and remembers it.
+    fn flip_filter(&mut self, i: usize) {
+        let w = FILTERS[i].1;
+        if w.is_empty() {
+            self.filter.clear();
+        } else if let Some(k) = self.filter.iter().position(|x| x == w) {
+            self.filter.remove(k);
+        } else {
+            self.filter.push(w.to_string());
+        }
+        self.row = 0;
+        self.scroll = 0.0;
+        if self.rows().is_empty() {
+            self.right = false;
+        }
+        let mut s = crate::settings::get();
+        s.bank_filter = self.filter.clone();
+        crate::settings::save(&s);
+    }
+
+    /// A click on a line of the filter panel.
+    pub fn click_filter(&mut self, i: usize) {
+        if self.filter_sel.is_some() && i < FILTERS.len() {
+            self.filter_sel = Some(i);
+            self.flip_filter(i);
+        }
     }
 
     /// Opens on one game's Pokémon (from the library's game menu).
@@ -139,7 +229,7 @@ impl BankView {
 
     /// A click on a section heading: select it and open or close it.
     pub fn click_head(&mut self, o: usize) {
-        if self.menu.is_some() || self.confirm.is_some() {
+        if self.menu.is_some() || self.confirm.is_some() || self.filter_sel.is_some() {
             return;
         }
         self.head = Some(o);
@@ -309,7 +399,7 @@ impl BankView {
     /// Mouse wheel at logical x: scrolls the menu, the game list or the Pokémon list,
     /// whichever is under the pointer.
     pub fn wheel(&mut self, x: f32, down: bool) {
-        if self.confirm.is_some() {
+        if self.confirm.is_some() || self.filter_sel.is_some() {
             return;
         }
         if self.menu.is_none() {
@@ -341,7 +431,7 @@ impl BankView {
     }
 
     pub fn click_game(&mut self, i: usize) {
-        if self.menu.is_some() || self.confirm.is_some() {
+        if self.menu.is_some() || self.confirm.is_some() || self.filter_sel.is_some() {
             return;
         }
         if i != self.game {
@@ -355,7 +445,7 @@ impl BankView {
 
     /// Selects a Pokémon row; true when it was already selected (so the click acts as A).
     pub fn click_row(&mut self, i: usize) -> bool {
-        if self.menu.is_some() || self.confirm.is_some() {
+        if self.menu.is_some() || self.confirm.is_some() || self.filter_sel.is_some() {
             return false;
         }
         let again = self.right && self.row == i;
@@ -378,6 +468,10 @@ impl BankView {
 
     /// Handles A. Returns true when it was used.
     pub fn accept(&mut self) -> bool {
+        if let Some(i) = self.filter_sel {
+            self.flip_filter(i);
+            return true;
+        }
         if let Some(i) = self.confirm.take() {
             let rows = self.rows();
             if let (Some(&(ri, mi)), Some(m)) = (rows.get(self.row), &self.menu) {
@@ -449,13 +543,25 @@ impl BankView {
                 let mon = &self.reports[r].mons[m];
                 (mon.national.unwrap_or(u16::MAX), std::cmp::Reverse(mon.level))
             });
+            v.retain(|&(r, m)| self.passes(r, m));
             v
         } else {
-            (0..self.reports[self.game - 1].mons.len()).map(|m| (self.game - 1, m)).collect()
+            (0..self.reports[self.game - 1].mons.len()).filter(|&m| self.passes(self.game - 1, m)).map(|m| (self.game - 1, m)).collect()
         }
     }
 
     pub fn nav(&mut self, up: bool, down: bool, left: bool, right: bool, back: bool) -> Action {
+        if let Some(i) = self.filter_sel {
+            if back || left {
+                self.filter_sel = None;
+            } else if up && i > 0 {
+                self.filter_sel = Some(i - 1);
+            } else if down && i + 1 < FILTERS.len() {
+                self.filter_sel = Some(i + 1);
+            }
+            let _ = right;
+            return Action::None;
+        }
         if self.confirm.is_some() {
             if back {
                 self.confirm = None;
@@ -547,10 +653,16 @@ impl BankView {
         gfx.grad_v(0.0, 0.0, lw, 420.0, th.accent, 70, 0);
         let m = 100.0;
         gfx.text("POKÉ BANK", 20.0, true, m, 50.0, rgba(255, 255, 255, 170), Align::Left);
-        let total: usize = self.reports.iter().map(|r| r.mons.len()).sum();
+        let all: usize = self.reports.iter().map(|r| r.mons.len()).sum();
+        let total: usize = (0..self.reports.len()).map(|ri| self.count(ri)).sum();
         let readable = self.reports.iter().filter(|r| !r.mons.is_empty()).count();
+        let heading = if self.filtering() {
+            format!("{total} of {all} Pokémon match")
+        } else {
+            format!("{total} Pokémon across {readable} game{}", if readable == 1 { "" } else { "s" })
+        };
         gfx.text(
-            &format!("{total} Pokémon across {readable} game{}", if readable == 1 { "" } else { "s" }),
+            &heading,
             40.0,
             true,
             m,
@@ -558,15 +670,22 @@ impl BankView {
             WHITE,
             Align::Left,
         );
-        gfx.text(
-            "Pick a Pokémon and press A to copy or move it. Every save is backed up before it's read or written.",
-            20.0,
-            false,
-            m,
-            140.0,
-            rgba(255, 255, 255, 150),
-            Align::Left,
-        );
+        if self.filtering() {
+            // The filter in use; a click opens the panel.
+            let t = format!("Filter: {}  ·  View to change", self.filter_text());
+            let w = gfx.text(&t, 20.0, true, m, 140.0, crate::settings::with_alpha(th.accent, 255), Align::Left);
+            gfx.hit(m - 10.0, 134.0, w + 20.0, 34.0, Hit::Key(sdl2::keyboard::Keycode::V));
+        } else {
+            gfx.text(
+                "Pick a Pokémon and press A to copy or move it. Every save is backed up before it's read or written.",
+                20.0,
+                false,
+                m,
+                140.0,
+                rgba(255, 255, 255, 150),
+                Align::Left,
+            );
+        }
 
         // Game list.
         let top = 200.0;
@@ -596,15 +715,16 @@ impl BankView {
                 }
                 Slot::Game(ri) => {
                     let r = &self.reports[ri];
+                    let n = self.count(ri);
                     let right = if !r.mons.is_empty() {
-                        r.mons.len().to_string()
+                        n.to_string()
                     } else {
                         match r.kind {
                             Kind::Unsupported => "—".into(),
                             _ => "0".into(),
                         }
                     };
-                    (s, r.title.replace("Pokémon ", ""), right, !r.mons.is_empty())
+                    (s, r.title.replace("Pokémon ", ""), right, n > 0)
                 }
             })
             .collect();
@@ -672,7 +792,10 @@ impl BankView {
         self.scroll += (target - self.scroll) * (1.0 - (-dt * 14.0).exp());
 
         if rows.is_empty() {
-            let msg = if self.game == 0 {
+            let any = if self.game == 0 { all > 0 } else { !self.reports[self.game - 1].mons.is_empty() };
+            let msg = if self.filtering() && any {
+                "No Pokémon here match the filter.".to_string()
+            } else if self.game == 0 {
                 "No Pokémon found in any save yet.".to_string()
             } else {
                 let r = &self.reports[self.game - 1];
@@ -744,17 +867,56 @@ impl BankView {
         if self.menu.is_some() {
             self.draw_menu(gfx, lw, dt);
         }
-        if self.confirm.is_some() {
+        if let Some(sel) = self.filter_sel {
+            self.draw_filter(gfx, lw, sel);
+            crate::hints(gfx, &[("A", "Tick / untick"), ("View", "Done"), ("B", "Done")], xbox);
+        } else if self.confirm.is_some() {
             crate::hints(gfx, &[("A", "Confirm"), ("B", "Cancel")], xbox);
         } else if self.menu.is_some() {
             crate::hints(gfx, &[("A", "Choose"), ("B", "Close")], xbox);
         } else if self.right {
-            crate::hints(gfx, &[("A", "Actions"), ("X", "Rescan"), ("Y", "Force rescan"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("A", "Actions"), ("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("B", "Back")], xbox);
         } else if let Some(o) = self.head {
             let what = if self.closed.contains(&o) { "Open" } else { "Close" };
-            crate::hints(gfx, &[("A", what), ("X", "Rescan"), ("Y", "Force rescan"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("A", what), ("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("B", "Back")], xbox);
         } else {
-            crate::hints(gfx, &[("X", "Rescan"), ("Y", "Force rescan"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("B", "Back")], xbox);
+        }
+    }
+
+    /// The filter panel: where the Pokémon come from, then shiny / eggs, then clear.
+    fn draw_filter(&self, gfx: &mut Gfx, lw: f32, sel: usize) {
+        gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 170));
+        let (w, row_h) = (560.0f32.min(lw - 200.0), 48.0);
+        let h = 120.0 + FILTERS.len() as f32 * row_h + 28.0 + 24.0;
+        let (x, y) = ((lw - w) / 2.0, (1080.0 - h) / 2.0);
+        crate::rounded_rect(gfx, x, y, w, h, 22.0, crate::settings::theme().panel);
+        gfx.text("Filter Pokémon", 30.0, true, x + 36.0, y + 28.0, WHITE, Align::Left);
+        gfx.text("No source ticked shows every source.", 18.0, false, x + 36.0, y + 72.0, rgba(255, 255, 255, 140), Align::Left);
+        let accent = crate::settings::with_alpha(crate::settings::theme().accent, 255);
+        let mut yy = y + 120.0;
+        for (i, (label, word)) in FILTERS.iter().enumerate() {
+            // A gap between the sources, the other ticks, and Clear.
+            if i == 4 || i == 6 {
+                yy += 14.0;
+            }
+            let on = i == sel;
+            gfx.hit(x + 20.0, yy - 6.0, w - 40.0, 40.0, Hit::Item(5, i));
+            if on {
+                gfx.pill(x + 20.0, yy - 6.0, w - 40.0, 40.0, WHITE);
+            }
+            let c = if on { rgba(12, 14, 20, 255) } else { WHITE };
+            if word.is_empty() {
+                let c = if self.filtering() { c } else { rgba(255, 255, 255, if on { 255 } else { 95 }) };
+                let c = if on { rgba(12, 14, 20, 255) } else { c };
+                gfx.text(label, 22.0, on, x + 40.0, yy, c, Align::Left);
+            } else {
+                let ticked = self.filter.iter().any(|f| f == word);
+                let bc = if on { rgba(12, 14, 20, 255) } else if ticked { accent } else { rgba(255, 255, 255, 120) };
+                gfx.text(if ticked { "☑" } else { "☐" }, 24.0, false, x + 40.0, yy - 2.0, bc, Align::Left);
+                gfx.text(label, 22.0, on || ticked, x + 78.0, yy, c, Align::Left);
+            }
+            yy += row_h;
         }
     }
 
