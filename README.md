@@ -69,7 +69,7 @@ See **[FEATURES.md](FEATURES.md)** for the full list and how tested each piece i
 How much works varies by game (route tracking, Bank read/write, gifts); FEATURES.md has the details.
 
 > Lantern doesn't include any games, BIOS files or console keys. Use dumps of games
-> and consoles you own.
+> and consoles you own. Don't share yours because they may end up on google for anyone to find!
 
 ## Getting started
 
