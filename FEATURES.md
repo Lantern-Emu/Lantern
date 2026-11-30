@@ -54,6 +54,7 @@ Last updated: 2026-11-30
 | Reads the favorited save for each game | ✅ | |
 | Rescan changed saves (X) / Force rescan (Y) | ✅ | |
 | Long lists scroll (games, Pokémon, actions menu) with scroll bars; only visible rows clickable | ✅ | |
+| Game-list sections (Lantern Bank, Official games, ROM hacks, …) open and close like dropdowns | ✅ | A or a click on a heading toggles it; Left closes, Right opens. Closed ones show how many games they hold and stay closed between visits (settings). Opening the Bank on a game opens its section. Tested with screenshots |
 | Read FireRed, HeartGold, Heartfelt Gold, Black | ✅ | |
 | Read Black 2 | 🟡 | Same format as Black; no save yet |
 | Read Ultra Sun, Alpha Sapphire, X/Y, Sun/Moon | ✅ | Party and boxes verified |
