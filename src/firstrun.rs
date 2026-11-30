@@ -15,10 +15,33 @@ const PREFERRED: [(&str, &[&str]); 5] = [
     ("3ds", &["azahar", "citra"]),
 ];
 
-/// Where RetroArch and distro packages keep libretro cores on this OS.
+/// Where the cores Lantern ships with are, for each way it's installed: next to the
+/// program (Windows, a plain folder), in the .app's Resources (macOS), or under lib/
+/// (AppImage and Linux packages). Also a cores/ folder in the source tree when run with
+/// `cargo run`.
+fn bundled_core_dirs() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    let Some(exe_dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return v };
+    v.push(exe_dir.join("cores"));
+    v.push(exe_dir.join("../Resources/cores"));
+    for name in ["lantern", "Lantern"] {
+        v.push(exe_dir.join("../lib").join(name).join("cores"));
+    }
+    if let Some(appdir) = std::env::var_os("APPDIR") {
+        let appdir = PathBuf::from(appdir);
+        for name in ["lantern", "Lantern"] {
+            v.push(appdir.join("usr/lib").join(name).join("cores"));
+        }
+    }
+    v.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("cores"));
+    v
+}
+
+/// Where cores are looked for, in order: the ones Lantern ships with, then where
+/// RetroArch and distro packages keep them on this OS.
 fn core_dirs() -> Vec<PathBuf> {
     let h = home();
-    let mut v = Vec::new();
+    let mut v = bundled_core_dirs();
     if cfg!(windows) {
         if let Some(a) = dirs::config_dir() {
             v.push(a.join("RetroArch/cores"));
@@ -125,6 +148,21 @@ pub fn fill_missing_cores(lib: &mut Library) {
             if let Some(c) = find_core(sys) {
                 lib.cores.insert(sys.to_string(), tilde(&c));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// With cores fetched into cores/ (tools/fetch_cores.py), Lantern uses those first.
+    /// Skipped unless run with --ignored, since it needs the download.
+    #[test]
+    #[ignore]
+    fn bundled_cores_come_first() {
+        for sys in ["gba", "gb", "gbc", "nds", "3ds"] {
+            let p = super::find_core(sys).expect("no core");
+            println!("{sys}: {}", p.display());
+            assert!(p.starts_with(concat!(env!("CARGO_MANIFEST_DIR"), "/cores")), "{sys} used {}", p.display());
         }
     }
 }

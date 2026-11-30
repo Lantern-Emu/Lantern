@@ -70,6 +70,16 @@ jobs:
             libgles2-mesa-dev libdrm-dev libgbm-dev libasound2-dev libpulse-dev \
             libpipewire-0.3-dev libudev-dev libdbus-1-dev libibus-1.0-dev
 
+      - name: Fetch the emulator cores Lantern ships with
+        shell: bash
+        run: |
+          case "${{ runner.os }}" in
+            Linux) p=linux/x86_64 ;;
+            Windows) p=windows/x86_64 ;;
+            macOS) p=apple/osx/arm64 ;;
+          esac
+          python3 tools/fetch_cores.py "$p"
+
       - name: Install cargo-packager
         run: cargo install cargo-packager --locked --version 0.11.8
 

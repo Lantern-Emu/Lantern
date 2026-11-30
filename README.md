@@ -90,8 +90,13 @@ cargo build --release
 
 ### Emulator cores
 
-Lantern uses libretro cores. Install them through RetroArch (or your distro's
-`libretro-*` packages):
+Lantern uses libretro cores. The release builds (AppImage, Windows installer, macOS
+app) come with the four it's tested with, so they play games with nothing else
+installed; their licenses and source links are in the `cores` folder (`NOTICE.txt`).
+Building from source, run `python3 tools/fetch_cores.py linux/x86_64` (or
+`windows/x86_64`, `apple/osx/arm64`) to get them, or install them through RetroArch
+(or your distro's `libretro-*` packages). Cores you install yourself are used when
+the bundled ones aren't there:
 
 | System | Core |
 |---|---|
