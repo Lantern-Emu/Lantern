@@ -394,7 +394,12 @@ impl CfruTables {
                 if sp == 0 {
                     return None;
                 }
-                // Everything up to Deoxys keeps the official internal numbers.
+                // The hack's own name for the species decides, when it has one: an
+                // official name gets its number, a fakemon's gets none (hacks reuse slots).
+                if let Some(name) = names[sp as usize].as_deref().filter(|n| !n.trim().is_empty()) {
+                    return d.official(name);
+                }
+                // No name: everything up to Deoxys keeps the official internal numbers.
                 if sp <= 411 {
                     if let Some(n) = d.gen3_national(sp) {
                         return Some(n);

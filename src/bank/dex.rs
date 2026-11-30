@@ -46,6 +46,12 @@ pub fn dex() -> &'static Dex {
             let id: u16 = r[0].parse().unwrap_or(0);
             by_ident.insert(ident(r[4]), id);
             by_ident.insert(ident(r[1]), id);
+            // Essentials spells the Nidoran pair NIDORANfE / NIDORANmA.
+            match r[4] {
+                "nidoran-f" => drop(by_ident.insert("nidoranfe".into(), id)),
+                "nidoran-m" => drop(by_ident.insert("nidoranma".into(), id)),
+                _ => {}
+            }
             species.insert(
                 id,
                 Species {
@@ -96,6 +102,37 @@ impl Dex {
     pub fn national_from_ident(&self, s: &str) -> Option<u16> {
         self.by_ident.get(&ident(s)).copied()
     }
+
+    /// The National Dex number of an official Pokémon, by its species name as a game
+    /// spells it ("Nidoran♀", "NIDORANfE", "MR_MIME"), or None when no official Pokémon
+    /// has that name (a fakemon). Gen 3 ROMs cut names to 10 letters, so a name that
+    /// long also matches the one official name it starts.
+    pub fn official(&self, name: &str) -> Option<u16> {
+        let key = ident(&name.replace('♀', "f").replace('♂', "m"));
+        if key.is_empty() {
+            return None;
+        }
+        if let Some(&n) = self.by_ident.get(&key) {
+            return Some(n);
+        }
+        if key.len() >= 9 {
+            let mut hits = self.species.iter().filter(|(_, s)| ident(&s.name).starts_with(&key)).map(|(&n, _)| n);
+            if let (Some(n), None) = (hits.next(), hits.next()) {
+                return Some(n);
+            }
+        }
+        None
+    }
+
+    /// Sanity check for a species from a game that may have fakemon: the name, when the
+    /// game gives one, decides (an official name gets its number, any other name gets
+    /// none); a bare number has to be a real National Dex number.
+    pub fn checked(&self, national: Option<u16>, name: Option<&str>) -> Option<u16> {
+        match name.map(str::trim).filter(|n| !n.is_empty()) {
+            Some(n) => self.official(n),
+            None => national.filter(|n| self.species.contains_key(n)),
+        }
+    }
     pub fn gen3_national(&self, internal: u16) -> Option<u16> {
         self.gen3.get(&internal).copied()
     }
@@ -139,4 +176,29 @@ pub fn humanize(sym: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dex;
+
+    #[test]
+    fn official_names_and_fakemon() {
+        let d = dex();
+        assert_eq!(d.official("Pikachu"), Some(25));
+        assert_eq!(d.official("NIDORANfE"), Some(29));
+        assert_eq!(d.official("Nidoran♂"), Some(32));
+        assert_eq!(d.official("MR_MIME"), Some(122));
+        assert_eq!(d.official("Farfetch'd"), Some(83));
+        assert_eq!(d.official("Flabébé"), Some(669));
+        assert_eq!(d.official("Crabominab"), Some(740)); // cut to 10 letters
+        assert_eq!(d.official("Pecharunt"), Some(1025));
+        assert_eq!(d.official("Orchynx"), None); // a fakemon
+        assert_eq!(d.official("Garchompite"), None);
+        // A name decides over a number; a bare number has to be real.
+        assert_eq!(d.checked(Some(25), Some("Orchynx")), None);
+        assert_eq!(d.checked(Some(1), Some("Charmander")), Some(4));
+        assert_eq!(d.checked(Some(1200), None), None);
+        assert_eq!(d.checked(Some(150), None), Some(150));
+    }
 }
