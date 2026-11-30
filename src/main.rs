@@ -548,6 +548,18 @@ impl Session {
                 );
             }
         }
+        // Test hook: LANTERN_TEST_PRESSES="8@3.0,7@3.4,8@3.8": retro button id @ seconds, each
+        // held for 0.15 s.
+        if let Ok(list) = std::env::var("LANTERN_TEST_PRESSES") {
+            let t = self.started.elapsed().as_secs_f32();
+            for (id, at) in list.split(',').filter_map(|p| p.split_once('@')) {
+                if let (Ok(id), Ok(at)) = (id.parse::<u16>(), at.parse::<f32>()) {
+                    if t >= at && t < at + 0.15 {
+                        b |= 1 << id;
+                    }
+                }
+            }
+        }
         // Test hook: LANTERN_TEST_BTN=<retro id> pressed at LANTERN_TEST_AT seconds for 0.2 s.
         if let (Ok(id), Ok(at)) = (std::env::var("LANTERN_TEST_BTN"), std::env::var("LANTERN_TEST_AT")) {
             if let Ok(id) = id.parse::<u16>() {
