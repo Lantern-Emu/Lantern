@@ -1213,6 +1213,7 @@ fn hints(gfx: &mut Gfx, items: &[(&str, &str)], xbox: bool) {
             "Esc" | "Menu" => Some(Keycode::Escape),
             "Start" => Some(Keycode::F1),
             "View" => Some(Keycode::V),
+            "LB" => Some(Keycode::F),
             _ => None,
         };
         if let Some(k) = key {
@@ -2389,6 +2390,9 @@ fn run() -> Result<(), String> {
             if let Ok(c) = std::env::var("LANTERN_SHOT_BANK_CLOSED") {
                 view.test_close(&c);
             }
+            if let Ok(q) = std::env::var("LANTERN_SHOT_BANK_SEARCH") {
+                view.test_search(&q);
+            }
             if let Ok(f) = std::env::var("LANTERN_SHOT_BANK_FILTER") {
                 view.test_filter(&f, std::env::var("LANTERN_SHOT_BANK_FILTER_OPEN").ok().as_deref());
             }
@@ -3041,6 +3045,14 @@ fn run() -> Result<(), String> {
                     }
                 }
                 Mode::Bank(view) => {
+                    if view.typing && view.text_event(&ev) {
+                        continue;
+                    }
+                    // Search: F or / on a keyboard, LB on a controller.
+                    if matches!(&ev, Event::KeyDown { keycode: Some(Keycode::F | Keycode::Slash), repeat: false, .. }) || nav == Some(Nav::PrevSave) {
+                        view.start_search();
+                        continue;
+                    }
                     let n = nav;
                     if n == Some(Nav::Accept) {
                         view.accept();
@@ -3198,7 +3210,12 @@ fn run() -> Result<(), String> {
         match &mut mode {
             Mode::Library => app.draw_library(dt),
             Mode::Route(v) => v.draw(&mut app.gfx, dt, xbox),
-            Mode::Bank(view) => view.draw(&mut app.gfx, dt, xbox),
+            Mode::Bank(view) => {
+                view.draw(&mut app.gfx, dt, xbox);
+                if view.typing != video.text_input().is_active() {
+                    if view.typing { video.text_input().start() } else { video.text_input().stop() }
+                }
+            }
             Mode::Saves(v) => {
                 v.draw(&mut app.gfx, dt, xbox);
                 if let Some(t) = v.toast.take() {
