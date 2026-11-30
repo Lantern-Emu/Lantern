@@ -1,6 +1,6 @@
 //! Poké Bank screen: games on the left, their Pokémon in the middle, details on the right.
 
-use crate::bank::ops::{self, Plan};
+use crate::bank::ops::{self, Op, Plan};
 use crate::bank::{GameReport, Kind, Mon};
 use crate::config::Library;
 use crate::gfx::{Align, Gfx, Hit};
@@ -17,10 +17,41 @@ pub enum Action {
     Close,
 }
 
+/// One line of an action menu. `sub` = choosing it opens a list of games.
+#[derive(Clone)]
+struct Entry {
+    plan: Plan,
+    sub: Option<Vec<Entry>>,
+    /// Small grey text on the right (where a game comes from).
+    tag: String,
+}
+
+struct Menu {
+    items: Vec<Entry>,
+    sel: usize,
+    /// The list this one was opened from (choosing a game), and its selection.
+    parent: Option<(Vec<Entry>, usize)>,
+    /// "Copy to which game?" while choosing a game.
+    heading: Option<String>,
+}
+
+/// A line of the game list: All Pokémon, a section heading, or a game (report index).
+#[derive(Clone, Copy, PartialEq)]
+enum Slot {
+    All,
+    Head(usize),
+    Game(usize),
+}
+
+/// Sections of the game list, in order.
+const ORIGINS: [&str; 5] = ["Lantern Bank", "Official games", "ROM hacks", "Fan & custom games", "Nothing to read yet"];
+
 pub struct BankView {
     lib: Library,
-    /// Action menu for the selected Pokémon, and the highlighted entry.
-    menu: Option<(Vec<Plan>, usize)>,
+    /// Action menu for the selected Pokémon.
+    menu: Option<Menu>,
+    /// The game list in display order (sections by origin).
+    order: Vec<Slot>,
     /// Waiting for A to confirm this menu entry.
     confirm: Option<usize>,
     /// Message for the app to show.
@@ -40,7 +71,160 @@ pub struct BankView {
 
 impl BankView {
     pub fn new(reports: Vec<GameReport>, lib: Library) -> Self {
-        BankView { lib, menu: None, confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0 }
+        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0 };
+        v.sort_games();
+        v
+    }
+
+    /// Opens on one game's Pokémon (from the library's game menu).
+    pub fn show_game(&mut self, title: &str) {
+        if let Some(i) = self.reports.iter().position(|r| r.title == title) {
+            self.game = i + 1;
+        }
+    }
+
+    /// Where a game comes from: index into ORIGINS.
+    fn origin(&self, ri: usize) -> usize {
+        let r = &self.reports[ri];
+        if r.is_bank {
+            return 0;
+        }
+        if r.kind == Kind::Unsupported || (r.mons.is_empty() && !r.writable) {
+            return 4;
+        }
+        // The library's shelf decides (Heartfelt Gold is a ROM hack even though the Bank
+        // reads it like a fan game); games not in the library fall back to the reader.
+        match self.lib.games.iter().find(|g| g.title == r.title).map(crate::game_kind) {
+            Some("hack") => 2,
+            Some("fan") => 3,
+            Some(_) => 1,
+            None if r.kind == Kind::FanGame => 3,
+            None => 1,
+        }
+    }
+
+    /// Rough generation, for ordering inside a section.
+    fn gen(&self, ri: usize) -> u8 {
+        let r = &self.reports[ri];
+        if let Some(f) = r.format {
+            if let Some(n) = f.strip_prefix("pk").and_then(|n| n.parse().ok()) {
+                return n;
+            }
+        }
+        if r.gen3.is_some() {
+            return 3;
+        }
+        match r.dex_max {
+            Some(n) if n <= 386 => 3,
+            Some(n) if n <= 493 => 4,
+            Some(n) if n <= 649 => 5,
+            Some(n) if n <= 721 => 6,
+            Some(_) => 7,
+            None => 99,
+        }
+    }
+
+    fn sort_key(&self, ri: usize) -> (usize, u8, String) {
+        (self.origin(ri), self.gen(ri), self.reports[ri].title.trim_start_matches("Pokémon ").to_lowercase())
+    }
+
+    /// "Official · Gen 4"
+    fn tag(&self, ri: usize) -> String {
+        let o = match self.origin(ri) {
+            1 => "Official",
+            2 => "ROM hack",
+            3 => "Fan game",
+            _ => "",
+        };
+        match self.gen(ri) {
+            99 => o.to_string(),
+            g => format!("{o} · Gen {g}"),
+        }
+    }
+
+    /// Builds the sectioned game list: by origin, then generation, then title.
+    fn sort_games(&mut self) {
+        let mut idx: Vec<usize> = (0..self.reports.len()).collect();
+        idx.sort_by_key(|&ri| self.sort_key(ri));
+        let mut order = vec![Slot::All];
+        let mut last = usize::MAX;
+        for ri in idx {
+            let o = self.origin(ri);
+            if o != last {
+                order.push(Slot::Head(o));
+                last = o;
+            }
+            order.push(Slot::Game(ri));
+        }
+        self.order = order;
+    }
+
+    /// The game list slot of a `game` value (0 = All, else report + 1).
+    fn slot_of(game: usize) -> Slot {
+        if game == 0 { Slot::All } else { Slot::Game(game - 1) }
+    }
+
+    fn game_of(s: Slot) -> Option<usize> {
+        match s {
+            Slot::All => Some(0),
+            Slot::Game(ri) => Some(ri + 1),
+            Slot::Head(_) => None,
+        }
+    }
+
+    /// Splits the plans into a short menu: the "into a game" ones become one entry each
+    /// for copy and move, which then list the games.
+    fn build_menu(&self, ri: usize, mi: usize) -> Menu {
+        let plans = ops::plans(&self.reports, ri, mi);
+        let mon = &self.reports[ri].mons[mi];
+        let name = mon.nickname.clone().unwrap_or_else(|| mon.species.clone());
+        let mut top = Vec::new();
+        let (mut copies, mut moves): (Vec<(usize, Entry)>, Vec<(usize, Entry)>) = (Vec::new(), Vec::new());
+        for p in plans {
+            match p.op {
+                Op::CopyInto(ti) | Op::MoveInto(ti) if ti != ri => {
+                    let is_copy = matches!(p.op, Op::CopyInto(_));
+                    let mut p = p;
+                    p.label = self.reports[ti].title.replace("Pokémon ", "");
+                    let e = Entry { plan: p, sub: None, tag: self.tag(ti) };
+                    if is_copy { copies.push((ti, e)) } else { moves.push((ti, e)) }
+                }
+                _ => top.push(Entry { plan: p, sub: None, tag: String::new() }),
+            }
+        }
+        let group = |label: String, mut list: Vec<(usize, Entry)>, what: &str| -> Option<Entry> {
+            if list.is_empty() {
+                return None;
+            }
+            list.sort_by_key(|(ti, e)| (e.plan.blocked.is_some(), self.sort_key(*ti)));
+            let open = list.iter().filter(|(_, e)| e.plan.blocked.is_none()).count();
+            let entries: Vec<Entry> = list.into_iter().map(|(_, e)| e).collect();
+            Some(Entry {
+                plan: Plan {
+                    label,
+                    op: Op::CopyToBank,
+                    blocked: (open == 0).then(|| format!("no game can take {name} right now (each game shows why when you open the list)")),
+                    confirm: String::new(),
+                },
+                tag: format!("{open} game{} ▸", if open == 1 { "" } else { "s" }),
+                sub: Some(entries),
+            })
+            .map(|mut e| {
+                // Blocked groups still open, so the reasons can be read.
+                if e.plan.blocked.is_some() {
+                    e.tag = format!("{what} ▸");
+                }
+                e
+            })
+        };
+        // Bank actions first, then into-a-game, then the rest (clone, release).
+        let (bank, rest): (Vec<Entry>, Vec<Entry>) = top.into_iter().partition(|e| matches!(e.plan.op, Op::CopyToBank | Op::MoveToBank));
+        let mut items = bank;
+        items.extend(group("Copy to a game…".into(), copies, "none fit"));
+        items.extend(group("Move to a game…".into(), moves, "none fit"));
+        items.extend(rest);
+        let sel = items.iter().position(|e| e.plan.blocked.is_none()).unwrap_or(0);
+        Menu { items, sel, parent: None, heading: None }
     }
 
     /// Re-reads the saves that changed since the last scan (every save with `force`),
@@ -50,6 +234,7 @@ impl BankView {
         self.confirm = None;
         let (reports, info) = crate::bank::scan_with(&self.lib, force);
         self.reports = reports;
+        self.sort_games();
         let n = self.rows().len();
         if self.row >= n {
             self.row = n.saturating_sub(1);
@@ -83,9 +268,9 @@ impl BankView {
     /// The pointer is over menu entry i.
     pub fn hover_menu(&mut self, i: usize) {
         if self.confirm.is_none() {
-            if let Some((plans, sel)) = &mut self.menu {
-                if i < plans.len() {
-                    *sel = i;
+            if let Some(m) = &mut self.menu {
+                if i < m.items.len() {
+                    m.sel = i;
                 }
             }
         }
@@ -119,8 +304,8 @@ impl BankView {
         if self.confirm.is_some() {
             return true; // click anywhere in the menu confirms
         }
-        if let Some((_, sel)) = &mut self.menu {
-            *sel = i;
+        if let Some(m) = &mut self.menu {
+            m.sel = i;
             return true;
         }
         false
@@ -130,8 +315,8 @@ impl BankView {
     pub fn accept(&mut self) -> bool {
         if let Some(i) = self.confirm.take() {
             let rows = self.rows();
-            if let (Some(&(ri, mi)), Some((plans, _))) = (rows.get(self.row), &self.menu) {
-                let op = plans[i].op.clone();
+            if let (Some(&(ri, mi)), Some(m)) = (rows.get(self.row), &self.menu) {
+                let op = m.items[i].plan.op.clone();
                 let msg = match ops::run(&self.reports, ri, mi, &op) {
                     Ok(m) => m,
                     Err(e) => format!("Not done: {e}"),
@@ -139,6 +324,7 @@ impl BankView {
                 self.toast = Some(msg);
                 self.menu = None;
                 self.reports = crate::bank::scan_with(&self.lib, true).0;
+                self.sort_games();
                 let n = self.rows().len();
                 if self.row >= n {
                     self.row = n.saturating_sub(1);
@@ -149,17 +335,28 @@ impl BankView {
             }
             return true;
         }
-        if let Some((plans, sel)) = &self.menu {
-            match &plans[*sel].blocked {
+        if let Some(m) = &mut self.menu {
+            let Some(e) = m.items.get(m.sel).cloned() else { return true };
+            if let Some(sub) = e.sub {
+                // Action chosen: now which game.
+                let parent = std::mem::replace(&mut m.items, sub);
+                m.parent = Some((parent, m.sel));
+                m.heading = Some(format!("{} — pick the game", e.plan.label.trim_end_matches('…')));
+                m.sel = m.items.iter().position(|x| x.plan.blocked.is_none()).unwrap_or(0);
+                self.menu_scroll = 0.0;
+                return true;
+            }
+            match &e.plan.blocked {
                 Some(why) => self.toast = Some(format!("Can't: {why}")),
-                None => self.confirm = Some(*sel),
+                None => self.confirm = Some(m.sel),
             }
             return true;
         }
         if self.right {
             let rows = self.rows();
             if let Some(&(ri, mi)) = rows.get(self.row) {
-                self.menu = Some((ops::plans(&self.reports, ri, mi), 0));
+                self.menu = Some(self.build_menu(ri, mi));
+                self.menu_scroll = 0.0;
                 return true;
             }
         }
@@ -196,13 +393,21 @@ impl BankView {
             }
             return Action::None;
         }
-        if let Some((plans, sel)) = &mut self.menu {
+        if let Some(m) = &mut self.menu {
             if back || left {
-                self.menu = None;
-            } else if up && *sel > 0 {
-                *sel -= 1;
-            } else if down && *sel + 1 < plans.len() {
-                *sel += 1;
+                match m.parent.take() {
+                    Some((items, sel)) => {
+                        m.items = items;
+                        m.sel = sel;
+                        m.heading = None;
+                        self.menu_scroll = 0.0;
+                    }
+                    None => self.menu = None,
+                }
+            } else if up && m.sel > 0 {
+                m.sel -= 1;
+            } else if down && m.sel + 1 < m.items.len() {
+                m.sel += 1;
             }
             return Action::None;
         }
@@ -228,13 +433,18 @@ impl BankView {
                 self.row += 1;
             }
         } else {
-            let n = self.reports.len() + 1;
             let old = self.game;
-            if up && self.game > 0 {
-                self.game -= 1;
+            let pos = self.order.iter().position(|s| *s == Self::slot_of(self.game)).unwrap_or(0);
+            let step = |range: Box<dyn Iterator<Item = usize>>| range.filter_map(|i| Self::game_of(self.order[i])).next();
+            if up {
+                if let Some(g) = step(Box::new((0..pos).rev())) {
+                    self.game = g;
+                }
             }
-            if down && self.game + 1 < n {
-                self.game += 1;
+            if down {
+                if let Some(g) = step(Box::new(pos + 1..self.order.len())) {
+                    self.game = g;
+                }
             }
             if old != self.game {
                 self.row = 0;
@@ -278,34 +488,44 @@ impl BankView {
         // Column widths follow the window: games | Pokémon | details.
         let col_w = (lw * 0.21).clamp(300.0, 400.0);
         let detail_w = (lw * 0.27).clamp(360.0, 480.0);
-        let entries: Vec<(String, String, bool)> = std::iter::once((
-            "All Pokémon".to_string(),
-            format!("{total}"),
-            total > 0,
-        ))
-        .chain(self.reports.iter().map(|r| {
-            let right = if !r.mons.is_empty() {
-                r.mons.len().to_string()
-            } else {
-                match r.kind {
-                    Kind::Unsupported => "—".into(),
-                    _ => "0".into(),
+        // (slot, name, count, has Pokémon)
+        let entries: Vec<(Slot, String, String, bool)> = self
+            .order
+            .iter()
+            .map(|&s| match s {
+                Slot::All => (s, "All Pokémon".to_string(), format!("{total}"), total > 0),
+                Slot::Head(o) => (s, ORIGINS[o].to_uppercase(), String::new(), false),
+                Slot::Game(ri) => {
+                    let r = &self.reports[ri];
+                    let right = if !r.mons.is_empty() {
+                        r.mons.len().to_string()
+                    } else {
+                        match r.kind {
+                            Kind::Unsupported => "—".into(),
+                            _ => "0".into(),
+                        }
+                    };
+                    (s, r.title.replace("Pokémon ", ""), right, !r.mons.is_empty())
                 }
-            };
-            (r.title.replace("Pokémon ", ""), right, !r.mons.is_empty())
-        }))
-        .collect();
+            })
+            .collect();
+        let cur_pos = self.order.iter().position(|s| *s == Self::slot_of(self.game)).unwrap_or(0);
         // The game list scrolls to keep the selected game on screen.
         let g_visible = ((1080.0f32 - top - 110.0) / 50.0).floor().max(1.0) as usize;
-        let g_target = (self.game as f32 - g_visible as f32 / 2.0 + 1.0).clamp(0.0, entries.len().saturating_sub(g_visible) as f32);
+        let g_target = (cur_pos as f32 - g_visible as f32 / 2.0 + 1.0).clamp(0.0, entries.len().saturating_sub(g_visible) as f32);
         self.game_scroll += (g_target - self.game_scroll) * (1.0 - (-dt * 14.0).exp());
         gfx.canvas.set_clip_rect(Some(gfx.r(m - 30.0, top - 10.0, col_w + 40.0, g_visible as f32 * 50.0 + 4.0)));
-        for (i, (name, count, has)) in entries.iter().enumerate() {
+        for (i, (slot, name, count, has)) in entries.iter().enumerate() {
             let y = top + (i as f32 - self.game_scroll) * 50.0;
             if y < top - 50.0 || y > top + g_visible as f32 * 50.0 {
                 continue;
             }
-            let sel = i == self.game;
+            if let Slot::Head(_) = slot {
+                gfx.text(name, 15.0, true, m, y + 16.0, crate::settings::with_alpha(th.accent, 255), Align::Left);
+                continue;
+            }
+            let gv = Self::game_of(*slot).unwrap_or(0);
+            let sel = gv == self.game;
             if sel {
                 let c = if self.right { rgba(52, 55, 64, 255) } else { rgba(255, 255, 255, 255) };
                 gfx.pill(m - 18.0, y - 6.0, col_w, 44.0, c);
@@ -319,7 +539,7 @@ impl BankView {
             };
             // Only rows fully on screen can be clicked.
             if y >= top - 1.0 && y + 44.0 <= top + g_visible as f32 * 50.0 {
-                gfx.hit(m - 18.0, y - 6.0, col_w, 44.0, Hit::Item(0, i));
+                gfx.hit(m - 18.0, y - 6.0, col_w, 44.0, Hit::Item(0, gv));
             }
             gfx.text(name, 23.0, sel || *has, m, y, c, Align::Left);
             gfx.text(count, 21.0, false, m + col_w - 44.0, y + 2.0, c, Align::Right);
@@ -426,14 +646,16 @@ impl BankView {
     }
 
     fn draw_menu(&mut self, gfx: &mut Gfx, lw: f32, dt: f32) {
-        let Some((plans, sel)) = &self.menu else { return };
-        let (plans, sel) = (plans.clone(), *sel);
+        let Some(menu) = &self.menu else { return };
+        let (items, sel, heading) = (menu.items.clone(), menu.sel, menu.heading.clone());
         let sel = &sel;
+        let plans: Vec<Plan> = items.iter().map(|e| e.plan.clone()).collect();
         gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 170));
         let w = 760.0f32.min(lw - 200.0);
         let x = (lw - w) / 2.0;
         let row_h = 46.0;
-        let notes: Vec<String> = ops::unavailable(&self.reports)
+        // Which games can't take Pokémon, and why: only while picking a game.
+        let notes: Vec<String> = if heading.is_some() { ops::unavailable(&self.reports) } else { Vec::new() }
             .iter()
             .flat_map(|n| crate::wrap(gfx, n, 16.0, w - 72.0))
             .collect();
@@ -450,7 +672,7 @@ impl BankView {
             let m = &self.reports[ri].mons[mi];
             gfx.text(&format!("{}  ·  Lv {}", m.species, m.level), 30.0, true, x + 36.0, y + 28.0, WHITE, Align::Left);
             gfx.text(
-                &format!("{} · {}", self.reports[ri].title.replace("Pokémon ", ""), m.location),
+                &heading.clone().unwrap_or_else(|| format!("{} · {}", self.reports[ri].title.replace("Pokémon ", ""), m.location)),
                 19.0,
                 false,
                 x + 36.0,
@@ -479,8 +701,12 @@ impl BankView {
                 (false, false) => WHITE,
             };
             gfx.text(&p.label, 22.0, on, x + 40.0, yy, c, Align::Left);
-            if p.blocked.is_some() {
+            let tag = &items[i].tag;
+            if p.blocked.is_some() && items[i].sub.is_none() {
                 gfx.text("not possible", 16.0, false, x + w - 44.0, yy + 4.0, rgba(255, 255, 255, 90), Align::Right);
+            } else if !tag.is_empty() {
+                let tc = if on && p.blocked.is_none() { rgba(12, 14, 20, 150) } else { rgba(255, 255, 255, 110) };
+                gfx.text(tag, 16.0, false, x + w - 44.0, yy + 4.0, tc, Align::Right);
             }
         }
         gfx.canvas.set_clip_rect(None);
@@ -561,26 +787,30 @@ impl BankView {
         yy += 14.0;
         label(gfx, "COULD GO TO", yy);
         yy += 28.0;
-        let mut any = false;
-        for o in &self.reports {
-            if o.title == r.title || o.is_bank || o.kind == Kind::Unsupported {
-                continue;
-            }
-            let (mark, c) = match o.accepts(mon) {
-                Some(true) => ("•", rgba(120, 220, 140, 255)),
-                Some(false) => continue,
-                None => ("?", rgba(255, 255, 255, 120)),
-            };
-            any = true;
-            gfx.text(mark, 20.0, true, x, yy, c, Align::Left);
-            gfx.text(&o.title.replace("Pokémon ", ""), 20.0, false, x + 28.0, yy, c, Align::Left);
-            yy += 28.0;
-            if yy > y + 700.0 {
+        // Games it fits, in the same order as the game list; games Lantern can't judge
+        // (fan games) are summed up in one line instead of listed.
+        let mut fits: Vec<usize> = (0..self.reports.len())
+            .filter(|&i| {
+                let o = &self.reports[i];
+                o.title != r.title && !o.is_bank && o.kind != Kind::Unsupported && o.accepts(mon) == Some(true)
+            })
+            .collect();
+        fits.sort_by_key(|&i| self.sort_key(i));
+        let unknown = self.reports.iter().filter(|o| o.title != r.title && !o.is_bank && o.kind != Kind::Unsupported && o.accepts(mon).is_none()).count();
+        for &i in &fits {
+            if yy > y + 660.0 {
                 break;
             }
+            gfx.text("•", 20.0, true, x, yy, rgba(120, 220, 140, 255), Align::Left);
+            gfx.text(&self.reports[i].title.replace("Pokémon ", ""), 20.0, false, x + 28.0, yy, rgba(120, 220, 140, 255), Align::Left);
+            yy += 28.0;
         }
-        if !any {
+        if fits.is_empty() {
             gfx.text("No other game can hold it", 20.0, false, x, yy, rgba(255, 255, 255, 120), Align::Left);
+            yy += 28.0;
+        }
+        if unknown > 0 {
+            gfx.text(&format!("+ {unknown} fan game{} Lantern can't check", if unknown == 1 { "" } else { "s" }), 17.0, false, x, yy + 4.0, rgba(255, 255, 255, 100), Align::Left);
         }
         if let Some(p) = &mon.problem {
             gfx.text(&format!("! {p}"), 18.0, false, x, y + 700.0, rgba(255, 140, 120, 255), Align::Left);

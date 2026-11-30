@@ -81,8 +81,6 @@ enum Job {
     PatchFits(PathBuf, PathBuf, Option<bool>),
     /// Patches found inside a zip / 7z.
     PatchArchive(Result<Vec<PathBuf>, String>),
-    /// A game was removed: the message to show.
-    Removed(Result<String, String>),
     /// Patch applied: (title, message, ask for artwork)
     Patched(Result<(String, String, bool), String>),
     /// Console files imported: the report.
@@ -222,10 +220,6 @@ enum Page {
     PatchGames { patch: PathBuf, games: Vec<(String, PathBuf, Option<bool>)> },
     /// Base chosen: new game or replace? `game` is the library game, None for a file.
     PatchHow { patch: PathBuf, base: PathBuf, game: Option<String>, fits: Option<bool>, title: String },
-    /// Remove a game: first question (library only, or also its file).
-    RemoveAsk { game: Game },
-    /// Second question: really?
-    RemoveSure { game: Game, trash: bool },
     ArtAsk { title: String },
     OnlineAsk { title: String },
     /// candidates, and the roles each one fills (bit r = ROLES[r])
@@ -272,6 +266,8 @@ pub struct AddView {
     pub from_settings: bool,
     /// The explorer was left while importing: the app closes this screen.
     pub close_now: bool,
+    /// Opened on one task from the library's game menu: back at Home means done.
+    pub direct: bool,
 }
 
 impl AddView {
@@ -299,7 +295,20 @@ impl AddView {
             reload: None,
             from_settings: false,
             close_now: false,
+            direct: false,
         }
+    }
+
+    /// The library's Manage → Find artwork: straight to the artwork question.
+    pub fn art_for(lib: Library, game: Game) -> Self {
+        let mut v = AddView::new(lib, Some(game.clone()));
+        v.go(Page::ArtAsk { title: game.title });
+        v.direct = true;
+        v
+    }
+
+    pub fn at_home(&self) -> bool {
+        matches!(self.page, Page::Home)
     }
 
     /// Settings → Import console files: the explorer, for zips / folders / single files.
@@ -434,7 +443,6 @@ impl AddView {
                 ];
                 if let Some(g) = &self.current {
                     v.push((format!("Find artwork for {}", g.title), "Scan the game offline, or search online".into(), true));
-                    v.push((format!("Remove {}…", g.title), "Take it out of Lantern (asks twice; saves are kept)".into(), true));
                 }
                 v.push(("Close".into(), String::new(), true));
                 v
@@ -528,22 +536,6 @@ impl AddView {
                     ("Cancel".into(), String::new(), true),
                 ]
             }
-            Page::RemoveAsk { game } => {
-                let file = can_trash(game);
-                vec![
-                    ("Remove it from the library".into(), "The game file and your saves stay on this computer".into(), true),
-                    (
-                        "Remove it and move its game file to the Trash".into(),
-                        if file { "Saves are kept; the file can be restored from the Trash".into() } else { "Only for single game files (not PC game folders)".into() },
-                        file,
-                    ),
-                    ("Cancel".into(), String::new(), true),
-                ]
-            }
-            Page::RemoveSure { game, .. } => vec![
-                (format!("Yes, remove {}", game.title), String::new(), true),
-                ("No, keep it".into(), String::new(), true),
-            ],
             Page::ArtAsk { .. } => vec![
                 ("Scan the game and local files".into(), "Offline: icons inside the game, its own title art, images next to it".into(), true),
                 ("Search the internet".into(), "Checks for a connection first, then asks before downloading".into(), true),
@@ -900,14 +892,9 @@ impl AddView {
                         let p = addgame::games_dir().join("Patches");
                         self.start_browse(Want::Patch, if dl.is_dir() { dl } else { p });
                     }
-                    2 => {
-                        if let Some(g) = self.current.clone() {
-                            self.go(Page::ArtAsk { title: g.title });
-                        }
-                    }
                     _ => {
                         if let Some(g) = self.current.clone() {
-                            self.go(Page::RemoveAsk { game: g });
+                            self.go(Page::ArtAsk { title: g.title });
                         }
                     }
                 }
@@ -1077,22 +1064,6 @@ impl AddView {
                 }
                 _ => self.go(Page::Home),
             },
-            Page::RemoveAsk { game } => match sel {
-                0 | 1 => {
-                    self.go(Page::RemoveSure { game, trash: sel == 1 });
-                    // The safe answer is highlighted first.
-                    self.sel = 1;
-                }
-                _ => self.go(Page::Home),
-            },
-            Page::RemoveSure { game, trash } => {
-                if sel == 0 {
-                    self.work("Removing…", move || Job::Removed(remove(&game, trash)));
-                } else {
-                    self.toast = Some(format!("{} stays in your library", game.title));
-                    self.go(Page::Home);
-                }
-            }
             Page::ArtAsk { title } => match sel {
                 0 => {
                     let Some(g) = self.game_by_title(&title) else { return Act::None };
@@ -1234,13 +1205,6 @@ impl AddView {
                 self.toast = Some(format!("Patched {title}"));
                 self.go(Page::Msg { text: msg, then_art: ask_art.then_some(title) });
             }
-            Job::Removed(Ok(msg)) => {
-                // Nothing to select by name: the app keeps the highlight in range.
-                self.reload = Some(String::new());
-                self.current = None;
-                self.go(Page::Msg { text: msg, then_art: None });
-            }
-            Job::Removed(Err(e)) => self.go(Page::Msg { text: format!("Nothing was removed: {e}"), then_art: None }),
             Job::Imported(r) => self.go(Page::Msg { text: r.unwrap_or_else(|e| format!("✗ {e}")), then_art: None }),
             Job::Patched(Err(e)) => self.go(Page::Msg { text: format!("The patch couldn't be applied: {e}"), then_art: None }),
             Job::Online(true, title) => self.go(Page::OnlineAsk { title }),
@@ -1325,18 +1289,6 @@ impl AddView {
                         None => " The patch format can't confirm it's the right game (IPS has no checksum).",
                     }
                 ),
-            ),
-            Page::RemoveAsk { game } => (
-                format!("Remove {}?", game.title),
-                format!("File: {}\nYour saves, save states and save profiles are never deleted, so adding the game again brings them back.", expand(&game.path).file_name().unwrap_or_default().to_string_lossy()),
-            ),
-            Page::RemoveSure { game, trash } => (
-                "Are you sure?".into(),
-                if *trash {
-                    format!("{} leaves your library and {} goes to the Trash. Saves stay.", game.title, expand(&game.path).file_name().unwrap_or_default().to_string_lossy())
-                } else {
-                    format!("{} leaves your library. Its file and saves stay where they are.", game.title)
-                },
             ),
             Page::ArtAsk { title } => (format!("Artwork for {title}"), "Where should Lantern look for pictures?".into()),
             Page::OnlineAsk { title } => (
@@ -1759,12 +1711,12 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
 
 /// Can this game's file go to the Trash on its own? (Single ROM / 3DS files, not PC
 /// games, whose path is an .exe inside a folder.)
-fn can_trash(g: &Game) -> bool {
+pub(crate) fn can_trash(g: &Game) -> bool {
     matches!(g.system.as_str(), "gba" | "gb" | "gbc" | "nds" | "3ds") && expand(&g.path).is_file()
 }
 
 /// Removes a game from the library and, if asked, moves its file to the Trash.
-fn remove(g: &Game, trash: bool) -> Result<String, String> {
+pub(crate) fn remove(g: &Game, trash: bool) -> Result<String, String> {
     crate::config::remove_game(&g.title)?;
     if !trash {
         return Ok(format!("Removed {} from your library. Its file and saves are still on this computer.", g.title));

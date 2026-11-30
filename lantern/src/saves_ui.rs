@@ -50,6 +50,8 @@ pub struct SavesView {
     pub toast: Option<String>,
     /// The app should refresh the library's profile labels.
     pub changed: bool,
+    /// Opened on one page from the library's game menu: leaving it closes the screen.
+    direct: bool,
 }
 
 fn ext(p: &Path) -> String {
@@ -195,7 +197,25 @@ fn export(lib: &Library) -> Result<PathBuf, String> {
 
 impl SavesView {
     pub fn new(lib: Library, game: Option<Game>) -> Self {
-        SavesView { lib, game, page: Page::Home, sel: 0, scroll: 0.0, toast: None, changed: false }
+        SavesView { lib, game, page: Page::Home, sel: 0, scroll: 0.0, toast: None, changed: false, direct: false }
+    }
+
+    /// Opens straight on this game's save profiles.
+    pub fn profiles_for(lib: Library, game: Game) -> Self {
+        let mut v = SavesView::new(lib, Some(game));
+        v.go(Page::Profiles);
+        v.direct = true;
+        v
+    }
+
+    /// Opens straight on this game's event gifts.
+    pub fn gifts_for(lib: Library, game: Game) -> Self {
+        let list = crate::gifts::list(&game);
+        let waiting = crate::gifts::waiting(&game);
+        let mut v = SavesView::new(lib, Some(game));
+        v.go(Page::Gifts(list, waiting));
+        v.direct = true;
+        v
     }
 
     fn go(&mut self, p: Page) {
@@ -325,6 +345,24 @@ impl SavesView {
     }
 
     pub fn nav(&mut self, up: bool, down: bool, back: bool) -> Act {
+        let a = self.nav_inner(up, down, back);
+        self.leave_direct(a)
+    }
+
+    pub fn accept(&mut self) -> Act {
+        let a = self.accept_inner();
+        self.leave_direct(a)
+    }
+
+    /// Opened from the game menu: coming back to the Saves home page closes instead.
+    fn leave_direct(&mut self, a: Act) -> Act {
+        if self.direct && matches!(self.page, Page::Home) {
+            return Act::Close;
+        }
+        a
+    }
+
+    fn nav_inner(&mut self, up: bool, down: bool, back: bool) -> Act {
         let n = self.items().len();
         if up && self.sel > 0 {
             self.sel -= 1;
@@ -343,7 +381,7 @@ impl SavesView {
         Act::None
     }
 
-    pub fn accept(&mut self) -> Act {
+    fn accept_inner(&mut self) -> Act {
         let items = self.items();
         let Some((label, _, enabled)) = items.get(self.sel).cloned() else { return Act::None };
         if !enabled {

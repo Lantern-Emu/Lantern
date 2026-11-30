@@ -27,6 +27,7 @@ pub enum Op {
     DeleteFromBank,
 }
 
+#[derive(Clone)]
 pub struct Plan {
     pub label: String,
     pub op: Op,

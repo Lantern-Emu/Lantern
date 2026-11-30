@@ -20,11 +20,13 @@ pub struct Popup {
     pub x: f32,
     pub y: f32,
     pub w: f32,
+    /// Optional line above the options ("Are you sure?").
+    pub title: Option<String>,
 }
 
 impl Popup {
     pub fn new(owner: usize, options: Vec<String>, current: usize) -> Popup {
-        Popup { owner, sel: current.min(options.len().saturating_sub(1)), options, x: 0.0, y: 0.0, w: 0.0 }
+        Popup { owner, sel: current.min(options.len().saturating_sub(1)), options, x: 0.0, y: 0.0, w: 0.0, title: None }
     }
 
     pub fn nav(&mut self, up: bool, down: bool) {
@@ -39,16 +41,21 @@ impl Popup {
     /// Draws the list under (or, near the bottom of the screen, above) its row.
     pub fn draw(&self, gfx: &mut Gfx) {
         let row = 46.0;
-        let h = self.options.len() as f32 * row + 16.0;
-        let w = self.options.iter().map(|o| gfx.measure(o, 20.0, true).0 + 56.0).fold(self.w.max(320.0), f32::max);
+        let th = if self.title.is_some() { 44.0 } else { 0.0 };
+        let h = self.options.len() as f32 * row + 16.0 + th;
+        let tw = self.title.as_ref().map(|t| gfx.measure(t, 18.0, true).0 + 48.0).unwrap_or(0.0);
+        let w = self.options.iter().map(|o| gfx.measure(o, 20.0, true).0 + 56.0).fold(self.w.max(320.0).max(tw), f32::max);
         // Keep it on screen.
         let x = self.x.min(gfx.lw() - w - 24.0).max(24.0);
         let y = if self.y + h > 1040.0 { (self.y - h - 52.0).max(20.0) } else { self.y };
         // Shadow, then the panel.
         crate::rounded_rect(gfx, x + 6.0, y + 8.0, w, h, 16.0, Color::RGBA(0, 0, 0, 255));
         crate::rounded_rect(gfx, x, y, w, h, 16.0, lighten(theme().panel, 14));
+        if let Some(t) = &self.title {
+            gfx.text(t, 18.0, true, x + 24.0, y + 16.0, with_alpha(theme().accent, 255), Align::Left);
+        }
         for (i, o) in self.options.iter().enumerate() {
-            let ry = y + 8.0 + i as f32 * row;
+            let ry = y + 8.0 + th + i as f32 * row;
             let on = i == self.sel;
             gfx.hit(x + 8.0, ry, w - 16.0, row - 4.0, Hit::Item(POPUP_LIST, i));
             if on {
