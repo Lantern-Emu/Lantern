@@ -976,3 +976,44 @@ mod tests {
         assert_eq!(u16le(&g4, 0), 0x12B);
     }
 }
+
+/// The Pokémon in `raw` (a box slot as the game stores it) with a new nickname. An empty
+/// name, or the species' own name, clears the nickname. Errors name a character the
+/// game can't show, or a name that's too long.
+pub fn renamed(raw: &[u8], format: &str, nick: &str, species: &str) -> Result<Vec<u8>, String> {
+    let nick = nick.trim();
+    let nicknamed = !nick.is_empty() && super::dex::ident(nick) != super::dex::ident(species);
+    let max = if matches!(format, "pk6" | "pk7") { 12 } else { 10 };
+    if nick.chars().count() > max {
+        return Err(format!("names can be at most {max} letters in this game"));
+    }
+    let shown = if nicknamed { nick.to_string() } else { species.to_string() };
+    let bad = |c: char| format!("this game can't show “{c}” in a name");
+    match format {
+        "pk3" => {
+            // Gen 3 keeps the name unencrypted in the slot's header, in capitals when
+            // it's the species name.
+            let text = if nicknamed { shown } else { shown.to_uppercase() };
+            let mut out = raw[..80].to_vec();
+            out[0x08..0x12].copy_from_slice(&g3_encode(&text, 10).map_err(bad)?);
+            Ok(out)
+        }
+        "pk4" | "pk5" => {
+            let mut u = pk4_plain(raw).ok_or("this Pokémon's data is corrupt (checksum)")?;
+            let text = if format == "pk4" && !nicknamed { shown.to_uppercase() } else { shown };
+            let enc = if format == "pk4" { g4_encode(&text, 11).map_err(bad)? } else { super::gen5::encode_text(&text, 11) };
+            u[0x48..0x48 + 22].copy_from_slice(&enc[..22]);
+            let flags = u32le(&u, 0x38);
+            put32(&mut u, 0x38, (flags & 0x7FFF_FFFF) | if nicknamed { 1 << 31 } else { 0 });
+            Ok(pk4_encode(&u))
+        }
+        "pk6" | "pk7" => {
+            let mut u = super::gen67::decode(raw).ok_or("this Pokémon's data is corrupt (checksum)")?;
+            put_utf16(&mut u, 0x40, &shown, 12);
+            let flags = u32le(&u, 0x74);
+            put32(&mut u, 0x74, (flags & 0x7FFF_FFFF) | if nicknamed { 1 << 31 } else { 0 });
+            Ok(super::gen67::encode(&u))
+        }
+        f => Err(format!("Lantern can't rename {f} Pokémon")),
+    }
+}

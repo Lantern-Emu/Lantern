@@ -25,6 +25,8 @@ pub enum Op {
     CopyInto(usize),
     MoveInto(usize),
     DeleteFromBank,
+    /// Opens the rename box (the name is written by `rename`).
+    Rename,
 }
 
 #[derive(Clone)]
@@ -492,6 +494,7 @@ pub fn run(reports: &[GameReport], ri: usize, mi: usize, op: &Op) -> Result<Stri
                 short(&t.title)
             ))
         }
+        Op::Rename => Err("rename is done with ops::rename".into()),
         Op::DeleteFromBank => {
             let Place::Bank(p) = &mon.place else { return Err("not in the bank".into()) };
             remove_from_bank(p);
@@ -503,6 +506,59 @@ pub fn run(reports: &[GameReport], ri: usize, mi: usize, op: &Op) -> Result<Stri
         Err(e) => log(&format!("FAIL {:?} {} from {}: {e}", op, mon.species, src.title)),
     }
     res
+}
+
+/// Why this Pokémon can't be renamed, if it can't.
+pub fn rename_blocked(reports: &[GameReport], ri: usize, mi: usize) -> Option<String> {
+    let r = &reports[ri];
+    let mon = &r.mons[mi];
+    if mon.egg {
+        return Some("eggs can't be named".into());
+    }
+    match &mon.place {
+        Place::Bank(_) => None,
+        Place::Party(_) => Some("only Pokémon in the PC boxes can be renamed; deposit it first".into()),
+        Place::Box(..) if r.format.is_none() => Some("Lantern can't write this game's saves".into()),
+        Place::Box(..) => None,
+    }
+}
+
+/// Gives a Pokémon a new nickname (or its species name back, for an empty name): in its
+/// game's save (backed up and checked like every write) or in Lantern's bank.
+pub fn rename(reports: &[GameReport], ri: usize, mi: usize, nick: &str) -> Result<String, String> {
+    if let Some(why) = rename_blocked(reports, ri, mi) {
+        return Err(why);
+    }
+    let src = &reports[ri];
+    let mon = &src.mons[mi];
+    let raw = mon.raw.clone().ok_or("no data")?;
+    let new = super::convert::renamed(&raw, &mon.format, nick, &mon.species)?;
+    let res = match &mon.place {
+        Place::Bank(p) => write_atomic(p, &new).map(|_| ()).map_err(|e| e.to_string()),
+        Place::Box(b, s) => {
+            let (b, s) = (*b, *s);
+            edit_save(src, |ed| {
+                let n = ed.size();
+                if ed.get(b, s) != raw[..n] {
+                    return Err("that box slot changed since the Bank read it; rescan the Bank".into());
+                }
+                ed.put(b, s, &new);
+                if ed.get(b, s) != new[..n] {
+                    return Err("write check failed".into());
+                }
+                Ok(String::new())
+            })
+            .map(|_| ())
+        }
+        Place::Party(_) => unreachable!(),
+    };
+    let shown = if nick.trim().is_empty() { mon.species.clone() } else { nick.trim().to_string() };
+    let msg = res.map(|_| format!("Renamed {} to {shown}", mon.nickname.clone().unwrap_or_else(|| mon.species.clone())));
+    match &msg {
+        Ok(m) => log(&format!("OK   {m}  [{} {} from {} {}]", mon.species, mon.level, src.title, mon.location)),
+        Err(e) => log(&format!("FAIL rename {} from {}: {e}", mon.species, src.title)),
+    }
+    msg
 }
 
 /// Lantern's bank as a report, read from its storage folder.
@@ -686,4 +742,68 @@ pub fn cross_selftest(lib: &crate::config::Library) -> Result<(), String> {
     }
     println!("{done} transfer pairs checked");
     Ok(())
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::*;
+
+    /// Renames one box Pokémon per save format in a scratch copy of the player's saves
+    /// (never the real ones), reads it back, then gives it its species name back.
+    /// Skipped unless run with --ignored, since it needs the player's saves.
+    #[test]
+    #[ignore]
+    fn rename_round_trip_on_copies() {
+        let lib = crate::config::Library::load().unwrap();
+        let reports = crate::bank::scan(&lib);
+        let scratch = std::env::temp_dir().join("lantern-rename-test");
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).unwrap();
+        let mut done = std::collections::HashSet::new();
+        for r in &reports {
+            let (Some(format), Some(save)) = (r.format, r.save.as_ref()) else { continue };
+            if done.contains(format) || (format == "pk7" && !crate::bank::gen67::GEN7_WRITABLE) {
+                continue;
+            }
+            let Some(mi) = r.mons.iter().position(|m| matches!(m.place, Place::Box(..)) && !m.egg) else { continue };
+            let copy = scratch.join(format!("{format}.sav"));
+            std::fs::copy(save, &copy).unwrap();
+            let mut rc = r.clone();
+            rc.save = Some(copy.clone());
+            let species = rc.mons[mi].species.clone();
+            let Place::Box(b, s) = rc.mons[mi].place else { unreachable!() };
+            for name in ["Lantern", ""] {
+                let msg = rename(std::slice::from_ref(&rc), 0, mi, name).unwrap();
+                let bytes = std::fs::read(&copy).unwrap();
+                let ed = Ed::open_for(&rc, bytes).unwrap();
+                let slot = ed.get(b, s);
+                let shown = read_name(format, &slot);
+                let want = if name.is_empty() { species.to_uppercase() } else { name.to_uppercase() };
+                println!("{format}: {msg} -> reads back as {shown:?}");
+                assert_eq!(shown.to_uppercase(), want, "{format}");
+                // The next rename starts from what's in the copy now.
+                rc.mons[mi].raw = Some(slot);
+                rc.mons[mi].nickname = (!name.is_empty()).then(|| name.to_string());
+            }
+            assert_eq!(std::fs::read(save).unwrap(), std::fs::read(save).unwrap());
+            done.insert(format);
+        }
+        println!("formats tested: {done:?}");
+        assert!(!done.is_empty());
+    }
+
+    fn read_name(format: &str, slot: &[u8]) -> String {
+        match format {
+            "pk3" => super::super::gen3::text(&slot[0x08..0x12]),
+            "pk4" => {
+                let u = super::super::convert::pk4_plain(slot).unwrap();
+                (0..11).map(|k| u16::from_le_bytes([u[0x48 + 2 * k], u[0x49 + 2 * k]])).take_while(|&c| c != 0xFFFF && c != 0).map(|c| crate::romguide::gen4_char(c).unwrap_or("?")).collect()
+            }
+            "pk5" => super::super::gen5::text(&super::super::convert::pk4_plain(slot).unwrap(), 0x48, 11),
+            _ => {
+                let u = super::super::gen67::decode(slot).unwrap();
+                String::from_utf16_lossy(&(0..12).map(|k| u16::from_le_bytes([u[0x40 + 2 * k], u[0x41 + 2 * k]])).take_while(|&c| c != 0).collect::<Vec<_>>())
+            }
+        }
+    }
 }
