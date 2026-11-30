@@ -147,11 +147,13 @@ pub struct BankView {
     /// Open dropdowns of the filter panel (group names), remembered in settings.
     filter_open: Vec<String>,
     filter_scroll: f32,
+    /// Columns the filter panel's ticks are laid out in (set when it's drawn).
+    filter_cols: usize,
 }
 
 impl BankView {
     pub fn new(reports: Vec<GameReport>, lib: Library) -> Self {
-        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0 };
+        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4 };
         let saved = crate::settings::get().bank_closed;
         v.closed = (0..ORIGINS.len()).filter(|&o| saved.iter().any(|s| s == ORIGINS[o])).collect();
         v.sort_games();
@@ -264,6 +266,30 @@ impl BankView {
         }
         v.push(FLine::Clear);
         v
+    }
+
+    /// Where each panel line sits: (row, column). Headings and Clear take a row of
+    /// their own; a dropdown's ticks fill `filter_cols` columns.
+    fn filter_layout(&self, lines: &[FLine]) -> Vec<(usize, usize)> {
+        let cols = self.filter_cols.max(1);
+        let mut row = 0;
+        let mut out = Vec::with_capacity(lines.len());
+        for (i, l) in lines.iter().enumerate() {
+            match *l {
+                FLine::Tick(_, ti) => {
+                    out.push((row + ti / cols, ti % cols));
+                    // After a group's last tick, the next line starts a new row.
+                    if !matches!(lines.get(i + 1), Some(FLine::Tick(..))) {
+                        row += ti / cols + 1;
+                    }
+                }
+                _ => {
+                    out.push((row, 0));
+                    row += 1;
+                }
+            }
+        }
+        out
     }
 
     /// Opens or closes the filter panel (View / V).
@@ -729,9 +755,40 @@ impl BankView {
             match lines.get(i).copied() {
                 _ if back => self.filter_sel = None,
                 // Left closes the dropdown the cursor is in, Right opens one.
-                Some(FLine::Head(g) | FLine::Tick(g, _)) if left => self.flip_group(g, false),
+                // In a dropdown's grid: Left / Right move along the row (Left from the
+                // first column closes the dropdown); Up / Down move a whole row.
+                Some(FLine::Tick(g, ti)) if left || right || up || down => {
+                    let cols = self.filter_cols.max(1);
+                    let n = groups()[g].items.len();
+                    let head = i - ti;
+                    if left {
+                        if ti % cols == 0 {
+                            self.flip_group(g, false);
+                        } else {
+                            self.filter_sel = Some(i - 1);
+                        }
+                    } else if right {
+                        if ti % cols + 1 < cols && ti + 1 < n {
+                            self.filter_sel = Some(i + 1);
+                        }
+                    } else if up {
+                        self.filter_sel = Some(if ti >= cols { i - cols } else { head });
+                    } else if ti + cols < n {
+                        self.filter_sel = Some(i + cols);
+                    } else if ti / cols < (n - 1) / cols {
+                        self.filter_sel = Some(head + n); // last, shorter row
+                    } else {
+                        self.filter_sel = Some((head + n + 1).min(lines.len() - 1));
+                    }
+                }
+                Some(FLine::Head(g)) if left => self.flip_group(g, false),
                 Some(FLine::Head(g)) if right => self.flip_group(g, true),
-                _ if up && i > 0 => self.filter_sel = Some(i - 1),
+                _ if up && i > 0 => {
+                    // Onto the first column of the row above.
+                    let lay = self.filter_layout(&lines);
+                    let r = lay[i].0 - 1;
+                    self.filter_sel = lay.iter().position(|&(rr, _)| rr == r);
+                }
                 _ if down && i + 1 < lines.len() => self.filter_sel = Some(i + 1),
                 _ => {}
             }
@@ -1069,74 +1126,93 @@ impl BankView {
         }
     }
 
-    /// The filter panel: one dropdown per kind of filter, then Clear. Scrolls when long.
+    /// The filter panel: one dropdown per kind of filter, ticks in columns, then Clear.
+    /// Scrolls when long.
     fn draw_filter(&mut self, gfx: &mut Gfx, lw: f32, sel: usize, dt: f32) {
-        let lines = self.filter_lines();
         let gs = groups();
         gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 170));
-        let (w, row_h) = (620.0f32.min(lw - 200.0), 46.0f32);
+        let (w, row_h, col_w) = ((lw - 200.0).clamp(560.0, 1500.0), 46.0f32, 250.0f32);
+        self.filter_cols = (((w - 110.0) / col_w).floor() as usize).max(1);
+        let lines = self.filter_lines();
+        let lay = self.filter_layout(&lines);
+        let n_rows = lay.last().map(|l| l.0 + 1).unwrap_or(1);
         let fit = ((1080.0 - 160.0 - 150.0) / row_h).floor() as usize;
-        let shown = lines.len().min(fit);
+        let shown = n_rows.min(fit);
         let h = 120.0 + shown as f32 * row_h + 30.0;
         let (x, y) = ((lw - w) / 2.0, (1080.0 - h) / 2.0);
-        let target = (sel as f32 - shown as f32 / 2.0 + 1.0).clamp(0.0, lines.len().saturating_sub(shown) as f32);
+        let sel_row = lay.get(sel).map(|l| l.0).unwrap_or(0);
+        let target = (sel_row as f32 - shown as f32 / 2.0 + 1.0).clamp(0.0, n_rows.saturating_sub(shown) as f32);
         self.filter_scroll += (target - self.filter_scroll) * (1.0 - (-dt * 14.0).exp());
         crate::rounded_rect(gfx, x, y, w, h, 22.0, crate::settings::theme().panel);
         gfx.text("Filter Pokémon", 30.0, true, x + 36.0, y + 28.0, WHITE, Align::Left);
         gfx.text("Ticks in one list widen the match; each list with ticks narrows it.", 17.0, false, x + 36.0, y + 72.0, rgba(255, 255, 255, 140), Align::Left);
         let accent = crate::settings::with_alpha(crate::settings::theme().accent, 255);
+        let dark = rgba(12, 14, 20, 255);
         let top = y + 116.0;
         gfx.canvas.set_clip_rect(Some(gfx.r(x, top - 8.0, w, shown as f32 * row_h + 4.0)));
         for (i, line) in lines.iter().enumerate() {
-            let yy = top + (i as f32 - self.filter_scroll) * row_h;
+            let (row, col) = lay[i];
+            let yy = top + (row as f32 - self.filter_scroll) * row_h;
             if yy < top - row_h || yy > top + shown as f32 * row_h {
                 continue;
             }
             let on = i == sel;
-            if yy >= top - 1.0 && yy + 40.0 <= top + shown as f32 * row_h {
-                gfx.hit(x + 20.0, yy - 6.0, w - 40.0, 40.0, Hit::Item(5, i));
-            }
-            if on {
-                gfx.pill(x + 20.0, yy - 6.0, w - 40.0, 40.0, WHITE);
-            }
-            let dark = rgba(12, 14, 20, 255);
+            let visible = yy >= top - 1.0 && yy + 40.0 <= top + shown as f32 * row_h;
             match *line {
                 FLine::Head(gi) => {
+                    let (bx, bw) = (x + 20.0, w - 40.0);
+                    if visible {
+                        gfx.hit(bx, yy - 6.0, bw, 40.0, Hit::Item(5, i));
+                    }
+                    if on {
+                        gfx.pill(bx, yy - 6.0, bw, 40.0, WHITE);
+                    }
                     let g = &gs[gi];
                     let open = self.filter_open.iter().any(|n| n == g.name);
-                    let c = if on { dark } else { WHITE };
-                    gfx.text(&format!("{}  {}", if open { "▾" } else { "▸" }, g.name), 22.0, true, x + 40.0, yy, c, Align::Left);
+                    gfx.text(&format!("{}  {}", if open { "▾" } else { "▸" }, g.name), 22.0, true, x + 40.0, yy, if on { dark } else { WHITE }, Align::Left);
                     // What's ticked inside, so a closed dropdown still shows it.
                     let t = self.ticked_labels(g);
                     if !t.is_empty() {
                         let mut s = t.join(", ");
-                        if s.chars().count() > 30 {
+                        if s.chars().count() > 60 {
                             s = format!("{} ticked", t.len());
                         }
                         gfx.text(&s, 17.0, true, x + w - 44.0, yy + 4.0, if on { dark } else { accent }, Align::Right);
                     }
                 }
                 FLine::Tick(gi, ti) => {
+                    let bx = x + 60.0 + col as f32 * col_w;
+                    if visible {
+                        gfx.hit(bx, yy - 6.0, col_w - 12.0, 40.0, Hit::Item(5, i));
+                    }
+                    if on {
+                        gfx.pill(bx, yy - 6.0, col_w - 12.0, 40.0, WHITE);
+                    }
                     let (label, word) = &gs[gi].items[ti];
                     let ticked = self.filter.contains(word);
-                    let c = if on { dark } else { WHITE };
                     let bc = if on { dark } else if ticked { accent } else { rgba(255, 255, 255, 120) };
-                    gfx.text(if ticked { "☑" } else { "☐" }, 22.0, false, x + 72.0, yy - 1.0, bc, Align::Left);
+                    gfx.text(if ticked { "☑" } else { "☐" }, 22.0, false, bx + 14.0, yy - 1.0, bc, Align::Left);
                     if gs[gi].name == "Pokémon type" {
-                        type_badge(gfx, ti, x + 108.0, yy - 2.0);
+                        type_badge(gfx, ti, bx + 50.0, yy - 2.0);
                     } else {
-                        gfx.text(label, 20.0, on || ticked, x + 108.0, yy + 1.0, c, Align::Left);
+                        gfx.text(label, 20.0, on || ticked, bx + 50.0, yy + 1.0, if on { dark } else { WHITE }, Align::Left);
                     }
                 }
                 FLine::Clear => {
+                    if visible {
+                        gfx.hit(x + 20.0, yy - 6.0, w - 40.0, 40.0, Hit::Item(5, i));
+                    }
+                    if on {
+                        gfx.pill(x + 20.0, yy - 6.0, w - 40.0, 40.0, WHITE);
+                    }
                     let c = if on { dark } else if self.filtering() { WHITE } else { rgba(255, 255, 255, 95) };
                     gfx.text("Clear filters", 22.0, on, x + 40.0, yy, c, Align::Left);
                 }
             }
         }
         gfx.canvas.set_clip_rect(None);
-        if lines.len() > shown {
-            scroll_bar(gfx, x + w - 14.0, top, shown as f32 * row_h, self.filter_scroll, lines.len(), shown);
+        if n_rows > shown {
+            scroll_bar(gfx, x + w - 14.0, top, shown as f32 * row_h, self.filter_scroll, n_rows, shown);
         }
     }
 
@@ -1247,6 +1323,16 @@ impl BankView {
         );
         gfx.text(&sub, 20.0, false, x, yy, rgba(255, 255, 255, 180), Align::Left);
         yy += 30.0;
+        // Its types, each in the type's colour (lightened to read on the dark panel).
+        if let Some((a, b)) = mon.national.and_then(crate::bank::convert::types) {
+            let mut tx = x;
+            for t in if a == b { vec![a] } else { vec![a, b] } {
+                let (r, g, bl) = TYPE_COLORS[t as usize % 18];
+                let lift = |c: u8| c + ((255 - c) as f32 * 0.3) as u8;
+                tx += gfx.text(TYPES[t as usize % 18], 20.0, true, tx, yy, rgba(lift(r), lift(g), lift(bl), 255), Align::Left) + 18.0;
+            }
+            yy += 30.0;
+        }
         gfx.text(&mon.location, 20.0, false, x, yy, rgba(255, 255, 255, 140), Align::Left);
         yy += 44.0;
         let label = |gfx: &mut Gfx, t: &str, y: f32| {
