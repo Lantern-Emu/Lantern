@@ -83,7 +83,8 @@ pub fn locations(version: &str) -> &'static [Location] {
             continue;
         }
         let f: Vec<&'static str> = line.split('\t').collect();
-        if f.len() < 9 || f[0] != version {
+        // "?" rows have no place (event gifts like the Pokémon Ranger egg): left out.
+        if f.len() < 9 || f[0] != version || f[1] == "?" || f[1].is_empty() {
             continue;
         }
         let li = *index.entry(f[1]).or_insert_with(|| {
@@ -706,5 +707,31 @@ mod tests {
         mon[0x88..].copy_from_slice(&st);
         let m = decode_pk45(&mon, 493).unwrap();
         assert_eq!((m.species, m.level, m.hp, m.max_hp), (25, 17, 40, 52));
+    }
+}
+
+/// Every place with wild Pokémon for a game, without running it (the library's Route
+/// guide). ROM hacks are read from their own files; HeartGold-based hacks need the
+/// running game for their map table, so they're only in the in-game guide.
+pub fn offline(game: &Game) -> Result<&'static [Location], String> {
+    if let Some(v) = version_for(game) {
+        return Ok(locations(v));
+    }
+    if matches!(game.system.as_str(), "wine" | "native") {
+        return Err("PC fan games have no list Lantern can read ahead of time. Start the game and open Lantern's menu (Guide, or Back + Start): it shows where you are and, for Essentials games, what can appear there.".into());
+    }
+    let path = expand(&game.path);
+    match base_version(game) {
+        Some(b @ ("black" | "white" | "black-2" | "white-2")) => {
+            let d = crate::romguide::bw_data(&path).ok_or("couldn't read this game's wild Pokémon")?;
+            let places = table(if b.ends_with("-2") { PLACES_B2 } else { PLACES_BW });
+            Ok(crate::romguide::bw_guide(&d, &places))
+        }
+        Some("heartgold" | "soulsilver") => Err("This hack's places are read while it runs: start the game and open Pause → Route guide.".into()),
+        Some("firered" | "leafgreen" | "emerald" | "ruby" | "sapphire") | None if game.system == "gba" => {
+            let g = crate::romguide::Gen3Rom::read(&path).ok_or("couldn't read this game's wild Pokémon")?;
+            Ok(g.guide(None))
+        }
+        _ => Err(NO_DATA.into()),
     }
 }

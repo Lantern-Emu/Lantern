@@ -7,6 +7,8 @@ mod bank_ui;
 mod config;
 mod controls;
 mod controls_ui;
+mod game_menu;
+mod route_ui;
 mod ui;
 mod ctr3ds;
 mod gfx;
@@ -1233,6 +1235,7 @@ enum Mode {
     Settings(Box<settings_ui::SettingsView>),
     Controls(Box<controls_ui::ControlsView>),
     Saves(Box<saves_ui::SavesView>),
+    Route(Box<route_ui::RouteView>),
 }
 
 struct App {
@@ -1262,6 +1265,10 @@ struct App {
     auto_checked: Instant,
     /// Save profile chosen on the library for each game (else its favorite).
     profile: std::collections::HashMap<String, String>,
+    /// The pop-up on the selected game (A / click): Play, Save, Misc, Manage.
+    game_menu: Option<game_menu::GameMenu>,
+    /// Where the selected card was drawn (x, y, w, h), for placing that pop-up.
+    sel_card: (f32, f32, f32, f32),
 }
 
 impl App {
@@ -1588,6 +1595,7 @@ impl App {
                 }
                 gfx.hit(cx, cy, w, h, Hit::Card(i));
                 if i == self.sel && focus {
+                    self.sel_card = (cx, cy, w, h);
                     let pad = 5.0;
                     rounded_rect(gfx, cx - pad, cy - pad, w + pad * 2.0, h + pad * 2.0, 17.0, rgba(255, 255, 255, (a as f32 * 0.92) as u8));
                 }
@@ -1614,10 +1622,17 @@ impl App {
         gfx.fill(0.0, 998.0, lw, 82.0, settings::with_alpha(settings::theme().shade, 245));
 
         let xbox = controls::by_letter(&self.lib.button_layout, controls::pad_family());
-        if self.quit_confirm {
+        if let Some(m) = &mut self.game_menu {
+            gfx.fill(0.0, 0.0, lw, 1080.0, rgba(0, 0, 0, 110));
+            let (x, y, w, _) = self.sel_card;
+            m.popup.x = x + w + 18.0;
+            m.popup.y = y;
+            m.popup.draw(gfx);
+            hints(gfx, &[("A", "Choose"), ("B", "Back")], xbox);
+        } else if self.quit_confirm {
             hints(gfx, &[("A", "Quit Lantern"), ("B", "Stay")], xbox);
         } else {
-            hints(gfx, &[("A", "Play"), ("X", "Add game"), ("Y", "Poké Bank"), ("View", "Saves"), ("Start", "Settings"), ("Esc", "Quit")], xbox);
+            hints(gfx, &[("A", "Options"), ("X", "Add game"), ("Y", "Poké Bank"), ("View", "Saves"), ("Start", "Settings"), ("Esc", "Quit")], xbox);
         }
     }
 
@@ -2258,6 +2273,8 @@ fn run() -> Result<(), String> {
         auto_rx: None,
         auto_checked: Instant::now() - Duration::from_secs(120), // check right away
         profile: std::collections::HashMap::new(),
+        game_menu: None,
+        sel_card: (0.0, 0.0, 0.0, 0.0),
         lib,
     };
     app.build_rows();
@@ -2339,7 +2356,7 @@ fn run() -> Result<(), String> {
         if debug {
             fps_frames += 1;
             if fps_t.elapsed() >= Duration::from_secs(1) {
-                eprintln!("lantern: {} fps ({})", fps_frames, match mode { Mode::Library => "library", Mode::Playing(_) => "playing", Mode::External { .. } => "external", Mode::Bank(_) => "bank", Mode::Add(_) => "add", Mode::Settings(_) => "settings", Mode::Controls(_) => "controls", Mode::Saves(_) => "saves" });
+                eprintln!("lantern: {} fps ({})", fps_frames, match mode { Mode::Library => "library", Mode::Playing(_) => "playing", Mode::External { .. } => "external", Mode::Bank(_) => "bank", Mode::Add(_) => "add", Mode::Settings(_) => "settings", Mode::Controls(_) => "controls", Mode::Saves(_) => "saves", Mode::Route(_) => "route" });
                 fps_frames = 0;
                 fps_t = Instant::now();
             }
@@ -2527,7 +2544,6 @@ fn run() -> Result<(), String> {
         }
         let mut extra: Vec<Event> = Vec::new();
         let mut clicked: Vec<Hit> = Vec::new();
-        let mut hovered: Option<Hit> = None;
         for ev in &evs {
             match ev {
                 Event::MouseMotion { .. } | Event::MouseButtonDown { .. } | Event::MouseWheel { .. } => {
@@ -2553,11 +2569,7 @@ fn run() -> Result<(), String> {
                 (x * ow as i32 / ww.max(1) as i32, y * oh as i32 / wh.max(1) as i32)
             };
             match ev {
-                // Pointing at a list entry highlights it, so one click then activates it.
-                Event::MouseMotion { x, y, .. } => {
-                    let (px, py) = to_px(*x, *y, &app.gfx);
-                    hovered = app.gfx.hit_at(px, py);
-                }
+                // Hovering does nothing: only clicks (and the wheel) act.
                 // Page Up / Page Down move a page, Home / End to the ends of a list.
                 Event::KeyDown { keycode: Some(k @ (Keycode::PageUp | Keycode::PageDown | Keycode::Home | Keycode::End)), .. } => {
                     let (dir, n) = match *k {
@@ -2611,38 +2623,21 @@ fn run() -> Result<(), String> {
             sdl.mouse().show_cursor(false);
             cursor_on = false;
         }
-        if let Some(h) = hovered {
-            match (h, &mut mode) {
-                (Hit::Item(0, i), Mode::Bank(v)) => v.hover_game(i),
-                (Hit::Item(1, i), Mode::Bank(v)) => {
-                    v.click_row(i);
-                }
-                (Hit::Item(2, i), Mode::Bank(v)) => v.hover_menu(i),
-                (Hit::Item(2, i), Mode::Playing(s)) if s.menu.is_some() && s.browse.is_none() => s.menu = Some(i),
-                (Hit::Item(5, i), Mode::Saves(v)) => {
-                    v.click(i);
-                }
-                (Hit::Item(4, i), Mode::Settings(v)) => v.hover(i),
-                (Hit::Item(ui::POPUP_LIST, i), Mode::Settings(v)) => v.popup_hover(i),
-                (Hit::Item(controls_ui::LIST, i), Mode::Controls(v)) => v.hover(i),
-                (Hit::Item(ui::POPUP_LIST, i), Mode::Controls(v)) => v.popup_hover(i),
-                (Hit::Item(3, i), Mode::Add(v)) => v.hover(i),
-                (Hit::Item(add_ui::SIDEBAR, i), Mode::Add(v)) => v.hover_side(i),
-                (Hit::Item(ui::POPUP_LIST, i), Mode::Add(v)) => v.popup_hover(i),
-                (Hit::Item(6, k), Mode::Add(v)) => v.hover_role(k / 3, k % 3),
-                _ => {}
-            }
-        }
         for h in clicked {
             match (h, &mut mode) {
                 (Hit::Key(k), _) => extra.push(key(k, false)),
-                (Hit::Card(i), Mode::Library) => {
-                    if app.sel == i {
-                        extra.push(key(Keycode::Return, false));
-                    } else {
-                        app.click_game(i);
+                (Hit::Item(ui::POPUP_LIST, i), Mode::Library) if app.game_menu.is_some() => {
+                    if let Some(m) = &mut app.game_menu {
+                        m.hover(i);
                     }
+                    extra.push(key(Keycode::Return, false));
                 }
+                (Hit::Card(_), Mode::Library) if app.game_menu.is_some() => app.game_menu = None,
+                (Hit::Card(i), Mode::Library) => {
+                    app.click_game(i);
+                    extra.push(key(Keycode::Return, false));
+                }
+                (Hit::Item(route_ui::LIST, i), Mode::Route(v)) => v.hover(i),
                 (Hit::Item(0, i), Mode::Bank(v)) => v.click_game(i),
                 (Hit::Item(1, i), Mode::Bank(v)) => {
                     if v.click_row(i) {
@@ -2755,13 +2750,104 @@ fn run() -> Result<(), String> {
                 continue;
             }
             match &mut mode {
+                Mode::Library if app.game_menu.is_some() => {
+                    let m = app.game_menu.as_mut().unwrap();
+                    let pick = match nav {
+                        Some(Nav::Up) => {
+                            m.nav(true, false);
+                            game_menu::Pick::None
+                        }
+                        Some(Nav::Down) => {
+                            m.nav(false, true);
+                            game_menu::Pick::None
+                        }
+                        Some(Nav::Accept | Nav::Right) => m.accept(),
+                        Some(Nav::Back | Nav::Menu | Nav::Left) => m.back(),
+                        _ => game_menu::Pick::None,
+                    };
+                    let game = m.game.clone();
+                    use game_menu::Pick;
+                    match pick {
+                        Pick::None => {}
+                        Pick::Close => app.game_menu = None,
+                        Pick::Play => {
+                            app.game_menu = None;
+                            if let Some(m) = app.launch(&audio) {
+                                next = Some(m);
+                            }
+                        }
+                        Pick::Profile(p) => {
+                            if let Err(e) = profiles::set_favorite(&game, &p) {
+                                app.toast(e);
+                            }
+                            app.profile.insert(game.title.clone(), p.clone());
+                            app.toast(format!("{}: playing save “{p}”", game.title));
+                        }
+                        Pick::ProfilesScreen => {
+                            app.game_menu = None;
+                            next = Some(Mode::Saves(Box::new(saves_ui::SavesView::profiles_for(app.lib.clone(), game))));
+                        }
+                        Pick::Gifts => {
+                            app.game_menu = None;
+                            next = Some(Mode::Saves(Box::new(saves_ui::SavesView::gifts_for(app.lib.clone(), game))));
+                        }
+                        Pick::Bank => {
+                            app.game_menu = None;
+                            let mut view = bank_ui::BankView::new(bank::scan(&app.lib), app.lib.clone());
+                            view.show_game(&game.title);
+                            next = Some(Mode::Bank(Box::new(view)));
+                        }
+                        Pick::Route => {
+                            app.game_menu = None;
+                            next = Some(Mode::Route(Box::new(route_ui::RouteView::new(&game))));
+                        }
+                        Pick::Controls => {
+                            app.game_menu = None;
+                            next = Some(Mode::Controls(Box::new(controls_ui::ControlsView::new(app.lib.clone(), Some(game.title.clone())))));
+                        }
+                        Pick::Art => {
+                            app.game_menu = None;
+                            next = Some(Mode::Add(Box::new(add_ui::AddView::art_for(app.lib.clone(), game))));
+                        }
+                        Pick::ShowFile => {
+                            app.game_menu = None;
+                            let p = expand(&game.path);
+                            let dir = if p.is_dir() { p.clone() } else { p.parent().map(Path::to_path_buf).unwrap_or(p.clone()) };
+                            match Command::new("xdg-open").arg(&dir).spawn() {
+                                Ok(_) => app.toast(format!("Opened {}", dir.display())),
+                                Err(e) => app.toast(format!("Couldn't open the file manager: {e}")),
+                            }
+                        }
+                        Pick::Remove(trash) => {
+                            app.game_menu = None;
+                            match add_ui::remove(&game, trash) {
+                                Ok(msg) => {
+                                    app.reload(None);
+                                    app.notice = Some(msg);
+                                }
+                                Err(e) => app.notice = Some(format!("Nothing was removed: {e}")),
+                            }
+                        }
+                    }
+                }
+                Mode::Route(v) => {
+                    let act = match nav {
+                        Some(n) => v.nav(n == Nav::Up, n == Nav::Down, n == Nav::Left, n == Nav::Right, matches!(n, Nav::Back | Nav::Menu)),
+                        None => route_ui::Act::None,
+                    };
+                    if let route_ui::Act::Close = act {
+                        next = Some(Mode::Library);
+                    }
+                }
                 Mode::Library => {
                     match nav {
                         Some(d @ (Nav::Left | Nav::Right | Nav::Up | Nav::Down)) => app.navigate(d),
                         Some(Nav::Accept) if app.quit_confirm => break 'main,
                         Some(Nav::Accept) => {
-                            if let Some(m) = app.launch(&audio) {
-                                next = Some(m);
+                            if let Some(g) = app.lib.games.get(app.sel).cloned() {
+                                let prof = app.profile_of(&g);
+                                let (x, y, w, _) = app.sel_card;
+                                app.game_menu = Some(game_menu::GameMenu::new(g, prof, (x + w + 18.0, y)));
                             }
                         }
                         Some(Nav::Back) => app.quit_confirm = false,
@@ -2856,7 +2942,7 @@ fn run() -> Result<(), String> {
                         Some(n) => v.nav(n == Nav::Up, n == Nav::Down, n == Nav::Left, n == Nav::Right, n == Nav::Back),
                         None => add_ui::Act::None,
                     };
-                    if matches!(act, add_ui::Act::Close) || v.close_now {
+                    if matches!(act, add_ui::Act::Close) || v.close_now || (v.direct && v.at_home()) {
                         next = Some(if v.from_settings {
                             let mut sv = settings_ui::SettingsView::new();
                             sv.select_label("Import console files…", &app.lib);
@@ -3018,6 +3104,7 @@ fn run() -> Result<(), String> {
         app.gfx.hits.clear();
         match &mut mode {
             Mode::Library => app.draw_library(dt),
+            Mode::Route(v) => v.draw(&mut app.gfx, dt, xbox),
             Mode::Bank(view) => view.draw(&mut app.gfx, dt, xbox),
             Mode::Saves(v) => {
                 v.draw(&mut app.gfx, dt, xbox);

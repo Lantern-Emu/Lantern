@@ -38,7 +38,7 @@ Last updated: 2026-11-30
 
 | Feature | Status | Notes |
 |---|---|---|
-| Wild Pokémon for every official game, FireRed → Ultra Sun (grass, water, fishing, gifts…) | ✅ | Built in, offline (PokeAPI data) |
+| Wild Pokémon for every official game, FireRed → Ultra Sun (grass, water, fishing, gifts…) | ✅ | Built in, offline (PokeAPI data). PokeAPI's place-less “?” entries (Ranger egg, Colosseum bonus disc) are left out |
 | Follows location + party live: FireRed, HeartGold, Black | ✅ | |
 | Live tracking: Platinum, Black 2, LeafGreen, Emerald, Ruby/Sapphire, SoulSilver, White (2) | 🟡 | Platinum addresses are for a later revision than your copy |
 | 3DS games | 🟠 | Lists work; you pick the place in the pause menu (no live tracking) |
@@ -68,6 +68,8 @@ Last updated: 2026-11-30
 | Transfer into X/Y, Omega Ruby / Alpha Sapphire (from FireRed, HeartGold, Heartfelt Gold, Black, Black 2, Platinum) | ✅ | Converted the official way (Poké Transporter rules); one-way like the real games. Tested: 5 Pokémon copied into Alpha Sapphire and the game loads the save |
 | Transfer into Sun/Moon, Ultra Sun/Ultra Moon | ✅ | Saves are re-signed (MemeCrypto, ported from PKHeX with its save key, built in). Re-signing your untouched Ultra Sun save reproduces the game's own bytes exactly. Tested: 5 Pokémon from FireRed, HeartGold, Heartfelt Gold, Black and Alpha Sapphire into Ultra Sun; the game loads the save |
 | Transfer into Unbound | ❌ | |
+| Games sorted by origin: Lantern Bank, Official, ROM hacks, Fan & custom, Nothing to read yet; by generation inside each | ✅ | Uses the library's shelves, so Heartfelt Gold / Y Legacy / Unbound sit with ROM hacks |
+| Copy / move: pick the action first (Copy to a game…, Move to a game…), then the game | ✅ | The game list shows where each comes from (“Official · Gen 4”), games that can't take it last with the reason. Detail panel lists only games it fits, plus one line for fan games Lantern can't check |
 | Compatibility checks with reasons before writing | ✅ | |
 | Backups before every read and write | ✅ | |
 | Event gifts (Wonder Cards) for DS games: Saves screen → Event gifts, or `lantern --gifts` / `--send-gift` | ✅ | PKHeX's official event database bundled (590 Gen 4 + 709 Gen 5 cards) plus your files in ~/Games/Gifts; only cards the game can receive are listed |
@@ -98,14 +100,16 @@ Last updated: 2026-11-30
 | Background pickup of waiting files (at startup, then every minute on the library screen) | ✅ | Handled files are remembered in `auto-done.txt` |
 | `lantern --setup`: what's set up for every game | ✅ | |
 | Shelves (official / hacks / fan games), mouse + keyboard | ✅ | |
+| Game menu: A or a click on a game opens Play · Save ▸ · Misc. ▸ · Manage ▸ | ✅ | Save ▸ picks which save profile to play (becomes the ★). Misc. ▸ has Event gifts (games that take them), Poké Bank (opens on that game), Route guide, Controls for this game. Manage ▸ has Find artwork, Show the file in the file manager, Remove… (asked twice; the last question starts on “No, keep it”). Tested with screenshots in a sandbox, including a real remove-to-Trash |
+| Route guide from the library (no need to start the game) | ✅ | Places on the left, wild Pokémon on the right. Official games, Black-based and FireRed-based hacks; HeartGold-based hacks still need the in-game guide |
 | Add Game auto-detect (ROMs, patches, archives, 3DS packages, PC games) | ✅ | |
 | Add Game file explorer: places sidebar (Home, Downloads, Games, ROMs, Patches, drives…), clickable path, Name / Kind / Size / Modified columns, Show and Sort dropdowns | ✅ | ◀ moves to places, B goes up a folder, Esc leaves |
 | Patch a game: patch file → a library game or a game file → new patched game or replace | ✅ | Library games are checked against the patch (made-for ✓ listed first). Replace keeps the game's saves and states and the clean ROM. Tested all three ways with Blaze Black on copies; also `lantern --patch` |
 | 3DS patch sets (the Legacy patcher's format, e.g. Pokémon Y Legacy): folder, zip or 7z | ✅ | Done natively, offline (no makerom / downloaded tools): every file of the clean game checked against `_base_manifest.json` (SHA-256), BPS + GARC patches applied (each checked), result written as a new unencrypted .cxi with correct ExeFS / RomFS hashes and its own title + save. Tested: Y Legacy 1.1.0 onto your Y cartridge dump in 16 s; independent hash checks pass and it boots in the 3DS core. Needs a cartridge dump (.3ds / .cci); the eShop .cxi has a different exheader |
 | Patch from a whole zip / 7z download | ✅ | Unpacked into ~/Games/Patches/<download>/ and kept there; one patch inside is used directly, several are listed by name and folder to pick from (`lantern --patch` picks the one made for the game). Tested: Blaze Black zip → byte-identical to your existing Blaze Black build |
-| Remove a game (Add Game → Remove <game>…), asked twice | ✅ | Library only, or also move the game file to the Trash (restorable); the final "Are you sure?" starts on "No, keep it". Saves, states and profiles are never deleted; library.toml.bak keeps the previous list. Tested both ways in a sandbox |
+| Remove a game (game menu → Manage → Remove…), asked twice | ✅ | Library only, or also move the game file to the Trash (restorable); the final "Are you sure?" starts on "No, keep it". Saves, states and profiles are never deleted; library.toml.bak keeps the previous list. Tested both ways in a sandbox |
 | Add several files at once (tick with Space / X / the box, then "Add N ticked") | ✅ | Each one gets the automatic setup; results listed together |
-| Mouse: hover highlights list entries, wheel scrolls the list under the pointer, right-click = back | ✅ | |
+| Mouse: clicks only (hovering does nothing), wheel scrolls the list under the pointer, right-click = back | ✅ | One click on a game opens its menu; one click on a menu entry or button acts; in file and Pokémon lists the first click selects and a second click opens, like a file manager |
 | Keyboard: Page Up / Page Down, Home / End in lists | ✅ | |
 | Adding a DS game all the way through art picking | 🟡 | Full flow not confirmed |
 | ROM patching (IPS / BPS / xdelta) | ✅ | |
