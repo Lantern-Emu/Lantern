@@ -2087,6 +2087,10 @@ fn run() -> Result<(), String> {
         println!("lantern {}", update::version());
         return Ok(());
     }
+    if let Some(a) = std::env::args().find(|a| a == "--check-update" || a == "--update") {
+        println!("{}", update::check_blocking(a == "--update"));
+        return Ok(());
+    }
     let windowed = std::env::args().any(|a| a == "--windowed");
     let mut lib = Library::load()?;
     let args: Vec<String> = std::env::args().collect();
