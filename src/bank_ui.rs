@@ -149,11 +149,14 @@ pub struct BankView {
     filter_scroll: f32,
     /// Columns the filter panel's ticks are laid out in (set when it's drawn).
     filter_cols: usize,
+    /// Sprites loaded for the detail panel (None = the file couldn't be read).
+    sprite_tex: std::collections::HashMap<std::path::PathBuf, Option<sdl2::render::Texture>>,
 }
 
 impl BankView {
     pub fn new(reports: Vec<GameReport>, lib: Library) -> Self {
-        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4 };
+        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, sprite_tex: Default::default() };
+        crate::sprites::warm(&v.lib, &v.reports);
         let saved = crate::settings::get().bank_closed;
         v.closed = (0..ORIGINS.len()).filter(|&o| saved.iter().any(|s| s == ORIGINS[o])).collect();
         v.sort_games();
@@ -584,6 +587,7 @@ impl BankView {
         let (reports, info) = crate::bank::scan_with(&self.lib, force);
         self.reports = reports;
         self.sort_games();
+        crate::sprites::warm(&self.lib, &self.reports);
         let n = self.rows().len();
         if self.row >= n {
             self.row = n.saturating_sub(1);
@@ -683,6 +687,7 @@ impl BankView {
                 self.menu = None;
                 self.reports = crate::bank::scan_with(&self.lib, true).0;
                 self.sort_games();
+                crate::sprites::warm(&self.lib, &self.reports);
                 let n = self.rows().len();
                 if self.row >= n {
                     self.row = n.saturating_sub(1);
@@ -1304,10 +1309,30 @@ impl BankView {
         }
     }
 
-    fn detail(&self, gfx: &mut Gfx, x: f32, y: f32, ri: usize, mi: usize, w: f32) {
+    /// The Pokémon's sprite in the detail panel, once the scan has
+    /// decoded it from its game (or borrowed its species' sprite from another game).
+    fn draw_sprite(&mut self, gfx: &mut Gfx, x: f32, y: f32, size: f32, ri: usize, mi: usize) {
+        let (title, mon) = (&self.reports[ri].title, &self.reports[ri].mons[mi]);
+        let want = crate::sprites::Want { national: mon.national, species: mon.species.clone(), shiny: mon.shiny };
+        let Some(path) = crate::sprites::find(&self.lib, title, &want) else { return };
+        let tex = self.sprite_tex.entry(path.clone()).or_insert_with(|| {
+            let img = image::open(&path).ok()?.to_rgba8();
+            // Pixel art: scale up by whole steps without smoothing.
+            let k = (size as u32 / img.width().max(1)).max(1);
+            let big = image::imageops::resize(&img, img.width() * k, img.height() * k, image::imageops::FilterType::Nearest);
+            crate::gfx::texture_from_rgba(&gfx.tc, &big)
+        });
+        if let Some(t) = tex {
+            gfx.image_fit(t, x, y, size, size, 255);
+        }
+    }
+
+    fn detail(&mut self, gfx: &mut Gfx, x: f32, y: f32, ri: usize, mi: usize, w: f32) {
+        crate::rounded_rect(gfx, x - 24.0, y - 18.0, w, 760.0, 18.0, crate::settings::theme().panel);
+        // Beside the moves list, where the lines are short (the name can be long).
+        self.draw_sprite(gfx, x + w - 24.0 - 150.0, y + 150.0, 130.0, ri, mi);
         let r = &self.reports[ri];
         let mon: &Mon = &r.mons[mi];
-        crate::rounded_rect(gfx, x - 24.0, y - 18.0, w, 760.0, 18.0, crate::settings::theme().panel);
         let vx = x + (w * 0.3).min(150.0);
         let mut yy = y;
         let tw = gfx.text(&mon.species, 34.0, true, x, yy, WHITE, Align::Left);

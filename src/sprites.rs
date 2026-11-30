@@ -1,0 +1,506 @@
+//! Pokémon sprites for the Poké Bank, read from the player's own games when the Bank
+//! scans: GBA ROMs (FireRed and hacks built on it), Gen 4 DS ROMs (Diamond / Pearl /
+//! Platinum / HeartGold / SoulSilver and hacks), and Pokémon Essentials fan games (their
+//! PNG files). Nothing is bundled with Lantern: each sprite is decoded from the game's
+//! files once, saved as a PNG in the cache folder, and works offline after that.
+//!
+//! A Pokémon from a game Lantern can't read sprites from (Gen 5, 3DS) borrows its
+//! species' sprite from another of the player's games that has one.
+
+use crate::bank::dex::ident;
+use crate::bank::GameReport;
+use crate::config::{data_dir, expand, Game, Library};
+use image::{Rgba, RgbaImage};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// One sprite a Pokémon needs: its species (number, or name for fakemon) and shininess.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Want {
+    pub national: Option<u16>,
+    pub species: String,
+    pub shiny: bool,
+}
+
+impl Want {
+    fn key(&self) -> String {
+        let base = match self.national {
+            Some(n) => format!("{n:04}"),
+            None => format!("x-{}", ident(&self.species)),
+        };
+        if self.shiny { format!("{base}-shiny") } else { base }
+    }
+}
+
+fn game_dir(title: &str) -> PathBuf {
+    data_dir().join("sprites").join(ident(title))
+}
+
+fn cached(title: &str, w: &Want) -> PathBuf {
+    game_dir(title).join(format!("{}.png", w.key()))
+}
+
+/// Marks a sprite the game turned out not to have, so it isn't looked for again.
+fn missing(title: &str, w: &Want) -> PathBuf {
+    game_dir(title).join(format!("{}.none", w.key()))
+}
+
+/// Where a game's sprites come from.
+enum Source {
+    Gba(PathBuf),
+    Gen4(PathBuf),
+    Essentials(PathBuf),
+}
+
+fn source(g: &Game) -> Option<Source> {
+    let path = PathBuf::from(expand(&g.path));
+    match g.system.as_str() {
+        "gba" => Some(Source::Gba(path)),
+        // Only Gen 4 cartridges (by the game code in the ROM header; hacks keep it):
+        // Diamond ADA, Pearl APA, Platinum CPU, HeartGold IPK, SoulSilver IPG.
+        "nds" => {
+            let mut code = [0u8; 3];
+            let mut f = std::fs::File::open(&path).ok()?;
+            use std::io::{Read, Seek, SeekFrom};
+            f.seek(SeekFrom::Start(0x0C)).ok()?;
+            f.read_exact(&mut code).ok()?;
+            [b"ADA", b"APA", b"CPU", b"IPK", b"IPG"].contains(&&code).then_some(Source::Gen4(path))
+        }
+        "wine" | "native" => {
+            let dir = path.parent()?.to_path_buf();
+            dir.join("Graphics").is_dir().then_some(Source::Essentials(dir))
+        }
+        _ => None,
+    }
+}
+
+/// Highest National Dex number a source's game could have a sprite for.
+fn reach(s: &Source) -> u16 {
+    match s {
+        Source::Gba(_) => 386,
+        Source::Gen4(_) => 493,
+        Source::Essentials(_) => 1025,
+    }
+}
+
+/// The sprite to show for a Pokémon from `title`: its own game's, else another game's
+/// copy of the species (official games first). None until the scan has made one.
+pub fn find(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
+    let own = cached(title, w);
+    if own.exists() {
+        return Some(own);
+    }
+    w.national?;
+    fallbacks(lib, title).into_iter().map(|t| cached(&t, w)).find(|p| p.exists())
+}
+
+/// Other games to borrow a species' sprite from, best first: official DS, official GBA,
+/// then the rest.
+fn fallbacks(lib: &Library, title: &str) -> Vec<String> {
+    let mut v: Vec<(u8, String)> = lib
+        .games
+        .iter()
+        .filter(|g| g.title != title)
+        .filter_map(|g| {
+            let s = source(g)?;
+            let official = crate::game_kind(g) == "official";
+            let rank = match (&s, official) {
+                (Source::Gen4(_), true) => 0,
+                (Source::Gba(_), true) => 1,
+                (Source::Gen4(_) | Source::Gba(_), false) => 2,
+                (Source::Essentials(_), _) => 3,
+            };
+            Some((rank, g.title.clone()))
+        })
+        .collect();
+    v.sort();
+    v.into_iter().map(|(_, t)| t).collect()
+}
+
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// After a Bank scan: decodes, in the background, every sprite the scanned Pokémon need
+/// and that isn't cached yet. Does nothing while an earlier run is still going.
+pub fn warm(lib: &Library, reports: &[GameReport]) -> Option<std::thread::JoinHandle<()>> {
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return None;
+    }
+    // (game title, sprites it should provide)
+    let mut jobs: HashMap<String, HashSet<Want>> = HashMap::new();
+    for r in reports {
+        let has_source = lib.games.iter().any(|g| g.title == r.title && source(g).is_some());
+        for m in &r.mons {
+            let w = Want { national: m.national, species: m.species.clone(), shiny: m.shiny };
+            if has_source {
+                jobs.entry(r.title.clone()).or_default().insert(w.clone());
+            }
+            // Borrowed copies: the best other game that can have this species.
+            if let Some(n) = w.national {
+                if let Some(t) = fallbacks(lib, &r.title).into_iter().find(|t| {
+                    lib.games.iter().find(|g| &g.title == t).and_then(source).is_some_and(|s| reach(&s) >= n)
+                }) {
+                    jobs.entry(t).or_default().insert(w);
+                }
+            }
+        }
+    }
+    let games: Vec<Game> = lib.games.clone();
+    Some(std::thread::spawn(move || {
+        for (title, wants) in jobs {
+            let todo: Vec<Want> = wants.into_iter().filter(|w| !cached(&title, w).exists() && !missing(&title, w).exists()).collect();
+            if todo.is_empty() {
+                continue;
+            }
+            let Some(src) = games.iter().find(|g| g.title == title).and_then(source) else { continue };
+            let _ = std::fs::create_dir_all(game_dir(&title));
+            let made = match &src {
+                Source::Gba(p) => std::fs::read(p).ok().map(|rom| gba_sprites(&rom, &todo)),
+                Source::Gen4(p) => gen4_sprites(p, &todo),
+                Source::Essentials(d) => Some(todo.iter().map(|w| (w.clone(), essentials_sprite(d, w))).collect()),
+            };
+            for (w, img) in made.unwrap_or_default() {
+                match img {
+                    Some(img) => {
+                        let _ = img.save(cached(&title, &w));
+                    }
+                    None => {
+                        let _ = std::fs::write(missing(&title, &w), b"");
+                    }
+                }
+            }
+        }
+        RUNNING.store(false, Ordering::SeqCst);
+    }))
+}
+
+/// `lantern --bank-sprites`: decodes every sprite the Bank needs now and says, for each
+/// game, how many it has and how many it doesn't.
+pub fn report(lib: &Library) {
+    let (reports, _) = crate::bank::scan_with(lib, false);
+    if let Some(h) = warm(lib, &reports) {
+        let _ = h.join();
+    }
+    for r in &reports {
+        if r.mons.is_empty() {
+            continue;
+        }
+        let (mut own, mut borrowed, mut none) = (0, 0, 0);
+        for m in &r.mons {
+            let w = Want { national: m.national, species: m.species.clone(), shiny: m.shiny };
+            match find(lib, &r.title, &w) {
+                Some(p) if p.starts_with(game_dir(&r.title)) => own += 1,
+                Some(_) => borrowed += 1,
+                None => none += 1,
+            }
+        }
+        println!("{}: {own} from the game, {borrowed} borrowed, {none} without a sprite", r.title);
+    }
+    println!("cache: {}", data_dir().join("sprites").display());
+}
+
+/// Removes everything decoded so far (so the next scan decodes again).
+#[allow(dead_code)]
+pub fn clear_cache() {
+    let _ = std::fs::remove_dir_all(data_dir().join("sprites"));
+}
+
+// ---- GBA -------------------------------------------------------------------
+
+fn u16le(b: &[u8], o: usize) -> u16 {
+    b.get(o..o + 2).map(|s| u16::from_le_bytes([s[0], s[1]])).unwrap_or(0)
+}
+
+fn u32le(b: &[u8], o: usize) -> u32 {
+    b.get(o..o + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]])).unwrap_or(0)
+}
+
+fn gba_ptr(rom: &[u8], o: usize) -> Option<usize> {
+    let v = u32le(rom, o) as usize;
+    (0x0800_0000..0x0800_0000 + rom.len()).contains(&v).then(|| v - 0x0800_0000)
+}
+
+/// GBA LZ77 (type 0x10) decompression.
+fn lz77(rom: &[u8], o: usize) -> Option<Vec<u8>> {
+    if *rom.get(o)? != 0x10 {
+        return None;
+    }
+    let n = u32le(rom, o) as usize >> 8;
+    if n > 0x10000 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(n);
+    let mut i = o + 4;
+    while out.len() < n {
+        let flags = *rom.get(i)?;
+        i += 1;
+        for b in 0..8 {
+            if out.len() >= n {
+                break;
+            }
+            if flags & (0x80 >> b) != 0 {
+                let (a, c) = (*rom.get(i)? as usize, *rom.get(i + 1)? as usize);
+                i += 2;
+                let len = (a >> 4) + 3;
+                let back = ((a & 0xF) << 8 | c) + 1;
+                if back > out.len() {
+                    return None;
+                }
+                for _ in 0..len {
+                    out.push(out[out.len() - back]);
+                }
+            } else {
+                out.push(*rom.get(i)?);
+                i += 1;
+            }
+        }
+    }
+    out.truncate(n);
+    Some(out)
+}
+
+/// Is there a picture table ({pointer, size 0x800, tag = index}) at `o`?
+fn pic_table_at(rom: &[u8], o: usize) -> bool {
+    (1..8).all(|k| u16le(rom, o + 8 * k + 4) == 0x800 && u16le(rom, o + 8 * k + 6) == k as u16 && gba_ptr(rom, o + 8 * k).is_some())
+}
+
+/// Is there a palette table ({pointer to LZ77 data, tag, pad}) at `o`?
+fn pal_table_at(rom: &[u8], o: usize, shiny: bool) -> bool {
+    (1..8).all(|k| {
+        let tag = u16le(rom, o + 8 * k + 4);
+        let ok_tag = if shiny { tag == k as u16 || tag == k as u16 + 500 } else { tag == k as u16 };
+        ok_tag && gba_ptr(rom, o + 8 * k).is_some_and(|p| rom.get(p) == Some(&0x10))
+    })
+}
+
+/// (front pictures, palettes, shiny palettes). FireRed and the hacks built on it keep
+/// pointers to these at 0x128 / 0x130 / 0x134; otherwise the ROM is searched (front
+/// pictures come before back pictures, as in every official GBA game).
+fn gba_tables(rom: &[u8]) -> Option<(usize, usize, usize)> {
+    let header = (gba_ptr(rom, 0x128), gba_ptr(rom, 0x130), gba_ptr(rom, 0x134));
+    if let (Some(f), Some(p), Some(s)) = header {
+        if pic_table_at(rom, f) && pal_table_at(rom, p, false) && pal_table_at(rom, s, true) {
+            return Some((f, p, s));
+        }
+    }
+    let scan = |test: &dyn Fn(usize) -> bool| (0..rom.len().saturating_sub(80)).step_by(4).find(|&o| test(o));
+    let front = scan(&|o| u16le(rom, o + 6) == 0 && pic_table_at(rom, o))?;
+    let pal = scan(&|o| pal_table_at(rom, o, false) && (1..8).all(|k| u16le(rom, o + 8 * k + 4) == k as u16))?;
+    let shiny = scan(&|o| o != pal && pal_table_at(rom, o, true))?;
+    Some((front, pal, shiny))
+}
+
+/// A 64×64 4bpp tiled picture with a 16-colour palette (colour 0 is see-through).
+fn gba_image(pixels: &[u8], palette: &[u8]) -> Option<RgbaImage> {
+    if pixels.len() < 0x800 || palette.len() < 32 {
+        return None;
+    }
+    let colors: Vec<Rgba<u8>> = (0..16).map(|i| bgr555(u16le(palette, i * 2), i != 0)).collect();
+    let mut img = RgbaImage::new(64, 64);
+    for tile in 0..64 {
+        let (tx, ty) = (tile % 8 * 8, tile / 8 * 8);
+        for p in 0..64 {
+            let b = pixels[tile * 32 + p / 2];
+            let idx = if p % 2 == 0 { b & 15 } else { b >> 4 };
+            img.put_pixel((tx + p % 8) as u32, (ty + p / 8) as u32, colors[idx as usize]);
+        }
+    }
+    Some(img)
+}
+
+fn bgr555(c: u16, opaque: bool) -> Rgba<u8> {
+    let f = |v: u16| ((v & 31) * 255 / 31) as u8;
+    Rgba([f(c), f(c >> 5), f(c >> 10), if opaque { 255 } else { 0 }])
+}
+
+fn gba_sprites(rom: &[u8], wants: &[Want]) -> Vec<(Want, Option<RgbaImage>)> {
+    let Some((front, pal, shiny)) = gba_tables(rom) else {
+        return wants.iter().map(|w| (w.clone(), None)).collect();
+    };
+    // The game's own species numbers, matched to what each Pokémon needs.
+    let t = crate::bank::gen3::CfruTables::from_rom(rom);
+    let mut by_national = HashMap::new();
+    let mut by_name = HashMap::new();
+    // Hacks leave gaps in the table (unused slots); the end is a long run of them.
+    let mut gap = 0;
+    for sp in 1..1500u16 {
+        if !pic_table_at_entry(rom, front, sp) {
+            gap += 1;
+            if gap > 64 {
+                break;
+            }
+            continue;
+        }
+        gap = 0;
+        match t.national(sp) {
+            Some(n) => {
+                by_national.entry(n).or_insert(sp);
+            }
+            None => {
+                by_name.entry(ident(&t.species_name(sp))).or_insert(sp);
+            }
+        }
+    }
+    wants
+        .iter()
+        .map(|w| {
+            let sp = match w.national {
+                Some(n) => by_national.get(&n),
+                None => by_name.get(&ident(&w.species)),
+            };
+            let img = sp.and_then(|&sp| {
+                let pixels = lz77(rom, gba_ptr(rom, front + sp as usize * 8)?)?;
+                let table = if w.shiny { shiny } else { pal };
+                let palette = lz77(rom, gba_ptr(rom, table + sp as usize * 8)?)?;
+                gba_image(&pixels, &palette)
+            });
+            (w.clone(), img)
+        })
+        .collect()
+}
+
+/// Does the picture table at `front` still have a valid entry for species `sp`?
+fn pic_table_at_entry(rom: &[u8], front: usize, sp: u16) -> bool {
+    let o = front + sp as usize * 8;
+    u16le(rom, o + 4) == 0x800 && gba_ptr(rom, o).is_some()
+}
+
+// ---- Gen 4 DS ---------------------------------------------------------------
+
+fn gen4_sprites(path: &Path, wants: &[Want]) -> Option<Vec<(Want, Option<RgbaImage>)>> {
+    let mut nds = crate::romguide::Nds::open(path)?;
+    // HeartGold / SoulSilver, Platinum, Diamond / Pearl.
+    let archive = ["a/0/0/4", "poketool/pokegra/pl_pokegra.narc", "poketool/pokegra/pokegra.narc"]
+        .iter()
+        .find_map(|n| nds.file(n).and_then(|d| crate::romguide::narc(&d)))
+        .filter(|m| m.len() >= 6 * 494)?;
+    Some(
+        wants
+            .iter()
+            .map(|w| {
+                let img = w.national.filter(|&n| (1..=493).contains(&n)).and_then(|n| {
+                    let base = n as usize * 6;
+                    // Male front, or the female one for species that only have that.
+                    let pic = [3, 2].iter().map(|k| &archive[base + k]).find(|d| d.len() > 0x30)?;
+                    let pal = &archive[base + if w.shiny { 5 } else { 4 }];
+                    gen4_image(pic, pal)
+                });
+                (w.clone(), img)
+            })
+            .collect(),
+    )
+}
+
+/// Undoes the games' sprite scrambling: each 16-bit word is XORed with a running LCG,
+/// seeded from the first word (Platinum, HeartGold / SoulSilver) or the last (Diamond /
+/// Pearl). Both are tried; the one with see-through edges wins.
+fn gen4_unscramble(data: &[u8]) -> Vec<u8> {
+    let words: Vec<u16> = data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    let run = |from_end: bool| -> Vec<u8> {
+        let mut w = words.clone();
+        let order: Vec<usize> = if from_end { (0..w.len()).rev().collect() } else { (0..w.len()).collect() };
+        let mut seed = order.first().map(|&i| w[i] as u32).unwrap_or(0);
+        for i in order {
+            w[i] ^= seed as u16;
+            seed = seed.wrapping_mul(0x41C6_4E6D).wrapping_add(0x6073);
+        }
+        w.iter().flat_map(|v| v.to_le_bytes()).collect()
+    };
+    let (a, b) = (run(false), run(true));
+    let blank = |d: &[u8]| d.iter().take(320).filter(|&&x| x == 0).count();
+    if blank(&a) >= blank(&b) { a } else { b }
+}
+
+/// A 160×80 sprite sheet (two 80×80 frames side by side, 4bpp, not tiled): the first frame.
+fn gen4_image(ncgr: &[u8], nclr: &[u8]) -> Option<RgbaImage> {
+    let c = find_bytes(ncgr, b"RAHC")?;
+    let (h, w) = (u16le(ncgr, c + 8) as usize * 8, u16le(ncgr, c + 10) as usize * 8);
+    let len = u32le(ncgr, c + 0x18) as usize;
+    let data = gen4_unscramble(ncgr.get(c + 0x20..c + 0x20 + len)?);
+    let t = find_bytes(nclr, b"TTLP")?;
+    let palette = nclr.get(t + 0x18..t + 0x18 + 32)?;
+    let colors: Vec<Rgba<u8>> = (0..16).map(|i| bgr555(u16le(palette, i * 2), i != 0)).collect();
+    let side = h.min(w).min(80);
+    let mut img = RgbaImage::new(side as u32, side as u32);
+    for y in 0..side {
+        for x in 0..side {
+            let p = y * w + x;
+            let b = *data.get(p / 2)?;
+            let idx = if p % 2 == 0 { b & 15 } else { b >> 4 };
+            img.put_pixel(x as u32, y as u32, colors[idx as usize]);
+        }
+    }
+    Some(img)
+}
+
+fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+// ---- Essentials ------------------------------------------------------------
+
+/// Case-insensitive file lookup in a folder.
+fn lookup(dir: &Path, name: &str) -> Option<PathBuf> {
+    let want = name.to_lowercase();
+    std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|f| f.to_string_lossy().to_lowercase() == want))
+}
+
+/// The species' front sprite from an Essentials game's Graphics folder. Newer games keep
+/// Graphics/Pokemon/Front/SPECIES.png (shinies in "Front shiny"); older ones
+/// Graphics/Battlers/025.png and 025s.png; Rejuvenation a folder per species.
+fn essentials_sprite(dir: &Path, w: &Want) -> Option<RgbaImage> {
+    let g = dir.join("Graphics");
+    let sym = match w.national {
+        Some(29) => "NIDORANfE".to_string(),
+        Some(32) => "NIDORANmA".to_string(),
+        _ => ident(&w.species).to_uppercase(),
+    };
+    let mut tries: Vec<PathBuf> = Vec::new();
+    let pk = g.join("Pokemon");
+    let front = if w.shiny { lookup(&pk, "Front shiny") } else { lookup(&pk, "Front") };
+    if let Some(f) = front {
+        tries.extend(lookup(&f, &format!("{sym}.png")));
+    }
+    let bat = g.join("Battlers");
+    if let Some(n) = w.national {
+        let s = if w.shiny { "s" } else { "" };
+        tries.extend(lookup(&bat, &format!("{n:03}{s}.png")));
+        let sub = if w.shiny { "FrontShiny" } else { "Front" };
+        if let Some(f) = lookup(&bat, sub) {
+            tries.extend(lookup(&f, &format!("{n:03}.png")));
+            tries.extend(lookup(&f, &format!("{sym}.png")));
+        }
+    }
+    if let Some(f) = lookup(&bat, &ident(&w.species)) {
+        tries.extend(lookup(&f, if w.shiny { "0s.png" } else { "0.png" }));
+        if !w.shiny {
+            tries.extend(lookup(&f, "000.png"));
+        }
+    }
+    let img = tries.iter().find_map(|p| image::open(p).ok())?.to_rgba8();
+    Some(first_frame(img))
+}
+
+/// Animated sprites are strips of square frames; keep the first.
+fn first_frame(img: RgbaImage) -> RgbaImage {
+    let (w, h) = img.dimensions();
+    if w > h && w % h == 0 {
+        image::imageops::crop_imm(&img, 0, 0, h, h).to_image()
+    } else if h > w && h % w == 0 {
+        image::imageops::crop_imm(&img, 0, 0, w, w).to_image()
+    } else {
+        img
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lz77_roundtrip_literal_and_copy() {
+        // "abcabcabc": 3 literals, then a copy of 6 from 3 back.
+        let data = [0x10, 9, 0, 0, 0b0001_0000, b'a', b'b', b'c', 0x30, 0x02];
+        assert_eq!(lz77(&data, 0).unwrap(), b"abcabcabc");
+    }
+}
