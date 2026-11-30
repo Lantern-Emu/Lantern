@@ -1,10 +1,11 @@
 //! Pokémon sprites for the Poké Bank, read from the player's own games when the Bank
 //! scans: GBA ROMs (FireRed and hacks built on it), Gen 4 DS ROMs (Diamond / Pearl /
-//! Platinum / HeartGold / SoulSilver and hacks), and Pokémon Essentials fan games (their
+//! Platinum / HeartGold / SoulSilver and hacks), Gen 5 DS ROMs (Black / White / Black 2 /
+//! White 2 and hacks), and Pokémon Essentials fan games (their
 //! PNG files). Nothing is bundled with Lantern: each sprite is decoded from the game's
 //! files once, saved as a PNG in the cache folder, and works offline after that.
 //!
-//! A Pokémon from a game Lantern can't read sprites from (Gen 5, 3DS) borrows its
+//! A Pokémon from a game Lantern can't read sprites from (3DS) borrows its
 //! species' sprite from another of the player's games that has one.
 
 use crate::bank::dex::ident;
@@ -50,6 +51,7 @@ fn missing(title: &str, w: &Want) -> PathBuf {
 enum Source {
     Gba(PathBuf),
     Gen4(PathBuf),
+    Gen5(PathBuf),
     Essentials(PathBuf),
 }
 
@@ -65,7 +67,14 @@ fn source(g: &Game) -> Option<Source> {
             use std::io::{Read, Seek, SeekFrom};
             f.seek(SeekFrom::Start(0x0C)).ok()?;
             f.read_exact(&mut code).ok()?;
-            [b"ADA", b"APA", b"CPU", b"IPK", b"IPG"].contains(&&code).then_some(Source::Gen4(path))
+            if [b"ADA", b"APA", b"CPU", b"IPK", b"IPG"].contains(&&code) {
+                Some(Source::Gen4(path))
+            } else if [b"IRB", b"IRA", b"IRE", b"IRD"].contains(&&code) {
+                // Black IRB, White IRA, Black 2 IRE, White 2 IRD.
+                Some(Source::Gen5(path))
+            } else {
+                None
+            }
         }
         "wine" | "native" => {
             let dir = path.parent()?.to_path_buf();
@@ -80,6 +89,7 @@ fn reach(s: &Source) -> u16 {
     match s {
         Source::Gba(_) => 386,
         Source::Gen4(_) => 493,
+        Source::Gen5(_) => 649,
         Source::Essentials(_) => 1025,
     }
 }
@@ -107,9 +117,10 @@ fn fallbacks(lib: &Library, title: &str) -> Vec<String> {
             let official = crate::game_kind(g) == "official";
             let rank = match (&s, official) {
                 (Source::Gen4(_), true) => 0,
-                (Source::Gba(_), true) => 1,
-                (Source::Gen4(_) | Source::Gba(_), false) => 2,
-                (Source::Essentials(_), _) => 3,
+                (Source::Gen5(_), true) => 1,
+                (Source::Gba(_), true) => 2,
+                (Source::Gen4(_) | Source::Gen5(_) | Source::Gba(_), false) => 3,
+                (Source::Essentials(_), _) => 4,
             };
             Some((rank, g.title.clone()))
         })
@@ -157,6 +168,7 @@ pub fn warm(lib: &Library, reports: &[GameReport]) -> Option<std::thread::JoinHa
             let made = match &src {
                 Source::Gba(p) => std::fs::read(p).ok().map(|rom| gba_sprites(&rom, &todo)),
                 Source::Gen4(p) => gen4_sprites(p, &todo),
+                Source::Gen5(p) => gen5_sprites(p, &todo),
                 Source::Essentials(d) => Some(todo.iter().map(|w| (w.clone(), essentials_sprite(d, w))).collect()),
             };
             for (w, img) in made.unwrap_or_default() {
@@ -433,6 +445,115 @@ fn gen4_image(ncgr: &[u8], nclr: &[u8]) -> Option<RgbaImage> {
     Some(img)
 }
 
+// ---- Gen 5 DS ---------------------------------------------------------------
+
+/// Black / White / Black 2 / White 2 keep 20 files per species in a/0/0/4: 0 is the
+/// still front picture (1 the female one, when it differs), 18 / 19 the normal / shiny
+/// palettes. The rest are the pieces of the battle animation, not needed here.
+fn gen5_sprites(path: &Path, wants: &[Want]) -> Option<Vec<(Want, Option<RgbaImage>)>> {
+    let mut nds = crate::romguide::Nds::open(path)?;
+    let archive = nds.file("a/0/0/4").and_then(|d| crate::romguide::narc(&d)).filter(|m| m.len() >= 20 * 650)?;
+    Some(
+        wants
+            .iter()
+            .map(|w| {
+                let img = w.national.filter(|&n| (1..=649).contains(&n)).and_then(|n| {
+                    let base = n as usize * 20;
+                    let pic = [0, 1].iter().find_map(|k| uncompress(&archive[base + k]))?;
+                    let pal = uncompress(&archive[base + if w.shiny { 19 } else { 18 }])?;
+                    gen5_image(&pic, &pal)
+                });
+                (w.clone(), img)
+            })
+            .collect(),
+    )
+}
+
+/// DS files are stored plain or LZ-compressed (types 0x10 and 0x11).
+fn uncompress(d: &[u8]) -> Option<Vec<u8>> {
+    match d.first()? {
+        0x10 => lz77(d, 0),
+        0x11 => lz11(d),
+        _ if d.len() > 0x30 => Some(d.to_vec()),
+        _ => None,
+    }
+}
+
+/// DS LZ11 decompression (LZ77 with longer copies).
+fn lz11(src: &[u8]) -> Option<Vec<u8>> {
+    let n = u32le(src, 0) as usize >> 8;
+    if n > 0x40000 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(n);
+    let mut i = 4;
+    while out.len() < n {
+        let flags = *src.get(i)?;
+        i += 1;
+        for b in 0..8 {
+            if out.len() >= n {
+                break;
+            }
+            if flags & (0x80 >> b) == 0 {
+                out.push(*src.get(i)?);
+                i += 1;
+                continue;
+            }
+            let at = |k: usize| src.get(i + k).map(|&v| v as usize);
+            let a = at(0)?;
+            let (len, back) = match a >> 4 {
+                0 => {
+                    let (b1, b2) = (at(1)?, at(2)?);
+                    i += 3;
+                    ((((a & 0xF) << 4) | (b1 >> 4)) + 0x11, (((b1 & 0xF) << 8) | b2) + 1)
+                }
+                1 => {
+                    let (b1, b2, b3) = (at(1)?, at(2)?, at(3)?);
+                    i += 4;
+                    ((((a & 0xF) << 12) | (b1 << 4) | (b2 >> 4)) + 0x111, (((b2 & 0xF) << 8) | b3) + 1)
+                }
+                ind => {
+                    let b1 = at(1)?;
+                    i += 2;
+                    (ind + 1, (((a & 0xF) << 8) | b1) + 1)
+                }
+            };
+            if back > out.len() {
+                return None;
+            }
+            for _ in 0..len {
+                out.push(out[out.len() - back]);
+            }
+        }
+    }
+    out.truncate(n);
+    Some(out)
+}
+
+/// A 96×96 picture in 8×8 tiles (4bpp, not scrambled) with a 16-colour palette.
+fn gen5_image(ncgr: &[u8], nclr: &[u8]) -> Option<RgbaImage> {
+    let c = find_bytes(ncgr, b"RAHC")?;
+    let (th, tw) = (u16le(ncgr, c + 8) as usize, u16le(ncgr, c + 10) as usize);
+    let len = u32le(ncgr, c + 0x18) as usize;
+    let data = ncgr.get(c + 0x20..c + 0x20 + len)?;
+    if th == 0 || tw == 0 || len < th * tw * 32 {
+        return None;
+    }
+    let t = find_bytes(nclr, b"TTLP")?;
+    let palette = nclr.get(t + 0x18..t + 0x18 + 32)?;
+    let colors: Vec<Rgba<u8>> = (0..16).map(|i| bgr555(u16le(palette, i * 2), i != 0)).collect();
+    let mut img = RgbaImage::new((tw * 8) as u32, (th * 8) as u32);
+    for tile in 0..th * tw {
+        let (tx, ty) = (tile % tw * 8, tile / tw * 8);
+        for p in 0..64 {
+            let b = data[tile * 32 + p / 2];
+            let idx = if p % 2 == 0 { b & 15 } else { b >> 4 };
+            img.put_pixel((tx + p % 8) as u32, (ty + p / 8) as u32, colors[idx as usize]);
+        }
+    }
+    Some(img)
+}
+
 fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
@@ -496,6 +617,14 @@ fn first_frame(img: RgbaImage) -> RgbaImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lz11_literal_and_short_copy() {
+        // "abcabcabc": 3 literals, then a copy of 6 from 3 back (short form: len-1 in the
+        // top nibble).
+        let data = [0x11, 9, 0, 0, 0b0001_0000, b'a', b'b', b'c', 0x50, 0x02];
+        assert_eq!(lz11(&data).unwrap(), b"abcabcabc");
+    }
 
     #[test]
     fn lz77_roundtrip_literal_and_copy() {
