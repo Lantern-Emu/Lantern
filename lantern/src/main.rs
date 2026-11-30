@@ -24,6 +24,7 @@ mod saves_ui;
 mod settings;
 mod settings_ui;
 mod sysfiles;
+mod update;
 
 use config::{expand, system_label, Game, Library, Stats};
 use gfx::{Align, Gfx, Hit};
@@ -1631,7 +1632,8 @@ impl App {
                     return None;
                 }
                 let dir = path.parent().map(Path::to_path_buf).unwrap_or_else(|| ".".into());
-                let mut cmd = if game.system == "wine" {
+                // Windows runs .exe games directly; elsewhere they go through Wine.
+                let mut cmd = if game.system == "wine" && !cfg!(windows) {
                     let prefix = expand(game.prefix.as_deref().unwrap_or(&self.lib.wine_prefix));
                     if !prefix.join("drive_c").exists() {
                         self.toast(format!("Wine prefix not found: {}", prefix.display()));
@@ -2432,7 +2434,7 @@ fn run() -> Result<(), String> {
                                 pchook::send(&game, *speed, true);
                             }
                             "Quit game" => {
-                                if game.system == "wine" {
+                                if game.system == "wine" && !cfg!(windows) {
                                     let prefix = expand(game.prefix.as_deref().unwrap_or(&app.lib.wine_prefix));
                                     let _ = Command::new("wineserver").arg("-k").env("WINEPREFIX", prefix).status();
                                 }

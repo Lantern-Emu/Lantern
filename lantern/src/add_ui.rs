@@ -1770,7 +1770,7 @@ fn remove(g: &Game, trash: bool) -> Result<String, String> {
         return Ok(format!("Removed {} from your library. Its file and saves are still on this computer.", g.title));
     }
     let p = expand(&g.path);
-    let ok = std::process::Command::new("gio").arg("trash").arg(&p).status().map(|s| s.success()).unwrap_or(false);
+    let ok = trash::delete(&p).is_ok();
     Ok(if ok {
         format!("Removed {} from your library and moved {} to the Trash. Saves are kept.", g.title, p.file_name().unwrap_or_default().to_string_lossy())
     } else {

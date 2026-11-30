@@ -44,14 +44,15 @@ pub enum Align {
     Right,
 }
 
-fn load_font(paths: &[&str]) -> Result<fontdue::Font, String> {
-    for p in paths {
-        if let Ok(bytes) = std::fs::read(p) {
-            return fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())
-                .map_err(|e| e.to_string());
-        }
-    }
-    Err(format!("no UI font found (looked for {})", paths.join(", ")))
+/// UI fonts, built into the binary so Lantern looks the same on every system
+/// (see assets/fonts/README.md for their licenses).
+static FONT_REGULAR: &[u8] = include_bytes!("../assets/fonts/NotoSans-Regular.ttf");
+static FONT_BOLD: &[u8] = include_bytes!("../assets/fonts/NotoSans-Bold.ttf");
+/// Used per character when Noto Sans lacks a glyph (♂ ♀ ★ ✓ …).
+static FONT_FALLBACK: &[u8] = include_bytes!("../assets/fonts/DejaVuSans.ttf");
+
+fn load_font(bytes: &'static [u8]) -> Result<fontdue::Font, String> {
+    fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).map_err(|e| e.to_string())
 }
 
 pub fn texture_from_rgba(tc: &TextureCreator<WindowContext>, img: &RgbaImage) -> Option<Texture> {
@@ -67,22 +68,9 @@ impl Gfx {
     pub fn new(canvas: Canvas<Window>) -> Result<Gfx, String> {
         sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "1");
         let tc = canvas.texture_creator();
-        let regular = load_font(&[
-            "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-            "/usr/share/fonts/TTF/NotoSans-Regular.ttf",
-            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-        ])?;
-        let bold = load_font(&[
-            "/usr/share/fonts/noto/NotoSans-Bold.ttf",
-            "/usr/share/fonts/TTF/NotoSans-Bold.ttf",
-            "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
-        ])?;
-        let fallback = load_font(&[
-            "/usr/share/fonts/TTF/DejaVuSans.ttf",
-            "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        ])
-        .ok();
+        let regular = load_font(FONT_REGULAR)?;
+        let bold = load_font(FONT_BOLD)?;
+        let fallback = load_font(FONT_FALLBACK).ok();
         let ramp: Vec<u8> = (0..256).flat_map(|a| [255, 255, 255, a as u8]).collect();
         let grad_v = texture_from_rgba(&tc, &RgbaImage::from_raw(1, 256, ramp.clone()).unwrap())
             .ok_or("texture")?;

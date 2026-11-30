@@ -5,29 +5,27 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into())
+    dirs::home_dir().unwrap_or_else(|| "/".into())
 }
 
 pub fn expand(p: &str) -> PathBuf {
-    if let Some(rest) = p.strip_prefix("~/") {
+    if let Some(rest) = p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
         home().join(rest)
     } else {
         PathBuf::from(p)
     }
 }
 
+/// Settings and the library: ~/.config/lantern on Linux (or $XDG_CONFIG_HOME),
+/// %APPDATA%\lantern on Windows, ~/Library/Application Support/lantern on macOS.
 pub fn config_dir() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".config"))
-        .join("lantern")
+    dirs::config_dir().unwrap_or_else(|| home().join(".config")).join("lantern")
 }
 
+/// Saves, the bank and caches: ~/.local/share/lantern on Linux (or $XDG_DATA_HOME),
+/// %LOCALAPPDATA%\lantern on Windows, ~/Library/Application Support/lantern on macOS.
 pub fn data_dir() -> PathBuf {
-    std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".local/share"))
-        .join("lantern")
+    dirs::data_local_dir().unwrap_or_else(|| home().join(".local/share")).join("lantern")
 }
 
 #[derive(Deserialize, Serialize, Clone, Default)]
