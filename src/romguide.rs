@@ -144,14 +144,14 @@ fn assemble(mut areas: Vec<(String, String, Vec<Enc>)>) -> &'static [Location] {
 
 // ---- Nintendo DS file system ---------------------------------------------------
 
-struct Nds {
+pub(crate) struct Nds {
     f: File,
     fat: u32,
     files: HashMap<String, u16>,
 }
 
 impl Nds {
-    fn open(path: &Path) -> Option<Nds> {
+    pub(crate) fn open(path: &Path) -> Option<Nds> {
         let mut f = File::open(path).ok()?;
         let mut h = [0u8; 0x50];
         f.read_exact(&mut h).ok()?;
@@ -190,7 +190,7 @@ impl Nds {
         Some(Nds { f, fat, files })
     }
 
-    fn file(&mut self, name: &str) -> Option<Vec<u8>> {
+    pub(crate) fn file(&mut self, name: &str) -> Option<Vec<u8>> {
         let id = *self.files.get(name)? as u64;
         let mut e = [0u8; 8];
         self.f.seek(SeekFrom::Start(self.fat as u64 + id * 8)).ok()?;
@@ -207,7 +207,7 @@ impl Nds {
 }
 
 /// The members of a NARC archive.
-fn narc(d: &[u8]) -> Option<Vec<Vec<u8>>> {
+pub(crate) fn narc(d: &[u8]) -> Option<Vec<Vec<u8>>> {
     let o = 0x10;
     if d.get(o..o + 4)? != b"BTAF" {
         return None;

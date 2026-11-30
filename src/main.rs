@@ -1,6 +1,7 @@
 mod add_ui;
 mod addgame;
 mod art;
+mod sprites;
 mod auto;
 mod bank;
 mod bank_ui;
@@ -2089,9 +2090,9 @@ fn run() -> Result<(), String> {
     let windowed = std::env::args().any(|a| a == "--windowed");
     let mut lib = Library::load()?;
     let args: Vec<String> = std::env::args().collect();
-    const FLAGS: [&str; 26] = [
+    const FLAGS: [&str; 27] = [
         "--detect", "--scan-art",
-        "--windowed", "--fetch-art", "--bank", "--bank-dump", "--analyze-save", "--import", "--rom", "--bank-selftest", "--bank-crosstest", "--pc-unhook", "--setup", "--gifts", "--send-gift", "--patch", "--build", "--doctor",
+        "--windowed", "--fetch-art", "--bank", "--bank-sprites", "--bank-dump", "--analyze-save", "--import", "--rom", "--bank-selftest", "--bank-crosstest", "--pc-unhook", "--setup", "--gifts", "--send-gift", "--patch", "--build", "--doctor",
         "--decrypt", "--decrypt-inspect", "--decrypt-help", "--decrypt-selftest", "--import-console-files", "--help", "-h", "--version",
     ];
     if let Some(bad) = args.iter().skip(1).find(|a| a.starts_with('-') && !FLAGS.contains(&a.as_str())) {
@@ -2237,6 +2238,10 @@ fn run() -> Result<(), String> {
     }
     if args.iter().any(|a| a == "--bank-selftest") {
         return bank::ops::selftest(&lib);
+    }
+    if args.iter().any(|a| a == "--bank-sprites") {
+        sprites::report(&lib);
+        return Ok(());
     }
     if args.iter().any(|a| a == "--bank") {
         bank::print(&lib);
