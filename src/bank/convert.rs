@@ -595,6 +595,16 @@ static PERSONAL_B2W2: &[u8] = include_bytes!("../../data/personal/b2w2.bin");
 static PERSONAL_AO: &[u8] = include_bytes!("../../data/personal/ao.bin");
 static PERSONAL_UU: &[u8] = include_bytes!("../../data/personal/uu.bin");
 
+/// A species' two types (the same twice for one type), as the games number them
+/// (0 Normal … 17 Fairy), from the Ultra Sun / Ultra Moon table: #1–#807.
+pub fn types(species: u16) -> Option<(u8, u8)> {
+    if species == 0 || species > 807 {
+        return None;
+    }
+    let e = PERSONAL_UU.get(species as usize * 0x54..species as usize * 0x54 + 8)?;
+    Some((e[6], e[7]))
+}
+
 /// (abilities [1, 2, hidden], base friendship) of a species in a generation's table.
 fn personal(gen: u8, species: u16) -> Option<([u8; 3], u8)> {
     let (t, size) = match gen {

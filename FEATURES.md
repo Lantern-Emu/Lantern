@@ -55,7 +55,7 @@ Last updated: 2026-11-30
 | Rescan changed saves (X) / Force rescan (Y) | ✅ | |
 | Long lists scroll (games, Pokémon, actions menu) with scroll bars; only visible rows clickable | ✅ | |
 | Game-list sections (Lantern Bank, Official games, ROM hacks, …) open and close like dropdowns | ✅ | A or a click on a heading toggles it; Left closes, Right opens. Closed ones show how many games they hold and stay closed between visits (settings). Opening the Bank on a game opens its section. Tested with screenshots |
-| Filter (View / V, or click the filter line): Official games, ROM hacks, Fan & custom games, Lantern Bank (none ticked = all), Shiny only, Hide eggs, Clear | ✅ | Remembered between visits (settings). The heading says how many match, and every game's count follows the filter. Tested with screenshots |
+| Filter (View / V, or click the filter line) with dropdowns: Game type, Pokémon type (#1–#807), IVs (how many are 31), EVs (none / some / 510), Level, Nature, Other (Shiny only, Hide eggs), Clear | ✅ | Ticks in one dropdown widen the match, dropdowns narrow it. Filter and open dropdowns remembered (settings). Heading says how many match; every game's count follows the filter. Types come from the USUM species table. Tested with screenshots |
 | Read FireRed, HeartGold, Heartfelt Gold, Black | ✅ | |
 | Read Black 2 | 🟡 | Same format as Black; no save yet |
 | Read Ultra Sun, Alpha Sapphire, X/Y, Sun/Moon | ✅ | Party and boxes verified |
