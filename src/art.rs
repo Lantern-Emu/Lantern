@@ -118,33 +118,23 @@ fn tgdb_platform(system: &str) -> Option<u32> {
     })
 }
 
-/// The best-matching game in a TheGamesDB search result: the same title, or the one
-/// that has every word of the title with the fewest other letters ("Pokémon FireRed"
-/// finds "Pokémon FireRed Version", not "Pokémon FireRed Version (Demo)").
-fn tgdb_pick(v: &serde_json::Value, title: &str) -> Option<(u64, String)> {
-    let want = norm(title);
-    let words: Vec<String> = title.split(|c: char| !c.is_alphanumeric()).map(norm).filter(|w| !w.is_empty()).collect();
-    let games = v["data"]["games"].as_array()?;
-    let mut best: Option<(usize, u64, String)> = None;
-    for g in games {
-        let (Some(id), Some(name)) = (g["id"].as_u64(), g["game_title"].as_str()) else { continue };
-        let n = norm(name);
-        let low = name.to_lowercase();
-        if ["demo", "kiosk", "beta", "prototype"].iter().any(|b| low.contains(b)) {
-            continue;
-        }
-        let extra = if n == want {
-            0
-        } else if words.iter().all(|w| n.contains(w.as_str())) {
-            n.len() - words.iter().map(String::len).sum::<usize>().min(n.len()) + 1
-        } else {
-            continue;
-        };
-        if best.as_ref().map(|b| extra < b.0).unwrap_or(true) {
-            best = Some((extra, id, name.to_string()));
-        }
-    }
-    best.map(|b| (b.1, b.2))
+/// The games in a TheGamesDB search result whose title is this one, ignoring accents,
+/// punctuation and the word "Version" ("Pokémon FireRed" is "Pokémon FireRed Version").
+/// Nothing looser: searches return many ROM hacks with similar names ("Pokemon Platinum
+/// Fusion"), and a wrong cover is worse than none. A game can be listed more than once
+/// (separate releases); all of them are returned, in the order TheGamesDB gives.
+fn tgdb_pick(v: &serde_json::Value, title: &str) -> Vec<(u64, String)> {
+    let core = |s: &str| norm(s).replace("version", "");
+    let want = core(title);
+    v["data"]["games"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|g| Some((g["id"].as_u64()?, g["game_title"].as_str()?.to_string())))
+                .filter(|(_, n)| core(n) == want)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// (front box art, fan art, clear logo) URLs from TheGamesDB's image list for a game.
@@ -174,18 +164,42 @@ impl Tgdb {
         serde_json::from_slice(&b).map_err(|e| e.to_string())
     }
 
-    /// The game on TheGamesDB for this title and Lantern system.
-    fn find(&self, title: &str, system: &str) -> Result<Option<(u64, String)>, String> {
+    /// The game on TheGamesDB for this title and Lantern system, with its (cover, hero,
+    /// logo) URLs: the first exact match that has front box art, else the first one.
+    fn find(&self, title: &str, system: &str) -> Result<Option<(u64, String, (Option<String>, Option<String>, Option<String>))>, String> {
         let Some(platform) = tgdb_platform(system) else { return Ok(None) };
-        let v = self.json(&format!(
-            "https://api.thegamesdb.net/v1/Games/ByGameName?apikey={}&name={}&filter%5Bplatform%5D={platform}",
-            pct(&self.key),
-            pct(title)
-        ))?;
-        if let Some(e) = v["status"].as_str().filter(|_| v["code"].as_u64() != Some(200)) {
-            return Err(e.to_string());
+        // TheGamesDB's search is literal: "Pokémon Black 2" only finds "Pokémon Black
+        // Version 2" when asked that way, so a title ending in a number gets a second try.
+        let mut asks = vec![title.to_string()];
+        if let Some((head, last)) = title.rsplit_once(' ') {
+            if last.chars().all(|c| c.is_ascii_digit()) && !head.to_lowercase().ends_with("version") {
+                asks.push(format!("{head} Version {last}"));
+            }
         }
-        Ok(tgdb_pick(&v, title))
+        let mut hits = Vec::new();
+        for ask in asks {
+            let v = self.json(&format!(
+                "https://api.thegamesdb.net/v1/Games/ByGameName?apikey={}&name={}&filter%5Bplatform%5D={platform}",
+                pct(&self.key),
+                pct(&ask)
+            ))?;
+            if let Some(e) = v["status"].as_str().filter(|_| v["code"].as_u64() != Some(200)) {
+                return Err(e.to_string());
+            }
+            hits = tgdb_pick(&v, title);
+            if !hits.is_empty() {
+                break;
+            }
+        }
+        let mut first = None;
+        for (id, name) in hits.into_iter().take(3) {
+            let imgs = self.images(id);
+            if imgs.0.is_some() {
+                return Ok(Some((id, name, imgs)));
+            }
+            first.get_or_insert((id, name, imgs));
+        }
+        Ok(first)
     }
 
     fn images(&self, id: u64) -> (Option<String>, Option<String>, Option<String>) {
@@ -230,8 +244,7 @@ pub fn online_candidates(g: &Game) -> Vec<crate::addgame::ArtCand> {
         }
     }
     if let Some(t) = Tgdb::get() {
-        if let Ok(Some((id, name))) = t.find(&g.title, &g.system) {
-            let (cover, hero, logo) = t.images(id);
+        if let Ok(Some((_, name, (cover, hero, logo)))) = t.find(&g.title, &g.system) {
             for (u, label) in [(cover, "box art"), (hero, "background"), (logo, "logo")] {
                 if let Some(u) = u {
                     urls.push((format!("TheGamesDB {label}: {name}"), u));
@@ -449,9 +462,8 @@ fn fetch_game(g: &Game, art_dir: &Path, sgdb: Option<&Sgdb>, tgdb: Option<&Tgdb>
     // TheGamesDB: whatever is still missing, for console games.
     if let Some(t) = tgdb.filter(|_| got.cover.is_none() && need_cover || got.hero.is_none() && need_hero || got.logo.is_none() && need_logo) {
         match t.find(&g.title, &g.system) {
-            Ok(Some((id, name))) => {
+            Ok(Some((_, name, (cover, hero, logo)))) => {
                 notes.push(format!("TheGamesDB: {name}"));
-                let (cover, hero, logo) = t.images(id);
                 for (url, slot, stem, what, need) in [
                     (cover, &mut got.cover, "thegamesdb-cover", "cover", need_cover),
                     (hero, &mut got.hero, "thegamesdb-hero", "hero", need_hero),
@@ -519,13 +531,18 @@ mod tests {
 
     #[test]
     fn tgdb_picks_the_plain_title_and_its_images() {
-        let search = serde_json::json!({"code": 200, "data": {"count": 3, "games": [
+        let search = serde_json::json!({"code": 200, "data": {"count": 5, "games": [
+            {"id": 10, "game_title": "Pokemon Platinum Fusion", "platform": 8},
             {"id": 11, "game_title": "Pokémon FireRed Version (Demo)", "platform": 5},
             {"id": 12, "game_title": "Pokémon FireRed Version", "platform": 5},
-            {"id": 13, "game_title": "Pokémon LeafGreen Version", "platform": 5}
+            {"id": 13, "game_title": "Pokemon - FireRed Extended", "platform": 5},
+            {"id": 14, "game_title": "Pokémon Platinum Version", "platform": 8},
+            {"id": 15, "game_title": "Pokémon Platinum Version", "platform": 8}
         ]}});
-        assert_eq!(tgdb_pick(&search, "Pokémon FireRed"), Some((12, "Pokémon FireRed Version".to_string())));
-        assert_eq!(tgdb_pick(&search, "Pokémon Emerald"), None);
+        assert_eq!(tgdb_pick(&search, "Pokémon FireRed"), vec![(12, "Pokémon FireRed Version".to_string())]);
+        // A similar hack name never wins; both listings of the real game come back.
+        assert_eq!(tgdb_pick(&search, "Pokémon Platinum").iter().map(|g| g.0).collect::<Vec<_>>(), vec![14, 15]);
+        assert!(tgdb_pick(&search, "Pokémon Emerald").is_empty());
 
         let images = serde_json::json!({"code": 200, "data": {
             "base_url": {"original": "https://cdn.example/original/"},
@@ -539,5 +556,29 @@ mod tests {
         assert_eq!(cover.as_deref(), Some("https://cdn.example/original/boxart/front/12-1.jpg"));
         assert_eq!(hero, None);
         assert_eq!(logo.as_deref(), Some("https://cdn.example/original/clearlogo/12.png"));
+    }
+
+    /// Live check against TheGamesDB with the key in ~/.config/lantern (skipped unless
+    /// run with --ignored): which entry each title picks, and which images it has.
+    #[test]
+    #[ignore]
+    fn tgdb_live() {
+        let t = Tgdb::get().expect("no TheGamesDB key saved");
+        for (title, system) in [
+            ("Pokémon FireRed", "gba"),
+            ("Pokémon Platinum", "nds"),
+            ("Pokémon HeartGold", "nds"),
+            ("Pokémon Black", "nds"),
+            ("Pokémon Black 2", "nds"),
+            ("Pokémon X", "3ds"),
+            ("Pokémon Ultra Sun", "3ds"),
+            ("Pokémon Unbound", "gba"),
+        ] {
+            match t.find(title, system) {
+                Ok(Some((id, name, (c, h, l)))) => println!("{title}: #{id} {name} cover={} hero={} logo={}", c.is_some(), h.is_some(), l.is_some()),
+                Ok(None) => println!("{title}: no exact match"),
+                Err(e) => println!("{title}: error {e}"),
+            }
+        }
     }
 }
