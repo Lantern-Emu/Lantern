@@ -164,13 +164,16 @@ pub struct BankView {
     filter_scroll: f32,
     /// Columns the filter panel's ticks are laid out in (set when it's drawn).
     filter_cols: usize,
+    /// Search text (species or nickname); typing = the search box has the keyboard.
+    query: String,
+    pub typing: bool,
     /// Sprites loaded for the detail panel (None = the file couldn't be read).
     sprite_tex: std::collections::HashMap<std::path::PathBuf, Option<sdl2::render::Texture>>,
 }
 
 impl BankView {
     pub fn new(reports: Vec<GameReport>, lib: Library) -> Self {
-        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, sprite_tex: Default::default() };
+        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, query: String::new(), typing: false, sprite_tex: Default::default() };
         crate::sprites::warm(&v.lib, &v.reports);
         let saved = crate::settings::get().bank_closed;
         v.closed = (0..ORIGINS.len()).filter(|&o| saved.iter().any(|s| s == ORIGINS[o])).collect();
@@ -182,6 +185,13 @@ impl BankView {
     /// dropdown with ticks has to match.
     fn passes(&self, ri: usize, mi: usize) -> bool {
         let mon = &self.reports[ri].mons[mi];
+        if !self.query.is_empty() {
+            let q = crate::bank::dex::ident(&self.query);
+            let hit = |s: &str| crate::bank::dex::ident(s).contains(&q);
+            if !q.is_empty() && !hit(&mon.species) && !mon.nickname.as_deref().is_some_and(hit) {
+                return false;
+            }
+        }
         let has = |w: &str| self.filter.iter().any(|x| x == w);
         if has("shiny") && !mon.shiny || has("no-eggs") && mon.egg {
             return false;
@@ -244,7 +254,40 @@ impl BankView {
     }
 
     fn filtering(&self) -> bool {
-        !self.filter.is_empty()
+        !self.filter.is_empty() || !self.query.is_empty()
+    }
+
+    /// Opens the search box (F or /, LB on a controller, or a click on the search line).
+    pub fn start_search(&mut self) {
+        if self.menu.is_none() && self.confirm.is_none() && self.filter_sel.is_none() {
+            self.typing = true;
+        }
+    }
+
+    /// Typing in the search box: letters add, Backspace removes, Enter keeps the search,
+    /// Escape clears it. Returns true when the event was used.
+    pub fn text_event(&mut self, ev: &sdl2::event::Event) -> bool {
+        use sdl2::event::Event;
+        use sdl2::keyboard::Keycode;
+        match ev {
+            Event::TextInput { text, .. } => self.query.push_str(text),
+            Event::KeyDown { keycode: Some(Keycode::Backspace), .. } => {
+                self.query.pop();
+            }
+            Event::KeyDown { keycode: Some(Keycode::Return | Keycode::KpEnter), .. } => self.typing = false,
+            Event::KeyDown { keycode: Some(Keycode::Escape), .. } => {
+                self.typing = false;
+                self.query.clear();
+            }
+            Event::KeyDown { .. } => {}
+            _ => return false,
+        }
+        self.row = 0;
+        self.scroll = 0.0;
+        if self.rows().is_empty() {
+            self.right = false;
+        }
+        true
     }
 
     /// How many of a game's Pokémon pass the filter.
@@ -316,6 +359,11 @@ impl BankView {
             return;
         }
         self.filter_sel = if self.filter_sel.is_some() { None } else { Some(0) };
+    }
+
+    /// Screenshot test hook: search for this text.
+    pub fn test_search(&mut self, q: &str) {
+        self.query = q.to_string();
     }
 
     /// Screenshot test hook: set the filter and open dropdowns without saving them.
@@ -922,7 +970,21 @@ impl BankView {
             WHITE,
             Align::Left,
         );
-        if self.filtering() {
+        if self.typing || !self.query.is_empty() {
+            // The search box; a click on it types again.
+            let caret = if self.typing { "▏" } else { "" };
+            let t = format!("Search: {}{caret}", self.query);
+            let w = gfx.text(&t, 20.0, true, m, 140.0, WHITE, Align::Left);
+            gfx.hit(m - 10.0, 134.0, w + 20.0, 34.0, Hit::Key(sdl2::keyboard::Keycode::F));
+            if !self.filter.is_empty() {
+                let mut f = self.filter_text();
+                if f.chars().count() > 60 {
+                    f = format!("{} filters on", self.filter.len());
+                }
+                let fw = gfx.text(&format!("·  Filter: {f}"), 20.0, true, m + w + 16.0, 140.0, crate::settings::with_alpha(th.accent, 255), Align::Left);
+                gfx.hit(m + w + 6.0, 134.0, fw + 20.0, 34.0, Hit::Key(sdl2::keyboard::Keycode::V));
+            }
+        } else if self.filtering() {
             // The filter in use; a click opens the panel.
             let mut f = self.filter_text();
             if f.chars().count() > 80 {
@@ -1050,7 +1112,7 @@ impl BankView {
         if rows.is_empty() {
             let any = if self.game == 0 { all > 0 } else { !self.reports[self.game - 1].mons.is_empty() };
             let msg = if self.filtering() && any {
-                "No Pokémon here match the filter.".to_string()
+                "No Pokémon here match the search or filter.".to_string()
             } else if self.game == 0 {
                 "No Pokémon found in any save yet.".to_string()
             } else {
@@ -1123,7 +1185,9 @@ impl BankView {
         if self.menu.is_some() {
             self.draw_menu(gfx, lw, dt);
         }
-        if let Some(sel) = self.filter_sel {
+        if self.typing {
+            crate::hints(gfx, &[("Enter", "Done"), ("Esc", "Clear")], xbox);
+        } else if let Some(sel) = self.filter_sel {
             self.draw_filter(gfx, lw, sel, dt);
             let a = match self.filter_lines().get(sel) {
                 Some(FLine::Head(g)) if self.filter_open.iter().any(|n| n == groups()[*g].name) => "Close",
@@ -1137,12 +1201,12 @@ impl BankView {
         } else if self.menu.is_some() {
             crate::hints(gfx, &[("A", "Choose"), ("B", "Close")], xbox);
         } else if self.right {
-            crate::hints(gfx, &[("A", "Actions"), ("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("A", "Actions"), ("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("LB", "Search"), ("B", "Back")], xbox);
         } else if let Some(o) = self.head {
             let what = if self.closed.contains(&o) { "Open" } else { "Close" };
-            crate::hints(gfx, &[("A", what), ("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("A", what), ("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("LB", "Search"), ("B", "Back")], xbox);
         } else {
-            crate::hints(gfx, &[("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("LB", "Search"), ("B", "Back")], xbox);
         }
     }
 
