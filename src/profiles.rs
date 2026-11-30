@@ -54,6 +54,82 @@ pub fn sram_path(g: &Game, profile: &str) -> PathBuf {
     data_dir().join("saves").join(name)
 }
 
+/// Save folders other emulators use: RetroArch (Flatpak, native, Steam, Windows, macOS;
+/// its own `saves` and whatever `savefile_directory` retroarch.cfg names), EmuDeck,
+/// DeSmuME, and the ROM's own folder (mGBA and most standalone emulators).
+fn external_dirs(g: &Game) -> Vec<PathBuf> {
+    let h = crate::config::home();
+    let mut v: Vec<PathBuf> = Vec::new();
+    if let Some(d) = expand(&g.path).parent() {
+        v.push(d.to_path_buf());
+    }
+    let mut ra = vec![
+        h.join(".var/app/org.libretro.RetroArch/config/retroarch"),
+        h.join(".config/retroarch"),
+        h.join(".local/share/Steam/steamapps/common/RetroArch"),
+        h.join("Library/Application Support/RetroArch"),
+    ];
+    if let Some(c) = dirs::config_dir() {
+        ra.push(c.join("RetroArch"));
+    }
+    for root in ra {
+        v.push(root.join("saves"));
+        let cfg = std::fs::read_to_string(root.join("retroarch.cfg")).unwrap_or_default();
+        for line in cfg.lines() {
+            if let Some(val) = line.strip_prefix("savefile_directory") {
+                let val = val.trim_start().trim_start_matches('=').trim().trim_matches('"');
+                if !val.is_empty() && val != "default" && !val.starts_with(':') {
+                    v.push(expand(val));
+                }
+            }
+        }
+    }
+    v.push(h.join("Emulation/saves/retroarch/saves"));
+    v.push(h.join(".var/app/org.desmume.DeSmuME/config/desmume"));
+    v
+}
+
+/// The newest save another emulator left for this game, if Lantern has none of its
+/// own: same file name as the ROM, ending .srm, .sav or .dsv, in `external_dirs` or
+/// one folder below them (RetroArch can sort saves by core).
+pub fn external_save(g: &Game) -> Option<PathBuf> {
+    let s = stem(g);
+    let mine = data_dir().join("saves");
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for d in external_dirs(g) {
+        let mut look = vec![d.clone()];
+        if let Ok(rd) = std::fs::read_dir(&d) {
+            look.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+        }
+        for dir in look {
+            for ext in ["srm", "sav", "dsv"] {
+                let p = dir.join(format!("{s}.{ext}"));
+                if p.starts_with(&mine) || found.iter().any(|(_, q)| q == &p) {
+                    continue;
+                }
+                if let Ok(m) = std::fs::metadata(&p) {
+                    if m.is_file() && m.len() > 0 {
+                        found.push((m.modified().unwrap_or(std::time::UNIX_EPOCH), p));
+                    }
+                }
+            }
+        }
+    }
+    found.into_iter().max_by_key(|(t, _)| *t).map(|(_, p)| p)
+}
+
+/// "RetroArch", "DeSmuME"… for a save `external_save` found.
+pub fn external_source(p: &std::path::Path) -> &'static str {
+    let s = p.to_string_lossy().to_lowercase();
+    if s.contains("retroarch") {
+        "RetroArch"
+    } else if s.contains("desmume") || s.ends_with(".dsv") {
+        "DeSmuME"
+    } else {
+        "the ROM's folder"
+    }
+}
+
 pub fn state_path(g: &Game, profile: &str) -> PathBuf {
     let s = stem(g);
     let name = if profile == MAIN { format!("{s}.state") } else { format!("{s}@{profile}.state") };
