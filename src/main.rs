@@ -2363,7 +2363,7 @@ fn run() -> Result<(), String> {
                 view.test_close(&c);
             }
             if let Ok(f) = std::env::var("LANTERN_SHOT_BANK_FILTER") {
-                view.test_filter(&f, std::env::var("LANTERN_SHOT_BANK_FILTER_OPEN").is_ok());
+                view.test_filter(&f, std::env::var("LANTERN_SHOT_BANK_FILTER_OPEN").ok().as_deref());
             }
             let mut it = spec.split(',').filter_map(|v| v.parse::<usize>().ok());
             let (g, r) = (it.next().unwrap_or(0), it.next().unwrap_or(0));
