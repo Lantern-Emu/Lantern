@@ -1293,7 +1293,7 @@ impl AddView {
             Page::ArtAsk { title } => (format!("Artwork for {title}"), "Where should Lantern look for pictures?".into()),
             Page::OnlineAsk { title } => (
                 "You're online. Download artwork?".into(),
-                format!("Lantern will download images for {title} from libretro-thumbnails (box art) and SteamGridDB (if you added a key)."),
+                format!("Lantern will download images for {title} from libretro-thumbnails (box art), and from SteamGridDB and TheGamesDB if you added their keys in Settings."),
             ),
             Page::ArtPick { title, .. } => (format!("Artwork for {title}"), "Pick where each image goes with its Cover / Background / Logo buttons (click them, or ◀ ▶ and A). The previews update as you choose.".into()),
             Page::Msg { text, then_art } => (

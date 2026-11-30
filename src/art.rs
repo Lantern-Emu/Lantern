@@ -581,4 +581,20 @@ mod tests {
             }
         }
     }
+
+    /// Live check of Add Game's "Search the internet" (skipped unless run with
+    /// --ignored): the candidates it offers for one game, by source.
+    #[test]
+    #[ignore]
+    fn online_search_live() {
+        let g = Game {
+            title: "Pokémon Black 2".into(),
+            system: "nds".into(),
+            path: "/nonexistent/black2.nds".into(),
+            ..Default::default()
+        };
+        for c in online_candidates(&g) {
+            println!("candidate: {}", c.label);
+        }
+    }
 }
