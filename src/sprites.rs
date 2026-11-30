@@ -5,6 +5,10 @@
 //! PNG files). Nothing is bundled with Lantern: each sprite is decoded from the game's
 //! files once, saved as a PNG in the cache folder, and works offline after that.
 //!
+//! The player can also import their own copy of the PokéSprite collection (its zip from
+//! GitHub): its box icons go to ~/.local/share/lantern/pokesprite and fill in species
+//! no game of theirs has a sprite for. Lantern never ships any of those images.
+//!
 //! A Pokémon from a game Lantern can't read sprites from (3DS) borrows its
 //! species' sprite from another of the player's games that has one.
 
@@ -101,8 +105,72 @@ pub fn find(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
     if own.exists() {
         return Some(own);
     }
-    w.national?;
+    let n = w.national?;
+    let icon = pokesprite_dir().join(if w.shiny { "shiny" } else { "regular" }).join(format!("{n:04}.png"));
+    if icon.exists() {
+        return Some(icon);
+    }
     fallbacks(lib, title).into_iter().map(|t| cached(&t, w)).find(|p| p.exists())
+}
+
+// ---- PokéSprite (the player's own copy) -------------------------------------
+
+fn pokesprite_dir() -> PathBuf {
+    data_dir().join("pokesprite")
+}
+
+/// Is this zip the PokéSprite collection?
+pub fn is_pokesprite(zip: &Path) -> bool {
+    std::fs::File::open(zip)
+        .ok()
+        .and_then(|f| zip::ZipArchive::new(f).ok())
+        .is_some_and(|z| z.file_names().any(|n| n.contains("pokemon-gen8/regular/")))
+}
+
+/// Imports the Pokémon box icons (normal and shiny) from the player's PokéSprite zip.
+/// Only PNGs in pokemon-gen8/regular and /shiny named after a species are taken; each
+/// is decoded and saved again under Lantern's own name (0025.png), so nothing in the
+/// zip decides where a file goes.
+pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
+    let f = std::fs::File::open(zip).map_err(|e| format!("couldn't open {}: {e}", zip.display()))?;
+    let mut z = zip::ZipArchive::new(f).map_err(|e| format!("not a zip file: {e}"))?;
+    let by_slug: HashMap<String, u16> = crate::bank::dex::dex().species.iter().map(|(&n, s)| (s.slug.clone(), n)).collect();
+    let dir = pokesprite_dir();
+    let (mut regular, mut shiny, mut bad) = (0, 0, 0);
+    for i in 0..z.len() {
+        let Ok(mut e) = z.by_index(i) else { continue };
+        let name = e.name().to_string();
+        let Some(rest) = name.split_once("pokemon-gen8/").map(|(_, r)| r) else { continue };
+        let Some((kind, file)) = rest.split_once('/') else { continue };
+        let (Some(stem), false) = (file.strip_suffix(".png"), file.contains('/')) else { continue };
+        let (true, Some(&n)) = (kind == "regular" || kind == "shiny", by_slug.get(stem)) else { continue };
+        if e.size() > 256 * 1024 {
+            bad += 1;
+            continue;
+        }
+        let mut b = Vec::new();
+        if std::io::Read::read_to_end(&mut e, &mut b).is_err() {
+            bad += 1;
+            continue;
+        }
+        let Ok(img) = image::load_from_memory_with_format(&b, image::ImageFormat::Png) else {
+            bad += 1;
+            continue;
+        };
+        let out = dir.join(kind);
+        std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+        img.to_rgba8().save(out.join(format!("{n:04}.png"))).map_err(|e| e.to_string())?;
+        if kind == "shiny" { shiny += 1 } else { regular += 1 }
+    }
+    if regular == 0 {
+        return Err("no Pokémon icons found in this zip (expected PokéSprite's pokemon-gen8 folder)".into());
+    }
+    let _ = std::fs::write(dir.join("SOURCE.txt"), format!("Imported from {} on {}\nPokéSprite images are © Nintendo/Creatures Inc./GAME FREAK Inc. For your own use; Lantern doesn't ship them.\n", zip.display(), chrono::Local::now().format("%Y-%m-%d")));
+    let mut msg = format!("✓ PokéSprite: {regular} Pokémon icons and {shiny} shiny ones imported");
+    if bad > 0 {
+        msg += &format!(" ({bad} files skipped: not readable images)");
+    }
+    Ok(msg)
 }
 
 /// Other games to borrow a species' sprite from, best first: official DS, official GBA,
@@ -197,16 +265,17 @@ pub fn report(lib: &Library) {
         if r.mons.is_empty() {
             continue;
         }
-        let (mut own, mut borrowed, mut none) = (0, 0, 0);
+        let (mut own, mut icons, mut borrowed, mut none) = (0, 0, 0, 0);
         for m in &r.mons {
             let w = Want { national: m.national, species: m.species.clone(), shiny: m.shiny };
             match find(lib, &r.title, &w) {
                 Some(p) if p.starts_with(game_dir(&r.title)) => own += 1,
+                Some(p) if p.starts_with(pokesprite_dir()) => icons += 1,
                 Some(_) => borrowed += 1,
                 None => none += 1,
             }
         }
-        println!("{}: {own} from the game, {borrowed} borrowed, {none} without a sprite", r.title);
+        println!("{}: {own} from the game, {icons} PokéSprite icons, {borrowed} borrowed, {none} without a sprite", r.title);
     }
     println!("cache: {}", data_dir().join("sprites").display());
 }

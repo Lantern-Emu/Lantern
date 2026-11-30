@@ -2090,9 +2090,9 @@ fn run() -> Result<(), String> {
     let windowed = std::env::args().any(|a| a == "--windowed");
     let mut lib = Library::load()?;
     let args: Vec<String> = std::env::args().collect();
-    const FLAGS: [&str; 27] = [
+    const FLAGS: [&str; 28] = [
         "--detect", "--scan-art",
-        "--windowed", "--fetch-art", "--bank", "--bank-sprites", "--bank-dump", "--analyze-save", "--import", "--rom", "--bank-selftest", "--bank-crosstest", "--pc-unhook", "--setup", "--gifts", "--send-gift", "--patch", "--build", "--doctor",
+        "--windowed", "--fetch-art", "--bank", "--bank-sprites", "--import-pokesprite", "--bank-dump", "--analyze-save", "--import", "--rom", "--bank-selftest", "--bank-crosstest", "--pc-unhook", "--setup", "--gifts", "--send-gift", "--patch", "--build", "--doctor",
         "--decrypt", "--decrypt-inspect", "--decrypt-help", "--decrypt-selftest", "--import-console-files", "--help", "-h", "--version",
     ];
     if let Some(bad) = args.iter().skip(1).find(|a| a.starts_with('-') && !FLAGS.contains(&a.as_str())) {
@@ -2238,6 +2238,11 @@ fn run() -> Result<(), String> {
     }
     if args.iter().any(|a| a == "--bank-selftest") {
         return bank::ops::selftest(&lib);
+    }
+    if let Some(i) = args.iter().position(|a| a == "--import-pokesprite") {
+        let zip = args.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("--import-pokesprite needs the PokéSprite zip")?;
+        println!("{}", sprites::import_pokesprite(Path::new(zip))?);
+        return Ok(());
     }
     if args.iter().any(|a| a == "--bank-sprites") {
         sprites::report(&lib);

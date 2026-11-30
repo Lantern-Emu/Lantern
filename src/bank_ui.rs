@@ -1318,7 +1318,7 @@ impl BankView {
         let tex = self.sprite_tex.entry(path.clone()).or_insert_with(|| {
             let img = image::open(&path).ok()?.to_rgba8();
             // Pixel art: scale up by whole steps without smoothing.
-            let k = (size as u32 / img.width().max(1)).max(1);
+            let k = (size as u32).div_ceil(img.width().max(img.height()).max(1)).max(1);
             let big = image::imageops::resize(&img, img.width() * k, img.height() * k, image::imageops::FilterType::Nearest);
             crate::gfx::texture_from_rgba(&gfx.tc, &big)
         });
