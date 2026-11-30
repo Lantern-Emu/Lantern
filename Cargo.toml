@@ -46,6 +46,9 @@ category = "Game"
 icons = ["assets/icons/lantern.png", "assets/icons/lantern-256.png", "assets/icons/lantern-128.png"]
 # The pubkey for update signatures comes from LANTERN_UPDATE_PUBKEY at build time.
 before-packaging-command = "cargo build --release --features updater,static-sdl"
+# Emulator cores (fetched by tools/fetch_cores.py in the release workflow) with their
+# licenses and NOTICE.txt; Lantern looks for them next to itself first.
+resources = ["cores"]
 
 [package.metadata.packager.nsis]
 installer-icon = "assets/icons/lantern.ico"

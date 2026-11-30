@@ -20,3 +20,5 @@ firmware.bin
 *.cxi
 *.sav
 *.srm
+# Emulator cores fetched for release builds (tools/fetch_cores.py)
+/cores/
