@@ -896,3 +896,130 @@
 896	Glastrier	1	-1	glastrier
 897	Spectrier	1	-1	spectrier
 898	Calyrex	1	-1	calyrex
+899	Wyrdeer	1	4	wyrdeer
+900	Kleavor	2	4	kleavor
+901	Ursaluna	2	4	ursaluna
+902	Basculegion	2	4	basculegion
+903	Sneasler	4	4	sneasler
+904	Overqwil	2	4	overqwil
+905	Enamorus	1	8	enamorus
+906	Sprigatito	4	1	sprigatito
+907	Floragato	4	1	floragato
+908	Meowscarada	4	1	meowscarada
+909	Fuecoco	4	1	fuecoco
+910	Crocalor	4	1	crocalor
+911	Skeledirge	4	1	skeledirge
+912	Quaxly	4	1	quaxly
+913	Quaxwell	4	1	quaxwell
+914	Quaquaval	4	1	quaquaval
+915	Lechonk	2	4	lechonk
+916	Oinkologne	2	0	oinkologne
+917	Tarountula	5	4	tarountula
+918	Spidops	5	4	spidops
+919	Nymble	2	4	nymble
+920	Lokix	2	4	lokix
+921	Pawmi	2	4	pawmi
+922	Pawmo	2	4	pawmo
+923	Pawmot	2	4	pawmot
+924	Tandemaus	3	-1	tandemaus
+925	Maushold	3	-1	maushold
+926	Fidough	4	4	fidough
+927	Dachsbun	4	4	dachsbun
+928	Smoliv	4	4	smoliv
+929	Dolliv	4	4	dolliv
+930	Arboliva	4	4	arboliva
+931	Squawkabilly	5	4	squawkabilly
+932	Nacli	4	4	nacli
+933	Naclstack	4	4	naclstack
+934	Garganacl	4	4	garganacl
+935	Charcadet	1	4	charcadet
+936	Armarouge	1	4	armarouge
+937	Ceruledge	1	4	ceruledge
+938	Tadbulb	2	4	tadbulb
+939	Bellibolt	2	4	bellibolt
+940	Wattrel	4	4	wattrel
+941	Kilowattrel	4	4	kilowattrel
+942	Maschiff	4	4	maschiff
+943	Mabosstiff	4	4	mabosstiff
+944	Shroodle	4	4	shroodle
+945	Grafaiai	4	4	grafaiai
+946	Bramblin	2	4	bramblin
+947	Brambleghast	2	4	brambleghast
+948	Toedscool	4	4	toedscool
+949	Toedscruel	4	4	toedscruel
+950	Klawf	2	4	klawf
+951	Capsakid	2	4	capsakid
+952	Scovillain	2	4	scovillain
+953	Rellor	3	4	rellor
+954	Rabsca	3	4	rabsca
+955	Flittle	4	4	flittle
+956	Espathra	4	4	espathra
+957	Tinkatink	4	8	tinkatink
+958	Tinkatuff	4	8	tinkatuff
+959	Tinkaton	4	8	tinkaton
+960	Wiglett	2	4	wiglett
+961	Wugtrio	2	4	wugtrio
+962	Bombirdier	1	4	bombirdier
+963	Finizen	1	4	finizen
+964	Palafin	1	4	palafin
+965	Varoom	2	4	varoom
+966	Revavroom	2	4	revavroom
+967	Cyclizar	4	4	cyclizar
+968	Orthworm	1	4	orthworm
+969	Glimmet	4	4	glimmet
+970	Glimmora	4	4	glimmora
+971	Greavard	4	4	greavard
+972	Houndstone	4	4	houndstone
+973	Flamigo	4	4	flamigo
+974	Cetoddle	4	4	cetoddle
+975	Cetitan	4	4	cetitan
+976	Veluza	3	4	veluza
+977	Dondozo	1	4	dondozo
+978	Tatsugiri	4	4	tatsugiri
+979	Annihilape	2	4	annihilape
+980	Clodsire	2	4	clodsire
+981	Farigiraf	2	4	farigiraf
+982	Dudunsparce	2	4	dudunsparce
+983	Kingambit	2	4	kingambit
+984	Great Tusk	1	-1	great-tusk
+985	Scream Tail	1	-1	scream-tail
+986	Brute Bonnet	1	-1	brute-bonnet
+987	Flutter Mane	1	-1	flutter-mane
+988	Slither Wing	1	-1	slither-wing
+989	Sandy Shocks	1	-1	sandy-shocks
+990	Iron Treads	1	-1	iron-treads
+991	Iron Bundle	1	-1	iron-bundle
+992	Iron Hands	1	-1	iron-hands
+993	Iron Jugulis	1	-1	iron-jugulis
+994	Iron Moth	1	-1	iron-moth
+995	Iron Thorns	1	-1	iron-thorns
+996	Frigibax	1	4	frigibax
+997	Arctibax	1	4	arctibax
+998	Baxcalibur	1	4	baxcalibur
+999	Gimmighoul	1	-1	gimmighoul
+1000	Gholdengo	1	-1	gholdengo
+1001	Wo-Chien	1	-1	wo-chien
+1002	Chien-Pao	1	-1	chien-pao
+1003	Ting-Lu	1	-1	ting-lu
+1004	Chi-Yu	1	-1	chi-yu
+1005	Roaring Moon	1	-1	roaring-moon
+1006	Iron Valiant	1	-1	iron-valiant
+1007	Koraidon	1	-1	koraidon
+1008	Miraidon	1	-1	miraidon
+1009	Walking Wake	1	-1	walking-wake
+1010	Iron Leaves	1	-1	iron-leaves
+1011	Dipplin	1	4	dipplin
+1012	Poltchageist	1	-1	poltchageist
+1013	Sinistcha	1	-1	sinistcha
+1014	Okidogi	1	0	okidogi
+1015	Munkidori	1	0	munkidori
+1016	Fezandipiti	1	0	fezandipiti
+1017	Ogerpon	1	8	ogerpon
+1018	Archaludon	2	4	archaludon
+1019	Hydrapple	5	4	hydrapple
+1020	Gouging Fire	1	-1	gouging-fire
+1021	Raging Bolt	1	-1	raging-bolt
+1022	Iron Boulder	1	-1	iron-boulder
+1023	Iron Crown	1	-1	iron-crown
+1024	Terapagos	1	4	terapagos
+1025	Pecharunt	1	-1	pecharunt

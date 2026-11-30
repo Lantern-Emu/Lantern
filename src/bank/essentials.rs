@@ -152,10 +152,12 @@ fn read_mon(p: &Value, location: String, place: Place, pbs: &Pbs, trainer_id: i6
     let d = dex();
     let sp_raw = named(p.ivar("@species"), &pbs.species)?;
     // Plain numbers with no PBS table are assumed to be National Dex numbers.
-    let national = sp_raw
-        .strip_prefix('#')
-        .and_then(|n| n.parse::<u16>().ok())
-        .or_else(|| d.national_from_ident(&sp_raw));
+    // Names are checked against the official list (fakemon get no number); plain
+    // numbers with no PBS table are taken as National Dex numbers if they're real ones.
+    let national = match sp_raw.strip_prefix('#').and_then(|n| n.parse::<u16>().ok()) {
+        Some(n) => d.checked(Some(n), None),
+        None => d.checked(None, Some(&sp_raw)),
+    };
     let species = match national {
         Some(n) if d.species.contains_key(&n) => d.name(n),
         _ => humanize(&sp_raw),

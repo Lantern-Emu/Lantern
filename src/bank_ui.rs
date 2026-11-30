@@ -49,6 +49,25 @@ const TYPES: [&str; 18] = [
     "Dragon", "Dark", "Fairy",
 ];
 
+/// Badge colours for the types (same order as TYPES): Lantern's own badges.
+const TYPE_COLORS: [(u8, u8, u8); 18] = [
+    (168, 167, 122), (194, 46, 40), (169, 143, 243), (163, 62, 161), (226, 191, 101), (182, 161, 54),
+    (166, 185, 26), (115, 87, 151), (183, 183, 206), (238, 129, 48), (99, 144, 240), (122, 199, 76),
+    (247, 208, 44), (249, 85, 135), (150, 217, 214), (111, 53, 252), (112, 87, 70), (214, 133, 173),
+];
+
+/// A type badge: a rounded chip in the type's colour with its name, dark text on the
+/// light colours. Returns its width.
+fn type_badge(gfx: &mut Gfx, t: usize, x: f32, y: f32) -> f32 {
+    let (w, h) = (132.0, 32.0);
+    let (r, g, b) = TYPE_COLORS[t % 18];
+    gfx.pill(x, y, w, h, rgba(r, g, b, 255));
+    let light = (r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000 > 165;
+    let tc = if light { rgba(20, 22, 28, 255) } else { WHITE };
+    gfx.text(&TYPES[t % 18].to_uppercase(), 16.0, true, x + w / 2.0, y + 7.0, tc, Align::Center);
+    w
+}
+
 const NATURES: [&str; 25] = [
     "Adamant", "Bashful", "Bold", "Brave", "Calm", "Careful", "Docile", "Gentle", "Hardy", "Hasty", "Impish", "Jolly", "Lax", "Lonely", "Mild",
     "Modest", "Naive", "Naughty", "Quiet", "Quirky", "Rash", "Relaxed", "Sassy", "Serious", "Timid",
@@ -1103,7 +1122,11 @@ impl BankView {
                     let c = if on { dark } else { WHITE };
                     let bc = if on { dark } else if ticked { accent } else { rgba(255, 255, 255, 120) };
                     gfx.text(if ticked { "☑" } else { "☐" }, 22.0, false, x + 72.0, yy - 1.0, bc, Align::Left);
-                    gfx.text(label, 20.0, on || ticked, x + 108.0, yy + 1.0, c, Align::Left);
+                    if gs[gi].name == "Pokémon type" {
+                        type_badge(gfx, ti, x + 108.0, yy - 2.0);
+                    } else {
+                        gfx.text(label, 20.0, on || ticked, x + 108.0, yy + 1.0, c, Align::Left);
+                    }
                 }
                 FLine::Clear => {
                     let c = if on { dark } else if self.filtering() { WHITE } else { rgba(255, 255, 255, 95) };

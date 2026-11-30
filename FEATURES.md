@@ -56,6 +56,8 @@ Last updated: 2026-11-30
 | Long lists scroll (games, Pokémon, actions menu) with scroll bars; only visible rows clickable | ✅ | |
 | Game-list sections (Lantern Bank, Official games, ROM hacks, …) open and close like dropdowns | ✅ | A or a click on a heading toggles it; Left closes, Right opens. Closed ones show how many games they hold and stay closed between visits (settings). Opening the Bank on a game opens its section. Tested with screenshots |
 | Filter (View / V, or click the filter line) with dropdowns: Game type, Pokémon type (#1–#807), IVs (how many are 31), EVs (none / some / 510), Level, Nature, Other (Shiny only, Hide eggs), Clear | ✅ | Ticks in one dropdown widen the match, dropdowns narrow it. Filter and open dropdowns remembered (settings). Heading says how many match; every game's count follows the filter. Types come from the USUM species table. Tested with screenshots |
+| Fakemon sanity check: species names from fan games and hacks are matched against the official list (#1–#1025, `data/species.tsv` from PokeAPI via `tools/gen_species.py`) | ✅ | An official name gets its National Dex number, any other name gets none (shown #???), a bare number must be a real one. Handles Essentials NIDORANfE/mA and Gen 3 names cut to 10 letters. Unit-tested; no change on the current saves (the fan games with fakemon have no saves yet) |
+| Type badges in the filter | ✅ | Lantern's own coloured badges (not the games' artwork) |
 | Read FireRed, HeartGold, Heartfelt Gold, Black | ✅ | |
 | Read Black 2 | 🟡 | Same format as Black; no save yet |
 | Read Ultra Sun, Alpha Sapphire, X/Y, Sun/Moon | ✅ | Party and boxes verified |
