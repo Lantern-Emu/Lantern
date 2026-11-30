@@ -2,6 +2,8 @@
 name = "lantern"
 version = "0.1.0"
 edition = "2021"
+description = "All-in-one Pokémon emulator front end and Poké Bank"
+repository = "https://github.com/magicdongson/lantern"
 
 [dependencies]
 sdl2 = { version = "0.37", features = ["unsafe_textures"] }
@@ -35,3 +37,15 @@ debug = false
 updater = ["dep:cargo-packager-updater"]
 # Build SDL2 from source and link it into the binary (release builds; no SDL2.dll to ship).
 static-sdl = ["sdl2/bundled", "sdl2/static-link"]
+
+# Installers: `cargo packager --release` (CI does this; see .github/workflows/release.yml).
+[package.metadata.packager]
+product-name = "Lantern"
+identifier = "io.github.magicdongson.lantern"
+category = "Game"
+icons = ["assets/icons/lantern.png", "assets/icons/lantern-256.png", "assets/icons/lantern-128.png"]
+# The pubkey for update signatures comes from LANTERN_UPDATE_PUBKEY at build time.
+before-packaging-command = "cargo build --release --features updater,static-sdl"
+
+[package.metadata.packager.nsis]
+installer-icon = "assets/icons/lantern.ico"

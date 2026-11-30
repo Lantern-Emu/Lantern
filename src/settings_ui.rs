@@ -4,6 +4,7 @@ use crate::config::{config_dir, write_atomic, Library};
 use crate::gfx::{Align, Gfx, Hit};
 use crate::settings::{self, ff_label, with_alpha, FF_SPEEDS, THEMES};
 use crate::ui::{self, Popup};
+use crate::update::{self, State as Upd};
 use sdl2::event::Event;
 use sdl2::keyboard::Keycode;
 use sdl2::pixels::Color;
@@ -17,6 +18,8 @@ pub enum Act {
     Controls,
     /// Open the explorer to import console files.
     Import,
+    /// An update was installed: start the new Lantern and quit this one.
+    Restart,
 }
 
 pub struct SettingsView {
@@ -30,6 +33,9 @@ pub struct SettingsView {
     pub reload: bool,
     popup: Option<Popup>,
 }
+
+/// Row index of the updates button.
+const UPDATES: usize = 6;
 
 fn key_path() -> std::path::PathBuf {
     config_dir().join("steamgriddb-key.txt")
@@ -107,6 +113,11 @@ impl SettingsView {
                 label: "SteamGridDB key",
                 value: Some(if has_key() { "Added ✓".into() } else { "Not added".into() }),
                 desc: "Optional. With a free key from steamgriddb.com (Preferences → API), Add Game's online search also finds covers, backgrounds and logos for fan games and ROM hacks. Stored only on this computer.",
+            },
+            Item {
+                label: update_label(),
+                value: None,
+                desc: "Lantern never updates on its own. Press A to check GitHub for a new version, then again to update now; it's installed only if it's signed with Lantern's release key. Your library, saves and settings are kept.",
             },
             Item { label: "Controls…", value: None, desc: "Keyboard and controller buttons for games, Lantern's hotkeys (fast-forward, soft reset, save states…), and controls for single games." },
             Item {
@@ -281,11 +292,29 @@ impl SettingsView {
             self.popup = Some(Popup::new(self.sel, o, cur));
             return Act::None;
         }
+        if self.sel == UPDATES {
+            return self.update_pressed();
+        }
         match self.items(lib).get(self.sel).map(|i| i.label) {
             Some("Controls…") => Act::Controls,
             Some("Import console files…") => Act::Import,
             _ => Act::Close,
         }
+    }
+
+    /// The updates button: check, then update, then restart. Nothing happens unless pressed.
+    fn update_pressed(&mut self) -> Act {
+        if !update::supported() {
+            self.toast = Some(update::unsupported_reason().into());
+            return Act::None;
+        }
+        match update::state() {
+            Upd::Available(_) => update::install(),
+            Upd::Installed(_) => return Act::Restart,
+            Upd::Checking | Upd::Installing(_) => {}
+            Upd::Idle | Upd::UpToDate | Upd::Failed(_) => update::check(),
+        }
+        Act::None
     }
 
     pub fn draw(&mut self, gfx: &mut Gfx, lib: &Library, xbox: bool) {
@@ -359,5 +388,21 @@ impl SettingsView {
         } else {
             crate::hints(gfx, &[("A", "Open"), ("B", "Back")], xbox);
         }
+    }
+}
+
+/// The updates button's text: what pressing it does next.
+fn update_label() -> &'static str {
+    if !update::supported() {
+        return "Updates";
+    }
+    match update::state() {
+        Upd::Idle => "Check for updates",
+        Upd::Checking => "Checking for updates…",
+        Upd::UpToDate => "Lantern is up to date",
+        Upd::Available(_) => "Update now",
+        Upd::Installing(_) => "Updating…",
+        Upd::Installed(_) => "Restart to finish updating",
+        Upd::Failed(_) => "Update check failed, try again",
     }
 }

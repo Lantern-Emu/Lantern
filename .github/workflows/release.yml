@@ -1,0 +1,115 @@
+# Builds signed installers for Windows, macOS and Linux (AppImage) when a version
+# tag is pushed, and publishes them with latest.json, the manifest Lantern's
+# updater reads. See RELEASING.md for the one-time key setup.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a GitHub release (otherwise only build)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu 22.04's older glibc keeps the AppImage running on SteamOS and
+          # other older distros.
+          - os: ubuntu-22.04
+            formats: appimage
+          - os: windows-latest
+            formats: nsis
+          - os: macos-latest
+            formats: app,dmg
+    runs-on: ${{ matrix.os }}
+    env:
+      LANTERN_UPDATE_PUBKEY: ${{ vars.LANTERN_UPDATE_PUBKEY }}
+      CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.LANTERN_UPDATE_PRIVATE_KEY }}
+      CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.LANTERN_UPDATE_PRIVATE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$v" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} doesn't match Cargo.toml version $v"; exit 1
+          fi
+
+      - name: Check the update key is set
+        shell: bash
+        run: |
+          if [ -z "$LANTERN_UPDATE_PUBKEY" ] || [ -z "$CARGO_PACKAGER_SIGN_PRIVATE_KEY" ]; then
+            echo "::error::Set the LANTERN_UPDATE_PUBKEY variable and LANTERN_UPDATE_PRIVATE_KEY secret (see RELEASING.md)"; exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          # SDL2 is built from source (static-sdl), so it needs the headers for
+          # every backend it should support: X11, Wayland, audio, controllers.
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libx11-dev libxext-dev libxrandr-dev \
+            libxcursor-dev libxi-dev libxinerama-dev libxss-dev libxfixes-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libdecor-0-dev libegl1-mesa-dev libgl1-mesa-dev \
+            libgles2-mesa-dev libdrm-dev libgbm-dev libasound2-dev libpulse-dev \
+            libpipewire-0.3-dev libudev-dev libdbus-1-dev libibus-1.0-dev
+
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --locked --version 0.11.8
+
+      - name: Build and package
+        run: cargo packager --release --formats ${{ matrix.formats }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lantern-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            target/release/*.AppImage
+            target/release/*.AppImage.sig
+            target/release/*-setup.exe
+            target/release/*-setup.exe.sig
+            target/release/*.dmg
+            target/release/*.app.tar.gz
+            target/release/*.app.tar.gz.sig
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Write latest.json
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          python3 .github/scripts/make_manifest.py "$v" "$GITHUB_REPOSITORY" dist dist/latest.json
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" dist/* --title "Lantern $VERSION" --generate-notes \
+            --target "$GITHUB_SHA"

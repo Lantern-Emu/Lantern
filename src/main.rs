@@ -1496,6 +1496,13 @@ impl App {
         gfx.text("L A N T E R N", 20.0, true, MARGIN, 58.0, rgba(255, 255, 255, 170), Align::Left);
         let clock = chrono::Local::now().format("%-I:%M %p").to_string();
         gfx.text(&clock, 24.0, true, lw - MARGIN, 54.0, WHITE, Align::Right);
+        if let Some(badge) = update::badge() {
+            let (cw, _) = gfx.measure(&clock, 24.0, true);
+            let (bw, _) = gfx.measure(&badge, 17.0, true);
+            let x = lw - MARGIN - cw - 28.0 - bw - 36.0;
+            gfx.pill(x, 52.0, bw + 36.0, 34.0, settings::with_alpha(settings::theme().accent, 230));
+            gfx.text(&badge, 17.0, true, x + 18.0, 57.0, WHITE, Align::Left);
+        }
 
         if n == 0 {
             gfx.text("No games yet", 60.0, true, MARGIN, 300.0, WHITE, Align::Left);
@@ -2050,6 +2057,10 @@ fn make_gfx(video: &sdl2::VideoSubsystem, windowed: bool) -> Result<Gfx, String>
 }
 
 fn run() -> Result<(), String> {
+    if std::env::args().any(|a| a == "--version") {
+        println!("lantern {}", update::version());
+        return Ok(());
+    }
     let windowed = std::env::args().any(|a| a == "--windowed");
     let mut lib = Library::load()?;
     let args: Vec<String> = std::env::args().collect();
@@ -2896,6 +2907,10 @@ fn run() -> Result<(), String> {
                         settings_ui::Act::Close => next = Some(Mode::Library),
                         settings_ui::Act::Controls => next = Some(Mode::Controls(Box::new(controls_ui::ControlsView::new(app.lib.clone(), None)))),
                         settings_ui::Act::Import => next = Some(Mode::Add(Box::new(add_ui::AddView::import_system_files(app.lib.clone())))),
+                        settings_ui::Act::Restart => match update::restart() {
+                            Ok(()) => break 'main,
+                            Err(e) => app.toast(e),
+                        },
                         settings_ui::Act::None => {}
                     }
                 }
