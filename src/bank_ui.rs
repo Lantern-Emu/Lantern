@@ -67,11 +67,17 @@ pub struct BankView {
     menu_scroll: f32,
     /// Where the lists are on screen (for the mouse wheel): x where the Pokémon list starts.
     list_x: f32,
+    /// Closed sections of the game list (indexes into ORIGINS), remembered in settings.
+    closed: Vec<usize>,
+    /// The cursor is on this section's heading (the Pokémon shown stay the last game's).
+    head: Option<usize>,
 }
 
 impl BankView {
     pub fn new(reports: Vec<GameReport>, lib: Library) -> Self {
-        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0 };
+        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None };
+        let saved = crate::settings::get().bank_closed;
+        v.closed = (0..ORIGINS.len()).filter(|&o| saved.iter().any(|s| s == ORIGINS[o])).collect();
         v.sort_games();
         v
     }
@@ -80,7 +86,65 @@ impl BankView {
     pub fn show_game(&mut self, title: &str) {
         if let Some(i) = self.reports.iter().position(|r| r.title == title) {
             self.game = i + 1;
+            self.head = None;
+            // Its section opens so the game can be seen.
+            let o = self.origin(i);
+            if self.closed.contains(&o) {
+                self.toggle(o);
+            }
         }
+    }
+
+    /// The game list as shown: games in closed sections left out.
+    fn shown(&self) -> Vec<Slot> {
+        self.order
+            .iter()
+            .copied()
+            .filter(|s| match s {
+                Slot::Game(ri) => !self.closed.contains(&self.origin(*ri)),
+                _ => true,
+            })
+            .collect()
+    }
+
+    /// Where the cursor is in the game list.
+    fn cursor(&self) -> Slot {
+        match self.head {
+            Some(o) => Slot::Head(o),
+            None => Self::slot_of(self.game),
+        }
+    }
+
+    /// Opens or closes a section and remembers it. Closing the section the selected
+    /// game is in puts the cursor on its heading.
+    fn toggle(&mut self, o: usize) {
+        if let Some(i) = self.closed.iter().position(|&c| c == o) {
+            self.closed.remove(i);
+        } else {
+            self.closed.push(o);
+            if self.head.is_none() && self.game > 0 && self.origin(self.game - 1) == o {
+                self.head = Some(o);
+                self.right = false;
+            }
+        }
+        let mut s = crate::settings::get();
+        s.bank_closed = self.closed.iter().map(|&o| ORIGINS[o].to_string()).collect();
+        crate::settings::save(&s);
+    }
+
+    /// Screenshot test hook: close these sections without saving the choice.
+    pub fn test_close(&mut self, list: &str) {
+        self.closed = list.split(',').filter_map(|v| v.parse().ok()).collect();
+    }
+
+    /// A click on a section heading: select it and open or close it.
+    pub fn click_head(&mut self, o: usize) {
+        if self.menu.is_some() || self.confirm.is_some() {
+            return;
+        }
+        self.head = Some(o);
+        self.right = false;
+        self.toggle(o);
     }
 
     /// Where a game comes from: index into ORIGINS.
@@ -285,6 +349,7 @@ impl BankView {
             self.row = 0;
             self.scroll = 0.0;
         }
+        self.head = None;
         self.right = false;
     }
 
@@ -350,6 +415,10 @@ impl BankView {
                 Some(why) => self.toast = Some(format!("Can't: {why}")),
                 None => self.confirm = Some(m.sel),
             }
+            return true;
+        }
+        if let (false, Some(o)) = (self.right, self.head) {
+            self.toggle(o);
             return true;
         }
         if self.right {
@@ -419,6 +488,16 @@ impl BankView {
             return Action::Close;
         }
         let n_rows = self.rows().len();
+        if let (false, Some(o)) = (self.right, self.head) {
+            // On a heading: Left closes the section, Right opens it.
+            if left && !self.closed.contains(&o) || right && self.closed.contains(&o) {
+                self.toggle(o);
+                return Action::None;
+            }
+            if right {
+                return Action::None;
+            }
+        }
         if left {
             self.right = false;
         }
@@ -434,16 +513,22 @@ impl BankView {
             }
         } else {
             let old = self.game;
-            let pos = self.order.iter().position(|s| *s == Self::slot_of(self.game)).unwrap_or(0);
-            let step = |range: Box<dyn Iterator<Item = usize>>| range.filter_map(|i| Self::game_of(self.order[i])).next();
-            if up {
-                if let Some(g) = step(Box::new((0..pos).rev())) {
-                    self.game = g;
-                }
-            }
-            if down {
-                if let Some(g) = step(Box::new(pos + 1..self.order.len())) {
-                    self.game = g;
+            let shown = self.shown();
+            let pos = shown.iter().position(|s| *s == self.cursor()).unwrap_or(0);
+            let to = if up && pos > 0 {
+                Some(pos - 1)
+            } else if down && pos + 1 < shown.len() {
+                Some(pos + 1)
+            } else {
+                None
+            };
+            if let Some(t) = to {
+                match shown[t] {
+                    Slot::Head(o) => self.head = Some(o),
+                    s => {
+                        self.head = None;
+                        self.game = Self::game_of(s).unwrap_or(0);
+                    }
                 }
             }
             if old != self.game {
@@ -489,12 +574,26 @@ impl BankView {
         let col_w = (lw * 0.21).clamp(300.0, 400.0);
         let detail_w = (lw * 0.27).clamp(360.0, 480.0);
         // (slot, name, count, has Pokémon)
+        // A game whose section got closed some other way (a rescan): cursor to the heading.
+        if self.head.is_none() && self.game > 0 && self.game <= self.reports.len() {
+            let o = self.origin(self.game - 1);
+            if self.closed.contains(&o) {
+                self.head = Some(o);
+            }
+        }
+        if self.head.is_some_and(|o| !self.order.contains(&Slot::Head(o))) {
+            self.head = None;
+        }
         let entries: Vec<(Slot, String, String, bool)> = self
-            .order
-            .iter()
-            .map(|&s| match s {
+            .shown()
+            .into_iter()
+            .map(|s| match s {
                 Slot::All => (s, "All Pokémon".to_string(), format!("{total}"), total > 0),
-                Slot::Head(o) => (s, ORIGINS[o].to_uppercase(), String::new(), false),
+                Slot::Head(o) => {
+                    let open = !self.closed.contains(&o);
+                    let n = self.order.iter().filter(|g| matches!(g, Slot::Game(ri) if self.origin(*ri) == o)).count();
+                    (s, format!("{} {}", if open { "▾" } else { "▸" }, ORIGINS[o].to_uppercase()), if open { String::new() } else { n.to_string() }, false)
+                }
                 Slot::Game(ri) => {
                     let r = &self.reports[ri];
                     let right = if !r.mons.is_empty() {
@@ -509,7 +608,8 @@ impl BankView {
                 }
             })
             .collect();
-        let cur_pos = self.order.iter().position(|s| *s == Self::slot_of(self.game)).unwrap_or(0);
+        let cursor = self.cursor();
+        let cur_pos = entries.iter().position(|e| e.0 == cursor).unwrap_or(0);
         // The game list scrolls to keep the selected game on screen.
         let g_visible = ((1080.0f32 - top - 110.0) / 50.0).floor().max(1.0) as usize;
         let g_target = (cur_pos as f32 - g_visible as f32 / 2.0 + 1.0).clamp(0.0, entries.len().saturating_sub(g_visible) as f32);
@@ -520,12 +620,22 @@ impl BankView {
             if y < top - 50.0 || y > top + g_visible as f32 * 50.0 {
                 continue;
             }
-            if let Slot::Head(_) = slot {
-                gfx.text(name, 15.0, true, m, y + 16.0, crate::settings::with_alpha(th.accent, 255), Align::Left);
+            if let Slot::Head(o) = *slot {
+                let sel = self.head == Some(o);
+                if sel {
+                    let c = if self.right { rgba(52, 55, 64, 255) } else { rgba(255, 255, 255, 255) };
+                    gfx.pill(m - 18.0, y + 4.0, col_w, 34.0, c);
+                }
+                let c = if sel && !self.right { rgba(12, 14, 20, 255) } else { crate::settings::with_alpha(th.accent, 255) };
+                if y >= top - 1.0 && y + 44.0 <= top + g_visible as f32 * 50.0 {
+                    gfx.hit(m - 18.0, y + 4.0, col_w, 34.0, Hit::Item(4, o));
+                }
+                gfx.text(name, 15.0, true, m, y + 12.0, c, Align::Left);
+                gfx.text(count, 15.0, true, m + col_w - 44.0, y + 12.0, c, Align::Right);
                 continue;
             }
             let gv = Self::game_of(*slot).unwrap_or(0);
-            let sel = gv == self.game;
+            let sel = gv == self.game && self.head.is_none();
             if sel {
                 let c = if self.right { rgba(52, 55, 64, 255) } else { rgba(255, 255, 255, 255) };
                 gfx.pill(m - 18.0, y - 6.0, col_w, 44.0, c);
@@ -640,6 +750,9 @@ impl BankView {
             crate::hints(gfx, &[("A", "Choose"), ("B", "Close")], xbox);
         } else if self.right {
             crate::hints(gfx, &[("A", "Actions"), ("X", "Rescan"), ("Y", "Force rescan"), ("B", "Back")], xbox);
+        } else if let Some(o) = self.head {
+            let what = if self.closed.contains(&o) { "Open" } else { "Close" };
+            crate::hints(gfx, &[("A", what), ("X", "Rescan"), ("Y", "Force rescan"), ("B", "Back")], xbox);
         } else {
             crate::hints(gfx, &[("X", "Rescan"), ("Y", "Force rescan"), ("B", "Back")], xbox);
         }

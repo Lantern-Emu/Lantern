@@ -15,6 +15,9 @@ pub struct Settings {
     /// The route guide panel beside the game (H / right-stick click toggles it).
     #[serde(default = "d_true")]
     pub route_hud: bool,
+    /// Poké Bank game-list sections the player has closed ("Official games", …).
+    #[serde(default)]
+    pub bank_closed: Vec<String>,
 }
 
 fn d_true() -> bool {
@@ -30,7 +33,7 @@ fn d_ff() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true }
+        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new() }
     }
 }
 

@@ -2359,6 +2359,9 @@ fn run() -> Result<(), String> {
         if let Ok(spec) = std::env::var("LANTERN_SHOT_BANK") {
             // "game,row": which list entry and Pokémon row to show selected.
             let mut view = bank_ui::BankView::new(bank::scan(&app.lib), app.lib.clone());
+            if let Ok(c) = std::env::var("LANTERN_SHOT_BANK_CLOSED") {
+                view.test_close(&c);
+            }
             let mut it = spec.split(',').filter_map(|v| v.parse::<usize>().ok());
             let (g, r) = (it.next().unwrap_or(0), it.next().unwrap_or(0));
             for _ in 0..g { view.nav(false, true, false, false, false); }
@@ -2688,6 +2691,7 @@ fn run() -> Result<(), String> {
                 }
                 (Hit::Item(route_ui::LIST, i), Mode::Route(v)) => v.hover(i),
                 (Hit::Item(0, i), Mode::Bank(v)) => v.click_game(i),
+                (Hit::Item(4, o), Mode::Bank(v)) => v.click_head(o),
                 (Hit::Item(1, i), Mode::Bank(v)) => {
                     if v.click_row(i) {
                         extra.push(key(Keycode::Return, false));
