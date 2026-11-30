@@ -16,7 +16,7 @@ pub enum Hit {
     Key(sdl2::keyboard::Keycode),
     /// Library card (game index).
     Card(usize),
-    /// Entry in a list (list id, index): 0 bank games, 1 bank rows, 2 menus, 3 add-game rows, 4 settings rows / bank sections.
+    /// Entry in a list (list id, index): 0 bank games, 1 bank rows, 2 menus, 3 add-game rows, 4 settings rows / bank sections, 5 bank filter.
     Item(u8, usize),
 }
 

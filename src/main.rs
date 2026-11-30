@@ -2362,6 +2362,9 @@ fn run() -> Result<(), String> {
             if let Ok(c) = std::env::var("LANTERN_SHOT_BANK_CLOSED") {
                 view.test_close(&c);
             }
+            if let Ok(f) = std::env::var("LANTERN_SHOT_BANK_FILTER") {
+                view.test_filter(&f, std::env::var("LANTERN_SHOT_BANK_FILTER_OPEN").is_ok());
+            }
             let mut it = spec.split(',').filter_map(|v| v.parse::<usize>().ok());
             let (g, r) = (it.next().unwrap_or(0), it.next().unwrap_or(0));
             for _ in 0..g { view.nav(false, true, false, false, false); }
@@ -2692,6 +2695,7 @@ fn run() -> Result<(), String> {
                 (Hit::Item(route_ui::LIST, i), Mode::Route(v)) => v.hover(i),
                 (Hit::Item(0, i), Mode::Bank(v)) => v.click_game(i),
                 (Hit::Item(4, o), Mode::Bank(v)) => v.click_head(o),
+                (Hit::Item(5, i), Mode::Bank(v)) => v.click_filter(i),
                 (Hit::Item(1, i), Mode::Bank(v)) => {
                     if v.click_row(i) {
                         extra.push(key(Keycode::Return, false));
@@ -3030,6 +3034,11 @@ fn run() -> Result<(), String> {
                     }
                     if let Some(t) = view.toast.take() {
                         app.toast(t);
+                    }
+                    // View / V: the filter panel.
+                    if n == Some(Nav::Saves) {
+                        view.toggle_filter();
+                        continue;
                     }
                     let act = view.nav(
                         n == Some(Nav::Up),

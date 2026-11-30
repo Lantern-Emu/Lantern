@@ -18,6 +18,9 @@ pub struct Settings {
     /// Poké Bank game-list sections the player has closed ("Official games", …).
     #[serde(default)]
     pub bank_closed: Vec<String>,
+    /// Poké Bank filter: "official", "hack", "fan", "bank" (sources; none = all), "shiny", "no-eggs".
+    #[serde(default)]
+    pub bank_filter: Vec<String>,
 }
 
 fn d_true() -> bool {
@@ -33,7 +36,7 @@ fn d_ff() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new() }
+        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new() }
     }
 }
 
