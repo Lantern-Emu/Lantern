@@ -542,9 +542,15 @@ fn gen5_image(ncgr: &[u8], nclr: &[u8]) -> Option<RgbaImage> {
     let t = find_bytes(nclr, b"TTLP")?;
     let palette = nclr.get(t + 0x18..t + 0x18 + 32)?;
     let colors: Vec<Rgba<u8>> = (0..16).map(|i| bgr555(u16le(palette, i * 2), i != 0)).collect();
+    // Where each stored tile goes. The 96×96 pictures are kept as the hardware sprites
+    // that draw them: a 64×64 block, then 32×64 to its right, 64×32 below, and 32×32 in
+    // the corner, each row by row. Other sizes are plain rows of tiles.
+    let blocks: Vec<(usize, usize, usize, usize)> =
+        if (tw, th) == (12, 12) { vec![(0, 0, 8, 8), (8, 0, 4, 8), (0, 8, 8, 4), (8, 8, 4, 4)] } else { vec![(0, 0, tw, th)] };
+    let places: Vec<(usize, usize)> =
+        blocks.iter().flat_map(|&(x0, y0, bw, bh)| (0..bw * bh).map(move |i| ((x0 + i % bw) * 8, (y0 + i / bw) * 8))).collect();
     let mut img = RgbaImage::new((tw * 8) as u32, (th * 8) as u32);
-    for tile in 0..th * tw {
-        let (tx, ty) = (tile % tw * 8, tile / tw * 8);
+    for (tile, &(tx, ty)) in places.iter().enumerate() {
         for p in 0..64 {
             let b = data[tile * 32 + p / 2];
             let idx = if p % 2 == 0 { b & 15 } else { b >> 4 };
