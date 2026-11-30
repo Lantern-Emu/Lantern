@@ -2241,6 +2241,9 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     if args.iter().any(|a| a == "--setup") {
+        for p in firstrun::problems(&lib) {
+            println!("✗ {p}");
+        }
         for g in &lib.games {
             println!("{}\n   {}", g.title, auto::describe(g).join("\n   "));
             if profiles::supported(g) {
@@ -2366,6 +2369,11 @@ fn run() -> Result<(), String> {
         sel_card: (0.0, 0.0, 0.0, 0.0),
         lib,
     };
+    // Anything that stops games from starting (a missing core, no Wine): say so now
+    // rather than when a game is opened.
+    if let Some(first) = firstrun::problems(&app.lib).first() {
+        app.toast(first.clone());
+    }
     app.build_rows();
     // Start on the most recently played game.
     if let Some((i, _)) = app
