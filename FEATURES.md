@@ -33,7 +33,7 @@ Last updated: 2026-11-30
 | Controls for a single game | 🟡 | "Settings for" dropdown on the Controls screen; game changes override All games. Applied when the game starts |
 | Button hints use your controller's names (Circle, +, Home…) | ✅ | |
 | Windows packaging | 🟠 | Groundwork in (simaanc): built-in fonts, cross-platform folders and Trash, PC games run directly on Windows, SDL linked in for release builds. Still needs Windows builds of the emulator cores |
-| Updates from GitHub Releases | 🟡 | Manual only: Settings → Check for updates → Update now → Restart (never automatic). Signed updates, release builds only (`--features updater`; Linux as an AppImage). Release CI in `.github/workflows/release.yml`; needs the signing key set up (RELEASING.md) and hasn't run yet |
+| Updates | 🟡 | Manual only: Settings → Check for updates → Update now → Restart (never automatic); `lantern --check-update` / `lantern --update` from a terminal. Copies built from a git checkout update from it (fetch main, fast-forward, rebuild, swap the binary; works with the private repo). Release builds update from signed GitHub Releases (`--features updater`; Linux as an AppImage); release CI in `.github/workflows/release.yml` needs the signing key (RELEASING.md) and hasn't run yet |
 
 ## Route guide and in-game panel
 

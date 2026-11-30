@@ -1,9 +1,16 @@
-//! Self-updates from GitHub Releases (Windows installer, macOS .app, Linux AppImage).
+//! Self-updates, two ways:
+//!
+//! - Release builds (Windows installer, macOS .app, Linux AppImage) update from GitHub
+//!   Releases. See below.
+//! - Copies built from a git checkout (`cargo build --release`, then the binary copied
+//!   somewhere like ~/.local/bin) update from the checkout instead: fetch `origin/main`,
+//!   fast-forward, rebuild, and put the new binary where the running one is. This works
+//!   with a private repo, since it uses git's own login.
 //!
 //! Never automatic: nothing is checked, downloaded or installed until the player
 //! presses the button in Settings (check, then "Update now", then restart).
 //!
-//! Only release builds made by CI have it: they're compiled with `--features updater`
+//! Only release builds made by CI have the release updater: they're compiled with `--features updater`
 //! and the public half of the update-signing key in `LANTERN_UPDATE_PUBKEY`. Lantern
 //! downloads `latest.json` from the newest release, and installs an update only if
 //! its signature matches that key. The work runs on a background thread.
@@ -50,9 +57,14 @@ fn set(s: State) {
     }
 }
 
-/// Can this copy of Lantern update itself? Not for builds without the updater (from
-/// source, distro packages, Flatpak), and on Linux only when running as an AppImage.
+/// Can this copy of Lantern update itself? Release builds with the updater (on Linux
+/// only as an AppImage), or a copy built from a git checkout that's still there.
 pub fn supported() -> bool {
+    release_supported() || source::supported()
+}
+
+/// Updates from GitHub Releases rather than from the source checkout.
+fn release_supported() -> bool {
     cfg!(feature = "updater")
         && !pubkey().is_empty()
         && (!cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some())
@@ -60,10 +72,10 @@ pub fn supported() -> bool {
 
 /// Why `supported()` is false, for Settings.
 pub fn unsupported_reason() -> &'static str {
-    if !cfg!(feature = "updater") || pubkey().is_empty() {
-        "This copy of Lantern was built without the updater (from source, or by a package manager that updates it for you)."
-    } else {
+    if cfg!(feature = "updater") && !pubkey().is_empty() {
         "Lantern updates itself only when it runs as the Lantern AppImage."
+    } else {
+        "This copy of Lantern was built without the updater, and the source it was built from isn't here any more."
     }
 }
 
@@ -74,7 +86,7 @@ fn pubkey() -> &'static str {
 /// Badge text for the library's top bar.
 pub fn badge() -> Option<String> {
     match state() {
-        State::Available(v) => Some(format!("Update {v} available")),
+        State::Available(_) => Some("Update available".into()),
         State::Installed(_) => Some("Restart to update".into()),
         _ => None,
     }
@@ -86,7 +98,29 @@ pub fn check() {
         return;
     }
     set(State::Checking);
-    std::thread::spawn(|| set(check_now()));
+    std::thread::spawn(|| set(if release_supported() { check_now() } else { source::check() }));
+}
+
+/// `lantern --check-update` (and `--update`, which also installs): works right away
+/// and says what happened.
+pub fn check_blocking(install: bool) -> String {
+    if !supported() {
+        return unsupported_reason().into();
+    }
+    match if release_supported() { check_now() } else { source::check() } {
+        State::UpToDate => format!("Lantern {} is up to date", version()),
+        State::Available(v) if install => {
+            println!("Updating ({v})…");
+            match if release_supported() { install_now(v) } else { source::install(v) } {
+                State::Installed(v) => format!("Updated ({v}); start Lantern again to use it"),
+                State::Failed(e) => format!("Update failed: {e}"),
+                _ => "Update did nothing".into(),
+            }
+        }
+        State::Available(v) => format!("Update available ({v})"),
+        State::Failed(e) => format!("Update check failed: {e}"),
+        _ => "Update check did nothing".into(),
+    }
 }
 
 #[cfg(feature = "updater")]
@@ -135,7 +169,7 @@ fn check_now() -> State {
 pub fn install() {
     let State::Available(v) = state() else { return };
     set(State::Installing(v.clone()));
-    std::thread::spawn(move || set(install_now(v)));
+    std::thread::spawn(move || set(if release_supported() { install_now(v) } else { source::install(v) }));
 }
 
 #[cfg(feature = "updater")]
@@ -162,8 +196,151 @@ pub fn restart() -> Result<(), String> {
     let exe = std::env::var_os("APPIMAGE")
         .map(std::path::PathBuf::from)
         .map(Ok)
-        .unwrap_or_else(std::env::current_exe)
+        .unwrap_or_else(source::running_exe)
         .map_err(|e| e.to_string())?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     std::process::Command::new(exe).args(args).spawn().map(|_| ()).map_err(|e| format!("couldn't start the new version: {e}"))
+}
+
+/// Updating a copy built from a git checkout: the checkout is where Cargo.toml was at
+/// build time, and the binary remembers the commit it was built from (build.rs).
+mod source {
+    use super::State;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    const BUILT: &str = env!("LANTERN_GIT_COMMIT");
+    const BRANCH: &str = "main";
+
+    fn repo() -> &'static Path {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+    }
+
+    /// Unix only: elsewhere a running program can't be replaced in place.
+    pub fn supported() -> bool {
+        cfg!(unix) && !BUILT.is_empty() && repo().join(".git").exists() && repo().join("Cargo.toml").exists()
+    }
+
+    /// The running binary's path. On Linux, once it has been replaced, the kernel's
+    /// name for it gains " (deleted)", which isn't part of the real path.
+    pub fn running_exe() -> std::io::Result<PathBuf> {
+        let p = std::env::current_exe()?;
+        let s = p.to_string_lossy();
+        Ok(match s.strip_suffix(" (deleted)") {
+            Some(t) => PathBuf::from(t),
+            None => p,
+        })
+    }
+
+    /// Runs git in the checkout; stdout trimmed, or the error's last line.
+    fn git(args: &[&str]) -> Result<String, String> {
+        let o = Command::new("git")
+            .arg("-C")
+            .arg(repo())
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .map_err(|e| format!("couldn't run git: {e}"))?;
+        if o.status.success() {
+            Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+        } else {
+            Err(last_line(&o.stderr).unwrap_or_else(|| format!("git {} failed", args.join(" "))))
+        }
+    }
+
+    fn is_ancestor(a: &str, b: &str) -> bool {
+        git(&["merge-base", "--is-ancestor", a, b]).is_ok()
+    }
+
+    fn last_line(b: &[u8]) -> Option<String> {
+        String::from_utf8_lossy(b).lines().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_string())
+    }
+
+    fn remote() -> String {
+        format!("origin/{BRANCH}")
+    }
+
+    /// Asks GitHub for the branch, and says whether it has commits this binary lacks.
+    pub fn check() -> State {
+        if let Err(e) = git(&["fetch", "-q", "origin", BRANCH]) {
+            return State::Failed(format!("couldn't reach GitHub: {e}"));
+        }
+        let new = match git(&["rev-parse", &remote()]) {
+            Ok(c) => c,
+            Err(e) => return State::Failed(e),
+        };
+        if new == BUILT || is_ancestor(&new, BUILT) {
+            return State::UpToDate;
+        }
+        if !is_ancestor(BUILT, &new) {
+            // The build has commits GitHub hasn't got; the checkout may still fast-forward.
+            let head = git(&["rev-parse", "HEAD"]).unwrap_or_default();
+            if !is_ancestor(&head, &new) {
+                return State::Failed("this copy and GitHub have both changed; pull and merge by hand".into());
+            }
+        }
+        let n = git(&["rev-list", "--count", &format!("{BUILT}..{new}")]).unwrap_or_default();
+        State::Available(match n.as_str() {
+            "1" => "1 change".into(),
+            "" => "new changes".into(),
+            n => format!("{n} changes"),
+        })
+    }
+
+    /// Fast-forwards the checkout, rebuilds, and puts the new binary in place of the
+    /// running one (atomically: the old one keeps running until the restart).
+    pub fn install(v: String) -> State {
+        match install_inner() {
+            Ok(()) => State::Installed(v),
+            Err(e) => State::Failed(e),
+        }
+    }
+
+    fn install_inner() -> Result<(), String> {
+        let head = git(&["rev-parse", "HEAD"])?;
+        let new = git(&["rev-parse", &remote()])?;
+        if head != new && is_ancestor(&head, &new) {
+            if git(&["rev-parse", "--abbrev-ref", "HEAD"])? != BRANCH {
+                return Err(format!("the Lantern source isn't on the {BRANCH} branch"));
+            }
+            if !git(&["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
+                return Err("the Lantern source has uncommitted edits; commit or stash them first".into());
+            }
+            git(&["merge", "-q", "--ff-only", &remote()])?;
+        }
+        let out = Command::new(cargo())
+            .args(["build", "--release", "--quiet"])
+            .current_dir(repo())
+            .output()
+            .map_err(|e| format!("couldn't run cargo: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("the new version didn't build: {}", last_line(&out.stderr).unwrap_or_default()));
+        }
+        let built = repo().join("target/release/lantern");
+        let dest = running_exe().map_err(|e| e.to_string())?;
+        if same_file(&built, &dest) {
+            return Ok(()); // running straight from target/release: the build replaced it
+        }
+        let tmp = dest.with_extension("new");
+        std::fs::copy(&built, &tmp).map_err(|e| format!("couldn't copy the new version: {e}"))?;
+        std::fs::rename(&tmp, &dest).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("couldn't install the new version: {e}")
+        })
+    }
+
+    fn same_file(a: &Path, b: &Path) -> bool {
+        matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
+    }
+
+    /// cargo, even when Lantern was started from a menu without ~/.cargo/bin on PATH.
+    fn cargo() -> PathBuf {
+        let in_path = std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).any(|d| d.join("cargo").is_file()))
+            .unwrap_or(false);
+        match dirs::home_dir().map(|h| h.join(".cargo/bin/cargo")) {
+            Some(c) if !in_path && c.is_file() => c,
+            _ => PathBuf::from("cargo"),
+        }
+    }
 }
