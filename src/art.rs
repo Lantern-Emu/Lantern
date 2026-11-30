@@ -118,14 +118,36 @@ fn tgdb_platform(system: &str) -> Option<u32> {
     })
 }
 
+/// A library title as TheGamesDB would list it: without the release tag fan games and
+/// hacks carry in their file names ("monomyth v1 2" → "monomyth", "Pokémon Blaze Black
+/// (Full v3.1)" → "Pokémon Blaze Black", "Axon Beta 3.07" → "Axon"). A plain number
+/// that's part of the name stays ("Pokémon Black 2").
+fn tgdb_name(title: &str) -> String {
+    let words: Vec<&str> = title.split_whitespace().collect();
+    let is_tag = |w: &str| {
+        let l = w.to_lowercase();
+        let l = l.trim_start_matches(['(', '[']);
+        l.starts_with('v') && l[1..].chars().next().is_some_and(|c| c.is_ascii_digit())
+            || ["beta", "alpha", "demo", "full", "eng", "english", "patched"].contains(&l.trim_end_matches([')', ']']))
+            || w.starts_with('(')
+            || w.starts_with('[')
+            || l.contains('.') && l.chars().any(|c| c.is_ascii_digit())
+    };
+    let cut = words.iter().position(|w| is_tag(w)).unwrap_or(words.len()).max(1);
+    words[..cut].join(" ")
+}
+
 /// The games in a TheGamesDB search result whose title is this one, ignoring accents,
 /// punctuation and the word "Version" ("Pokémon FireRed" is "Pokémon FireRed Version").
 /// Nothing looser: searches return many ROM hacks with similar names ("Pokemon Platinum
 /// Fusion"), and a wrong cover is worse than none. A game can be listed more than once
 /// (separate releases); all of them are returned, in the order TheGamesDB gives.
 fn tgdb_pick(v: &serde_json::Value, title: &str) -> Vec<(u64, String)> {
-    let core = |s: &str| norm(s).replace("version", "");
-    let want = core(title);
+    let core = |s: &str| {
+        let n = norm(s).replace("version", "");
+        n.strip_prefix("pokemon").map(String::from).unwrap_or(n)
+    };
+    let want = core(&tgdb_name(title));
     v["data"]["games"]
         .as_array()
         .map(|a| {
@@ -170,8 +192,9 @@ impl Tgdb {
         let Some(platform) = tgdb_platform(system) else { return Ok(None) };
         // TheGamesDB's search is literal: "Pokémon Black 2" only finds "Pokémon Black
         // Version 2" when asked that way, so a title ending in a number gets a second try.
-        let mut asks = vec![title.to_string()];
-        if let Some((head, last)) = title.rsplit_once(' ') {
+        let name = tgdb_name(title);
+        let mut asks = vec![name.clone()];
+        if let Some((head, last)) = name.rsplit_once(' ') {
             if last.chars().all(|c| c.is_ascii_digit()) && !head.to_lowercase().ends_with("version") {
                 asks.push(format!("{head} Version {last}"));
             }
@@ -544,6 +567,15 @@ mod tests {
         assert_eq!(tgdb_pick(&search, "Pokémon Platinum").iter().map(|g| g.0).collect::<Vec<_>>(), vec![14, 15]);
         assert!(tgdb_pick(&search, "Pokémon Emerald").is_empty());
 
+        // Release tags come off; a leading "Pokémon" is optional on either side.
+        assert_eq!(tgdb_name("monomyth v1 2"), "monomyth");
+        assert_eq!(tgdb_name("Pokémon Blaze Black (Full v3.1)"), "Pokémon Blaze Black");
+        assert_eq!(tgdb_name("Axon Beta 3.07"), "Axon");
+        assert_eq!(tgdb_name("Pokémon Black 2"), "Pokémon Black 2");
+        assert_eq!(tgdb_name("Pokémon Unbound"), "Pokémon Unbound");
+        let mono = serde_json::json!({"data": {"games": [{"id": 144407, "game_title": "Pokémon Monomyth"}]}});
+        assert_eq!(tgdb_pick(&mono, "monomyth v1 2").len(), 1);
+
         let images = serde_json::json!({"code": 200, "data": {
             "base_url": {"original": "https://cdn.example/original/"},
             "images": {"12": [
@@ -573,6 +605,8 @@ mod tests {
             ("Pokémon X", "3ds"),
             ("Pokémon Ultra Sun", "3ds"),
             ("Pokémon Unbound", "gba"),
+            ("monomyth v1 2", "gba"),
+            ("Pokémon Blaze Black", "nds"),
         ] {
             match t.find(title, system) {
                 Ok(Some((id, name, (c, h, l)))) => println!("{title}: #{id} {name} cover={} hero={} logo={}", c.is_some(), h.is_some(), l.is_some()),
