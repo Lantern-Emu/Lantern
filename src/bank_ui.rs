@@ -166,6 +166,8 @@ pub struct BankView {
     filter_cols: usize,
     /// Search text (species or nickname); typing = the search box has the keyboard.
     query: String,
+    /// Renaming this Pokémon (report, mon): the typing box holds its new name.
+    renaming: Option<(usize, usize, String)>,
     pub typing: bool,
     /// Sprites loaded for the detail panel (None = the file couldn't be read).
     sprite_tex: std::collections::HashMap<std::path::PathBuf, Option<sdl2::render::Texture>>,
@@ -173,7 +175,7 @@ pub struct BankView {
 
 impl BankView {
     pub fn new(reports: Vec<GameReport>, lib: Library) -> Self {
-        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, query: String::new(), typing: false, sprite_tex: Default::default() };
+        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, query: String::new(), renaming: None, typing: false, sprite_tex: Default::default() };
         crate::sprites::warm(&v.lib, &v.reports);
         let saved = crate::settings::get().bank_closed;
         v.closed = (0..ORIGINS.len()).filter(|&o| saved.iter().any(|s| s == ORIGINS[o])).collect();
@@ -269,6 +271,32 @@ impl BankView {
     pub fn text_event(&mut self, ev: &sdl2::event::Event) -> bool {
         use sdl2::event::Event;
         use sdl2::keyboard::Keycode;
+        if let Some((ri, mi, name)) = &mut self.renaming {
+            match ev {
+                Event::TextInput { text, .. } => name.push_str(text),
+                Event::KeyDown { keycode: Some(Keycode::Backspace), .. } => {
+                    name.pop();
+                }
+                Event::KeyDown { keycode: Some(Keycode::Return | Keycode::KpEnter), .. } => {
+                    let (ri, mi, name) = (*ri, *mi, name.clone());
+                    self.renaming = None;
+                    self.typing = false;
+                    self.toast = Some(match ops::rename(&self.reports, ri, mi, &name) {
+                        Ok(m) => m,
+                        Err(e) => format!("Not renamed: {e}"),
+                    });
+                    self.reports = crate::bank::scan_with(&self.lib, true).0;
+                    self.sort_games();
+                }
+                Event::KeyDown { keycode: Some(Keycode::Escape), .. } => {
+                    self.renaming = None;
+                    self.typing = false;
+                }
+                Event::KeyDown { .. } => {}
+                _ => return false,
+            }
+            return true;
+        }
         match ev {
             Event::TextInput { text, .. } => self.query.push_str(text),
             Event::KeyDown { keycode: Some(Keycode::Backspace), .. } => {
@@ -638,6 +666,11 @@ impl BankView {
         items.extend(group("Copy to a game…".into(), copies, "none fit"));
         items.extend(group("Move to a game…".into(), moves, "none fit"));
         items.extend(rest);
+        items.push(Entry {
+            plan: Plan { label: "Rename…".into(), op: Op::Rename, blocked: ops::rename_blocked(&self.reports, ri, mi), confirm: String::new() },
+            sub: None,
+            tag: String::new(),
+        });
         let sel = items.iter().position(|e| e.plan.blocked.is_none()).unwrap_or(0);
         Menu { items, sel, parent: None, heading: None }
     }
@@ -772,9 +805,19 @@ impl BankView {
                 self.menu_scroll = 0.0;
                 return true;
             }
-            match &e.plan.blocked {
-                Some(why) => self.toast = Some(format!("Can't: {why}")),
-                None => self.confirm = Some(m.sel),
+            match (&e.plan.blocked, &e.plan.op) {
+                (Some(why), _) => self.toast = Some(format!("Can't: {why}")),
+                // Rename: close the menu and type the new name.
+                (None, Op::Rename) => {
+                    let rows = self.rows();
+                    if let Some(&(ri, mi)) = rows.get(self.row) {
+                        let m = &self.reports[ri].mons[mi];
+                        self.renaming = Some((ri, mi, m.nickname.clone().unwrap_or_default()));
+                        self.menu = None;
+                        self.typing = true;
+                    }
+                }
+                (None, _) => self.confirm = Some(m.sel),
             }
             return true;
         }
@@ -970,7 +1013,11 @@ impl BankView {
             WHITE,
             Align::Left,
         );
-        if self.typing || !self.query.is_empty() {
+        if let Some((ri, mi, name)) = &self.renaming {
+            let m = &self.reports[*ri].mons[*mi];
+            let t = format!("New name for {}: {name}▏", m.nickname.clone().unwrap_or_else(|| m.species.clone()));
+            gfx.text(&t, 20.0, true, 100.0, 140.0, WHITE, Align::Left);
+        } else if self.typing || !self.query.is_empty() {
             // The search box; a click on it types again.
             let caret = if self.typing { "▏" } else { "" };
             let t = format!("Search: {}{caret}", self.query);
@@ -1185,7 +1232,9 @@ impl BankView {
         if self.menu.is_some() {
             self.draw_menu(gfx, lw, dt);
         }
-        if self.typing {
+        if self.renaming.is_some() {
+            crate::hints(gfx, &[("Enter", "Save name"), ("Esc", "Cancel")], xbox);
+        } else if self.typing {
             crate::hints(gfx, &[("Enter", "Done"), ("Esc", "Clear")], xbox);
         } else if let Some(sel) = self.filter_sel {
             self.draw_filter(gfx, lw, sel, dt);
