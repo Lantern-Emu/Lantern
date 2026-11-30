@@ -35,7 +35,7 @@ pub struct SettingsView {
 }
 
 /// Row index of the updates button.
-const UPDATES: usize = 6;
+const UPDATES: usize = 7;
 
 fn key_path() -> std::path::PathBuf {
     config_dir().join("steamgriddb-key.txt")
@@ -110,6 +110,11 @@ impl SettingsView {
                 desc: "The panel beside the game: where you are, your party, and every wild Pokémon that can appear there. Its hotkey (H / right-stick click) shows / hides it while playing.",
             },
             Item {
+                label: "Poké Bank pictures",
+                value: Some(if s.pokesprite_first { "PokéSprite icons first".into() } else { "From your games first".into() }),
+                desc: "Which picture the Poké Bank shows when there's more than one: the sprite read from the Pokémon's own game, or the PokéSprite box icon (if you've imported your PokéSprite zip). Whichever isn't there, the other is used.",
+            },
+            Item {
                 label: "SteamGridDB key",
                 value: Some(if has_key() { "Added ✓".into() } else { "Not added".into() }),
                 desc: "Optional. With a free key from steamgriddb.com (Preferences → API), Add Game's online search also finds covers, backgrounds and logos for fan games and ROM hacks. Stored only on this computer.",
@@ -145,7 +150,8 @@ impl SettingsView {
             ),
             3 => (vec!["Side by side".into(), "Stacked".into()], (lib.ds_screens == "stacked") as usize),
             4 => (vec!["Shown".into(), "Hidden".into()], (!s.route_hud) as usize),
-            5 => (vec!["Paste key from clipboard".into(), "Type the key".into(), "Remove key".into()], 0),
+            5 => (vec!["From your games first".into(), "PokéSprite icons first".into()], s.pokesprite_first as usize),
+            6 => (vec!["Paste key from clipboard".into(), "Type the key".into(), "Remove key".into()], 0),
             _ => return None,
         })
     }
@@ -177,7 +183,11 @@ impl SettingsView {
                 s.route_hud = k == 0;
                 settings::save(&s);
             }
-            5 => match k {
+            5 => {
+                s.pokesprite_first = k == 1;
+                settings::save(&s);
+            }
+            6 => match k {
                 0 => self.want_paste = true,
                 1 => {
                     self.typing = true;

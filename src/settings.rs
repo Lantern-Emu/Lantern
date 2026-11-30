@@ -24,6 +24,10 @@ pub struct Settings {
     /// Which dropdowns of the Poké Bank filter panel are open.
     #[serde(default)]
     pub bank_filter_open: Vec<String>,
+    /// Poké Bank pictures: true = the player's imported PokéSprite icons come before
+    /// the sprites read from their games.
+    #[serde(default)]
+    pub pokesprite_first: bool,
 }
 
 fn d_true() -> bool {
@@ -39,7 +43,7 @@ fn d_ff() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new() }
+        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), pokesprite_first: false }
     }
 }
 
