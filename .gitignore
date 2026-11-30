@@ -1,5 +1,5 @@
 # Build output
-/lantern/target/
+/target/
 **/*.rs.bk
 
 # Local-only files

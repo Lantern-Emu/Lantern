@@ -1,10 +1,12 @@
 //! Self-updates from GitHub Releases (Windows installer, macOS .app, Linux AppImage).
 //!
+//! Never automatic: nothing is checked, downloaded or installed until the player
+//! presses the button in Settings (check, then "Update now", then restart).
+//!
 //! Only release builds made by CI have it: they're compiled with `--features updater`
 //! and the public half of the update-signing key in `LANTERN_UPDATE_PUBKEY`. Lantern
 //! downloads `latest.json` from the newest release, and installs an update only if
-//! its signature matches that key. Everything runs on a background thread; the
-//! library shows a badge and Settings → Updates installs it.
+//! its signature matches that key. The work runs on a background thread.
 
 use std::sync::Mutex;
 
@@ -13,6 +15,7 @@ use std::sync::Mutex;
 const ENDPOINT: &str = "https://github.com/magicdongson/lantern/releases/latest/download/latest.json";
 
 #[derive(Clone, PartialEq)]
+#[cfg_attr(not(feature = "updater"), allow(dead_code))]
 pub enum State {
     /// Not checked yet (or checks are off).
     Idle,
@@ -39,6 +42,9 @@ pub fn state() -> State {
 }
 
 fn set(s: State) {
+    if let State::Failed(e) = &s {
+        eprintln!("lantern: update failed: {e}");
+    }
     if let Ok(mut g) = STATE.lock() {
         *g = s;
     }
