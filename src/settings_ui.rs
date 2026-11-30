@@ -28,6 +28,8 @@ pub struct SettingsView {
     typed: String,
     /// The app should read the clipboard and call `paste`.
     pub want_paste: bool,
+    /// Which service the key being pasted or typed is for.
+    key_for: Svc,
     pub toast: Option<String>,
     /// library.toml changed (button layout / DS screens): the app reloads it.
     pub reload: bool,
@@ -35,14 +37,33 @@ pub struct SettingsView {
 }
 
 /// Row index of the updates button.
-const UPDATES: usize = 7;
+const UPDATES: usize = 8;
 
-fn key_path() -> std::path::PathBuf {
-    config_dir().join("steamgriddb-key.txt")
+/// Artwork services whose API key Settings stores.
+#[derive(Clone, Copy, PartialEq)]
+enum Svc {
+    SteamGridDb,
+    TheGamesDb,
 }
 
-fn has_key() -> bool {
-    std::fs::read_to_string(key_path()).map(|k| k.trim().len() >= 16).unwrap_or(false)
+impl Svc {
+    fn name(self) -> &'static str {
+        match self {
+            Svc::SteamGridDb => "SteamGridDB",
+            Svc::TheGamesDb => "TheGamesDB",
+        }
+    }
+}
+
+fn key_path(svc: Svc) -> std::path::PathBuf {
+    config_dir().join(match svc {
+        Svc::SteamGridDb => "steamgriddb-key.txt",
+        Svc::TheGamesDb => "thegamesdb-key.txt",
+    })
+}
+
+fn has_key(svc: Svc) -> bool {
+    std::fs::read_to_string(key_path(svc)).map(|k| k.trim().len() >= 16).unwrap_or(false)
 }
 
 /// Replaces `key = ...` in library.toml (adds it at the top if missing).
@@ -77,7 +98,7 @@ struct Item {
 
 impl SettingsView {
     pub fn new() -> Self {
-        SettingsView { sel: 0, typing: false, typed: String::new(), want_paste: false, toast: None, reload: false, popup: None }
+        SettingsView { sel: 0, typing: false, typed: String::new(), want_paste: false, key_for: Svc::SteamGridDb, toast: None, reload: false, popup: None }
     }
 
     fn items(&self, lib: &Library) -> Vec<Item> {
@@ -116,8 +137,13 @@ impl SettingsView {
             },
             Item {
                 label: "SteamGridDB key",
-                value: Some(if has_key() { "Added ✓".into() } else { "Not added".into() }),
+                value: Some(if has_key(Svc::SteamGridDb) { "Added ✓".into() } else { "Not added".into() }),
                 desc: "Optional. With a free key from steamgriddb.com (Preferences → API), Add Game's online search also finds covers, backgrounds and logos for fan games and ROM hacks. Stored only on this computer.",
+            },
+            Item {
+                label: "TheGamesDB key",
+                value: Some(if has_key(Svc::TheGamesDb) { "Added ✓".into() } else { "Not added".into() }),
+                desc: "Optional. With a free API key from TheGamesDB (request one at thegamesdb.net), Add Game's online search and Fetch Art also find box art, backgrounds and logos for console games. Stored only on this computer.",
             },
             Item {
                 label: update_label(),
@@ -151,7 +177,7 @@ impl SettingsView {
             3 => (vec!["Side by side".into(), "Stacked".into()], (lib.ds_screens == "stacked") as usize),
             4 => (vec!["Shown".into(), "Hidden".into()], (!s.route_hud) as usize),
             5 => (vec!["From your games first".into(), "PokéSprite icons first".into()], s.pokesprite_first as usize),
-            6 => (vec!["Paste key from clipboard".into(), "Type the key".into(), "Remove key".into()], 0),
+            6 | 7 => (vec!["Paste key from clipboard".into(), "Type the key".into(), "Remove key".into()], 0),
             _ => return None,
         })
     }
@@ -187,17 +213,20 @@ impl SettingsView {
                 s.pokesprite_first = k == 1;
                 settings::save(&s);
             }
-            6 => match k {
-                0 => self.want_paste = true,
-                1 => {
-                    self.typing = true;
-                    self.typed.clear();
+            6 | 7 => {
+                self.key_for = if row == 6 { Svc::SteamGridDb } else { Svc::TheGamesDb };
+                match k {
+                    0 => self.want_paste = true,
+                    1 => {
+                        self.typing = true;
+                        self.typed.clear();
+                    }
+                    _ => {
+                        let _ = std::fs::remove_file(key_path(self.key_for));
+                        self.toast = Some(format!("{} key removed", self.key_for.name()));
+                    }
                 }
-                _ => {
-                    let _ = std::fs::remove_file(key_path());
-                    self.toast = Some("SteamGridDB key removed".into());
-                }
-            },
+            }
             _ => {}
         }
     }
@@ -222,12 +251,13 @@ impl SettingsView {
 
     fn store_key(&mut self, k: &str) {
         let k = k.trim();
+        let name = self.key_for.name();
         if k.len() < 16 || !k.chars().all(|c| c.is_ascii_alphanumeric()) {
-            self.toast = Some("That doesn't look like a SteamGridDB key (it's a long string of letters and numbers)".into());
+            self.toast = Some(format!("That doesn't look like a {name} key (it's a long string of letters and numbers)"));
             return;
         }
-        match write_atomic(&key_path(), k.as_bytes()) {
-            Ok(_) => self.toast = Some("SteamGridDB key saved".into()),
+        match write_atomic(&key_path(self.key_for), k.as_bytes()) {
+            Ok(_) => self.toast = Some(format!("{name} key saved")),
             Err(e) => self.toast = Some(format!("Couldn't save the key: {e}")),
         }
     }

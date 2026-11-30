@@ -3,7 +3,10 @@
 //! Sources, in order:
 //!  1. SteamGridDB (needs a free API key in STEAMGRIDDB_API_KEY or
 //!     ~/.config/lantern/steamgriddb-key.txt) — covers, heroes and logos, including fan games.
-//!  2. libretro-thumbnails on GitHub (no key) — box art for official ROMs, matched by
+//!  2. TheGamesDB (needs a free API key in THEGAMESDB_API_KEY or
+//!     ~/.config/lantern/thegamesdb-key.txt) — box art, fan art and clear logos for
+//!     console games (not fan games), searched by title on the game's console.
+//!  3. libretro-thumbnails on GitHub (no key) — box art for official ROMs, matched by
 //!     the ROM's No-Intro file name.
 //!
 //! Downloads go to <art_dir>/<game folder>/ and the chosen paths to
@@ -95,6 +98,106 @@ fn save_image(url: &str, dir: &Path, stem: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+fn key_from(env: &str, file: &str) -> Option<String> {
+    std::env::var(env)
+        .ok()
+        .or_else(|| std::fs::read_to_string(config_dir().join(file)).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|k| !k.is_empty())
+}
+
+/// TheGamesDB's platform id for a Lantern system (None: not a console it lists).
+fn tgdb_platform(system: &str) -> Option<u32> {
+    Some(match system {
+        "gb" => 4,
+        "gbc" => 41,
+        "gba" => 5,
+        "nds" => 8,
+        "3ds" => 4912,
+        _ => return None,
+    })
+}
+
+/// The best-matching game in a TheGamesDB search result: the same title, or the one
+/// that has every word of the title with the fewest other letters ("Pokémon FireRed"
+/// finds "Pokémon FireRed Version", not "Pokémon FireRed Version (Demo)").
+fn tgdb_pick(v: &serde_json::Value, title: &str) -> Option<(u64, String)> {
+    let want = norm(title);
+    let words: Vec<String> = title.split(|c: char| !c.is_alphanumeric()).map(norm).filter(|w| !w.is_empty()).collect();
+    let games = v["data"]["games"].as_array()?;
+    let mut best: Option<(usize, u64, String)> = None;
+    for g in games {
+        let (Some(id), Some(name)) = (g["id"].as_u64(), g["game_title"].as_str()) else { continue };
+        let n = norm(name);
+        let low = name.to_lowercase();
+        if ["demo", "kiosk", "beta", "prototype"].iter().any(|b| low.contains(b)) {
+            continue;
+        }
+        let extra = if n == want {
+            0
+        } else if words.iter().all(|w| n.contains(w.as_str())) {
+            n.len() - words.iter().map(String::len).sum::<usize>().min(n.len()) + 1
+        } else {
+            continue;
+        };
+        if best.as_ref().map(|b| extra < b.0).unwrap_or(true) {
+            best = Some((extra, id, name.to_string()));
+        }
+    }
+    best.map(|b| (b.1, b.2))
+}
+
+/// (front box art, fan art, clear logo) URLs from TheGamesDB's image list for a game.
+fn tgdb_images(v: &serde_json::Value, id: u64) -> (Option<String>, Option<String>, Option<String>) {
+    let base = v["data"]["base_url"]["original"].as_str().unwrap_or("https://cdn.thegamesdb.net/images/original/");
+    let list = v["data"]["images"][id.to_string()].as_array().cloned().unwrap_or_default();
+    let find = |kind: &str, side: Option<&str>| {
+        list.iter()
+            .find(|i| i["type"].as_str() == Some(kind) && side.is_none_or(|s| i["side"].as_str() == Some(s)))
+            .and_then(|i| i["filename"].as_str())
+            .map(|f| format!("{base}{f}"))
+    };
+    (find("boxart", Some("front")), find("fanart", None), find("clearlogo", None))
+}
+
+struct Tgdb {
+    key: String,
+}
+
+impl Tgdb {
+    fn get() -> Option<Tgdb> {
+        key_from("THEGAMESDB_API_KEY", "thegamesdb-key.txt").map(|key| Tgdb { key })
+    }
+
+    fn json(&self, url: &str) -> Result<serde_json::Value, String> {
+        let b = get_bytes(url, None)?;
+        serde_json::from_slice(&b).map_err(|e| e.to_string())
+    }
+
+    /// The game on TheGamesDB for this title and Lantern system.
+    fn find(&self, title: &str, system: &str) -> Result<Option<(u64, String)>, String> {
+        let Some(platform) = tgdb_platform(system) else { return Ok(None) };
+        let v = self.json(&format!(
+            "https://api.thegamesdb.net/v1/Games/ByGameName?apikey={}&name={}&filter%5Bplatform%5D={platform}",
+            pct(&self.key),
+            pct(title)
+        ))?;
+        if let Some(e) = v["status"].as_str().filter(|_| v["code"].as_u64() != Some(200)) {
+            return Err(e.to_string());
+        }
+        Ok(tgdb_pick(&v, title))
+    }
+
+    fn images(&self, id: u64) -> (Option<String>, Option<String>, Option<String>) {
+        self.json(&format!(
+            "https://api.thegamesdb.net/v1/Games/Images?apikey={}&games_id={id}&filter%5Btype%5D=boxart%2Cfanart%2Cclearlogo",
+            pct(&self.key)
+        ))
+        .map(|v| tgdb_images(&v, id))
+        .unwrap_or_default()
+    }
+}
+
 /// Online artwork for one game as candidates the user chooses from (nothing is saved here).
 /// Only PNG/APNG/JPEG files are returned. Call only after the user agreed to go online.
 pub fn online_candidates(g: &Game) -> Vec<crate::addgame::ArtCand> {
@@ -122,6 +225,16 @@ pub fn online_candidates(g: &Game) -> Vec<crate::addgame::ArtCand> {
             ] {
                 if let Some(u) = s.first(kind, id, q) {
                     urls.push((format!("SteamGridDB {label}: {name}"), u));
+                }
+            }
+        }
+    }
+    if let Some(t) = Tgdb::get() {
+        if let Ok(Some((id, name))) = t.find(&g.title, &g.system) {
+            let (cover, hero, logo) = t.images(id);
+            for (u, label) in [(cover, "box art"), (hero, "background"), (logo, "logo")] {
+                if let Some(u) = u {
+                    urls.push((format!("TheGamesDB {label}: {name}"), u));
                 }
             }
         }
@@ -267,9 +380,17 @@ pub fn fetch(lib: &Library) -> Result<(), String> {
             config_dir().join("steamgriddb-key.txt").display()
         );
     }
+    let tgdb = Tgdb::get();
+    if tgdb.is_none() {
+        println!(
+            "No TheGamesDB key found (optional). Request a free API key from TheGamesDB (https://thegamesdb.net)\n\
+             and save it in\n  {}\n",
+            config_dir().join("thegamesdb-key.txt").display()
+        );
+    }
     let mut store = load_art_file();
     for g in &lib.games {
-        fetch_game(g, &art_dir, sgdb.as_ref(), &mut store);
+        fetch_game(g, &art_dir, sgdb.as_ref(), tgdb.as_ref(), &mut store);
     }
     let text = toml::to_string(&store).map_err(|e| e.to_string())?;
     write_atomic(&art_file(), text.as_bytes()).map_err(|e| e.to_string())?;
@@ -277,7 +398,7 @@ pub fn fetch(lib: &Library) -> Result<(), String> {
     Ok(())
 }
 
-fn fetch_game(g: &Game, art_dir: &Path, sgdb: Option<&Sgdb>, store: &mut BTreeMap<String, ArtEntry>) {
+fn fetch_game(g: &Game, art_dir: &Path, sgdb: Option<&Sgdb>, tgdb: Option<&Tgdb>, store: &mut BTreeMap<String, ArtEntry>) {
     let have = store.get(&g.title).cloned().unwrap_or_default();
     let need_cover = g.cover.is_none() && have.cover.is_none();
     let need_hero = g.hero.is_none() && have.hero.is_none();
@@ -325,6 +446,34 @@ fn fetch_game(g: &Game, art_dir: &Path, sgdb: Option<&Sgdb>, store: &mut BTreeMa
         }
     }
 
+    // TheGamesDB: whatever is still missing, for console games.
+    if let Some(t) = tgdb.filter(|_| got.cover.is_none() && need_cover || got.hero.is_none() && need_hero || got.logo.is_none() && need_logo) {
+        match t.find(&g.title, &g.system) {
+            Ok(Some((id, name))) => {
+                notes.push(format!("TheGamesDB: {name}"));
+                let (cover, hero, logo) = t.images(id);
+                for (url, slot, stem, what, need) in [
+                    (cover, &mut got.cover, "thegamesdb-cover", "cover", need_cover),
+                    (hero, &mut got.hero, "thegamesdb-hero", "hero", need_hero),
+                    (logo, &mut got.logo, "thegamesdb-logo", "logo", need_logo),
+                ] {
+                    if need && slot.is_none() {
+                        match url {
+                            Some(u) => keep(save_image(&u, &dir, stem), slot, what, &mut notes),
+                            None => notes.push(format!("no {what} on TheGamesDB")),
+                        }
+                    }
+                }
+            }
+            Ok(None) => {
+                if tgdb_platform(&g.system).is_some() {
+                    notes.push("not found on TheGamesDB".into())
+                }
+            }
+            Err(e) => notes.push(format!("TheGamesDB error: {e}")),
+        }
+    }
+
     // Official ROMs: No-Intro box art from libretro-thumbnails. Never for hacks.
     let is_hack = g.kind.as_deref() == Some("hack") || g.patch.is_some() || g.path.contains("patched");
     if got.cover.is_none() && g.cover.is_none() && !is_hack {
@@ -356,10 +505,39 @@ fn fetch_game(g: &Game, art_dir: &Path, sgdb: Option<&Sgdb>, store: &mut BTreeMa
     }
 
     if notes.is_empty() {
-        notes.push("needs a SteamGridDB key".into());
+        notes.push("needs a SteamGridDB or TheGamesDB key".into());
     }
     println!("{}: {}", g.title, notes.join(", "));
     if got.cover.is_some() || got.hero.is_some() || got.logo.is_some() {
         store.insert(g.title.clone(), got);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tgdb_picks_the_plain_title_and_its_images() {
+        let search = serde_json::json!({"code": 200, "data": {"count": 3, "games": [
+            {"id": 11, "game_title": "Pokémon FireRed Version (Demo)", "platform": 5},
+            {"id": 12, "game_title": "Pokémon FireRed Version", "platform": 5},
+            {"id": 13, "game_title": "Pokémon LeafGreen Version", "platform": 5}
+        ]}});
+        assert_eq!(tgdb_pick(&search, "Pokémon FireRed"), Some((12, "Pokémon FireRed Version".to_string())));
+        assert_eq!(tgdb_pick(&search, "Pokémon Emerald"), None);
+
+        let images = serde_json::json!({"code": 200, "data": {
+            "base_url": {"original": "https://cdn.example/original/"},
+            "images": {"12": [
+                {"type": "boxart", "side": "back", "filename": "boxart/back/12-1.jpg"},
+                {"type": "boxart", "side": "front", "filename": "boxart/front/12-1.jpg"},
+                {"type": "clearlogo", "filename": "clearlogo/12.png"}
+            ]}
+        }});
+        let (cover, hero, logo) = tgdb_images(&images, 12);
+        assert_eq!(cover.as_deref(), Some("https://cdn.example/original/boxart/front/12-1.jpg"));
+        assert_eq!(hero, None);
+        assert_eq!(logo.as_deref(), Some("https://cdn.example/original/clearlogo/12.png"));
     }
 }
