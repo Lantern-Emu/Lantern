@@ -1,0 +1,130 @@
+//! First launch: finds installed libretro cores and ROM folders so a new Lantern starts
+//! with a working library instead of an error. Also fills in cores an existing library
+//! doesn't name (only in memory; library.toml is left alone).
+
+use crate::config::{home, Library};
+use std::path::{Path, PathBuf};
+
+/// Cores Lantern can use for each system, best first. Lantern is tested with mGBA,
+/// melonDS and Azahar; the others are fallbacks.
+const PREFERRED: [(&str, &[&str]); 5] = [
+    ("gba", &["mgba", "vbam", "vba_next", "gpsp"]),
+    ("gbc", &["gambatte", "sameboy", "mgba", "gearboy"]),
+    ("gb", &["gambatte", "sameboy", "mgba", "gearboy"]),
+    ("nds", &["melonds", "melondsds", "desmume"]),
+    ("3ds", &["azahar", "citra"]),
+];
+
+/// Where RetroArch and distro packages keep libretro cores on this OS.
+fn core_dirs() -> Vec<PathBuf> {
+    let h = home();
+    let mut v = Vec::new();
+    if cfg!(windows) {
+        if let Some(a) = dirs::config_dir() {
+            v.push(a.join("RetroArch/cores"));
+        }
+        v.push(PathBuf::from("C:/RetroArch-Win64/cores"));
+        v.push(PathBuf::from("C:/Program Files (x86)/Steam/steamapps/common/RetroArch/cores"));
+    } else if cfg!(target_os = "macos") {
+        v.push(h.join("Library/Application Support/RetroArch/cores"));
+    } else {
+        v.push(h.join(".var/app/org.libretro.RetroArch/config/retroarch/cores")); // Flatpak (Steam Deck / EmuDeck)
+        v.push(h.join(".config/retroarch/cores"));
+        v.push(h.join(".local/share/Steam/steamapps/common/RetroArch/cores"));
+        v.push(PathBuf::from("/usr/lib/libretro"));
+        v.push(PathBuf::from("/usr/lib/x86_64-linux-gnu/libretro"));
+        v.push(PathBuf::from("/usr/local/lib/libretro"));
+    }
+    v
+}
+
+fn core_file(name: &str) -> String {
+    let ext = if cfg!(windows) {
+        "dll"
+    } else if cfg!(target_os = "macos") {
+        "dylib"
+    } else {
+        "so"
+    };
+    format!("{name}_libretro.{ext}")
+}
+
+/// The best installed core for `system`, if any.
+pub fn find_core(system: &str) -> Option<PathBuf> {
+    let names = PREFERRED.iter().find(|(s, _)| *s == system)?.1;
+    let dirs = core_dirs();
+    names.iter().find_map(|n| dirs.iter().map(|d| d.join(core_file(n))).find(|p| p.is_file()))
+}
+
+/// ROM folders worth scanning: Lantern's own, plus EmuDeck's (home or SD card).
+fn rom_dirs() -> Vec<PathBuf> {
+    let h = home();
+    let mut roots = vec![h.join("Emulation/roms")];
+    if let Ok(media) = std::fs::read_dir("/run/media") {
+        for user in media.flatten() {
+            // /run/media/<user>/<card>/Emulation/roms, or /run/media/<card>/Emulation/roms
+            roots.push(user.path().join("Emulation/roms"));
+            if let Ok(cards) = std::fs::read_dir(user.path()) {
+                roots.extend(cards.flatten().map(|c| c.path().join("Emulation/roms")));
+            }
+        }
+    }
+    let mut v = vec![h.join("Games/ROMs"), h.join("Games/ROMs/GBA"), h.join("Games/ROMs/DS"), h.join("Games/ROMs/3DS")];
+    for r in roots {
+        for sys in ["gba", "gb", "gbc", "nds", "n3ds", "3ds"] {
+            let d = r.join(sys);
+            if d.is_dir() && !v.iter().any(|x| same(x, &d)) {
+                v.push(d);
+            }
+        }
+    }
+    v.retain(|d| d.is_dir());
+    v
+}
+
+fn same(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+/// Shortens a path under the home folder to ~/… (library.toml stays portable).
+fn tilde(p: &Path) -> String {
+    match p.strip_prefix(home()) {
+        Ok(r) => format!("~/{}", r.to_string_lossy().replace('\\', "/")),
+        Err(_) => p.to_string_lossy().into_owned(),
+    }
+}
+
+/// The text of a new library.toml: every core and ROM folder found on this machine.
+/// Only those two settings are written; everything else keeps its default.
+pub fn library_text() -> String {
+    let mut cores = toml::Table::new();
+    for (sys, _) in PREFERRED {
+        if let Some(c) = find_core(sys) {
+            cores.insert(sys.to_string(), toml::Value::String(tilde(&c)));
+        }
+    }
+    let mut t = toml::Table::new();
+    t.insert("rom_dirs".into(), toml::Value::Array(rom_dirs().iter().map(|d| toml::Value::String(tilde(d))).collect()));
+    t.insert("cores".into(), toml::Value::Table(cores));
+    format!(
+        "# Lantern's library. Made on first launch from the cores and ROM folders found on\n\
+         # this computer; games in rom_dirs show up on their own, and Add Game adds more.\n\n{}",
+        toml::to_string(&t).unwrap_or_default()
+    )
+}
+
+/// Cores the library doesn't name (or names but that are gone) are filled in from
+/// what's installed, so games still start after a library moves to another machine.
+pub fn fill_missing_cores(lib: &mut Library) {
+    for (sys, _) in PREFERRED {
+        let ok = lib.cores.get(sys).map(|c| crate::config::expand(c).is_file()).unwrap_or(false);
+        if !ok {
+            if let Some(c) = find_core(sys) {
+                lib.cores.insert(sys.to_string(), tilde(&c));
+            }
+        }
+    }
+}

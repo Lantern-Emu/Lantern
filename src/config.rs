@@ -133,11 +133,20 @@ impl Library {
 
     pub fn load() -> Result<Library, String> {
         let p = Self::path();
-        let text = std::fs::read_to_string(&p)
-            .map_err(|e| format!("could not read {}: {e}", p.display()))?;
+        let text = match std::fs::read_to_string(&p) {
+            Ok(t) => t,
+            // First launch: start from what's installed instead of failing.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let t = crate::firstrun::library_text();
+                write_atomic(&p, t.as_bytes()).map_err(|e| format!("could not create {}: {e}", p.display()))?;
+                t
+            }
+            Err(e) => return Err(format!("could not read {}: {e}", p.display())),
+        };
         let mut lib: Library =
             toml::from_str(&text).map_err(|e| format!("{} is not valid: {e}", p.display()))?;
         lib.scan();
+        crate::firstrun::fill_missing_cores(&mut lib);
         Ok(lib)
     }
 
