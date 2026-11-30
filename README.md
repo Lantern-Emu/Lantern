@@ -120,6 +120,21 @@ lantern --import-console-files "System Files.zip"
 Lantern keeps copies in its config folder and in `~/Games/System Files/`, ready for
 any emulator. Key values are never shown.
 
+### Poké Bank sprites
+
+The Poké Bank shows each Pokémon's sprite, read from your own games when it scans
+(GBA, DS and Pokémon Essentials fan games). For Pokémon whose game has none (3DS
+games), you can add the box icons from your own copy of
+[PokéSprite](https://github.com/msikma/pokesprite): download its ZIP, then pick it in
+**Settings → Import console files…**, or:
+
+```sh
+lantern --import-pokesprite ~/Downloads/pokesprite-master.zip
+```
+
+Lantern doesn't include any Pokémon images. See **[SPRITES.md](SPRITES.md)** for where
+pictures come from and step-by-step instructions.
+
 ## Controls
 
 Everything can be changed in **Settings → Controls**, for all games or for one.
@@ -203,6 +218,7 @@ Lantern stands on a lot of community work:
 - **[PokeDaisy](https://github.com/keewhi/pokedaisy-brick)** (GPL-3.0): memory locations for live tracking and Unbound's species table.
 - **[libretro](https://www.libretro.com)** cores: mGBA, melonDS, Azahar and others.
 - **[libretro-thumbnails](https://github.com/libretro-thumbnails)** and **[SteamGridDB](https://www.steamgriddb.com)**: artwork.
+- **[PokéSprite](https://github.com/msikma/pokesprite)** (code MIT; images © Nintendo / Creatures / GAME FREAK): optional box icons you can import from your own download. Not included with Lantern.
 - **Noto Sans** and **DejaVu Sans** fonts ([licenses](assets/fonts)).
 
 Pokémon and all related names are trademarks of Nintendo, Game Freak and The Pokémon
