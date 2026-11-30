@@ -1734,13 +1734,7 @@ fn hint_label(btn: &str, xbox: bool) -> String {
 }
 
 fn rounded_rect(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) {
-    gfx.circle(x + r, y + r, r, c);
-    gfx.circle(x + w - r, y + r, r, c);
-    gfx.circle(x + r, y + h - r, r, c);
-    gfx.circle(x + w - r, y + h - r, r, c);
-    gfx.fill(x + r, y, w - 2.0 * r, h, c);
-    gfx.fill(x, y + r, r + 1.0, h - 2.0 * r, c);
-    gfx.fill(x + w - r - 1.0, y + r, r + 1.0, h - 2.0 * r, c);
+    gfx.rounded(x, y, w, h, r, c);
 }
 
 fn wrap(gfx: &mut Gfx, text: &str, px: f32, max_w: f32) -> Vec<String> {
