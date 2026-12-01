@@ -2278,6 +2278,7 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     if args.iter().any(|a| a == "--tidy") {
+        bank::tidy_backups();
         let lines = firstrun::adopt(&lib);
         println!("{}", if lines.is_empty() { "Every library file is already in ~/Games".to_string() } else { lines.join("\n") });
         return Ok(());
@@ -2376,6 +2377,7 @@ fn run() -> Result<(), String> {
     };
     // Library files outside ~/Games (Downloads, other programs' folders) are kept in
     // ~/Games so nothing is lost when those are cleared.
+    crate::bank::tidy_backups();
     let kept = firstrun::adopt(&app.lib);
     if !kept.is_empty() {
         if let Ok(l) = Library::load() {

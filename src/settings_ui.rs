@@ -37,7 +37,10 @@ pub struct SettingsView {
 }
 
 /// Row index of the updates button.
-const UPDATES: usize = 8;
+const UPDATES: usize = 9;
+
+/// Choices for "Save backups kept".
+const BACKUPS: [u32; 5] = [3, 5, 10, 20, 50];
 
 /// Artwork services whose API key Settings stores.
 #[derive(Clone, Copy, PartialEq)]
@@ -136,6 +139,11 @@ impl SettingsView {
                 desc: "Which picture the Poké Bank shows when there's more than one: the sprite read from the Pokémon's own game, or the PokéSprite box icon (if you've imported your PokéSprite zip). Whichever isn't there, the other is used.",
             },
             Item {
+                label: "Save backups kept",
+                value: Some(s.backups_kept.to_string()),
+                desc: "How many save backups per game stay as plain files. Older ones are compressed into older-backups.zip in the same folder (~/.local/share/lantern/bank/backups), never deleted.",
+            },
+            Item {
                 label: "SteamGridDB key",
                 value: Some(if has_key(Svc::SteamGridDb) { "Added ✓".into() } else { "Not added".into() }),
                 desc: "Optional. With a free key from steamgriddb.com (Preferences → API), Add Game's online search also finds covers, backgrounds and logos for fan games and ROM hacks. Stored only on this computer.",
@@ -177,7 +185,8 @@ impl SettingsView {
             3 => (vec!["Side by side".into(), "Stacked".into()], (lib.ds_screens == "stacked") as usize),
             4 => (vec!["Shown".into(), "Hidden".into()], (!s.route_hud) as usize),
             5 => (vec!["From your games first".into(), "PokéSprite icons first".into()], s.pokesprite_first as usize),
-            6 | 7 => (vec!["Paste key from clipboard".into(), "Type the key".into(), "Remove key".into()], 0),
+            6 => (BACKUPS.iter().map(|n| n.to_string()).collect(), BACKUPS.iter().position(|n| *n == s.backups_kept).unwrap_or(1)),
+            7 | 8 => (vec!["Paste key from clipboard".into(), "Type the key".into(), "Remove key".into()], 0),
             _ => return None,
         })
     }
@@ -213,8 +222,13 @@ impl SettingsView {
                 s.pokesprite_first = k == 1;
                 settings::save(&s);
             }
-            6 | 7 => {
-                self.key_for = if row == 6 { Svc::SteamGridDb } else { Svc::TheGamesDb };
+            6 => {
+                s.backups_kept = BACKUPS[k.min(BACKUPS.len() - 1)];
+                settings::save(&s);
+                crate::bank::tidy_backups();
+            }
+            7 | 8 => {
+                self.key_for = if row == 7 { Svc::SteamGridDb } else { Svc::TheGamesDb };
                 match k {
                     0 => self.want_paste = true,
                     1 => {
