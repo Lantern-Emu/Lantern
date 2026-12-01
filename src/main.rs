@@ -2107,9 +2107,9 @@ fn run() -> Result<(), String> {
     let windowed = std::env::args().any(|a| a == "--windowed");
     let mut lib = Library::load()?;
     let args: Vec<String> = std::env::args().collect();
-    const FLAGS: [&str; 28] = [
+    const FLAGS: [&str; 29] = [
         "--detect", "--scan-art",
-        "--windowed", "--fetch-art", "--bank", "--bank-sprites", "--import-pokesprite", "--bank-dump", "--analyze-save", "--import", "--rom", "--bank-selftest", "--bank-crosstest", "--pc-unhook", "--setup", "--gifts", "--send-gift", "--patch", "--build", "--doctor",
+        "--windowed", "--fetch-art", "--bank", "--bank-sprites", "--tidy", "--import-pokesprite", "--bank-dump", "--analyze-save", "--import", "--rom", "--bank-selftest", "--bank-crosstest", "--pc-unhook", "--setup", "--gifts", "--send-gift", "--patch", "--build", "--doctor",
         "--decrypt", "--decrypt-inspect", "--decrypt-help", "--decrypt-selftest", "--import-console-files", "--help", "-h", "--version",
     ];
     if let Some(bad) = args.iter().skip(1).find(|a| a.starts_with('-') && !FLAGS.contains(&a.as_str())) {
@@ -2277,6 +2277,11 @@ fn run() -> Result<(), String> {
         println!("{}", sprites::import_pokesprite(Path::new(zip))?);
         return Ok(());
     }
+    if args.iter().any(|a| a == "--tidy") {
+        let lines = firstrun::adopt(&lib);
+        println!("{}", if lines.is_empty() { "Every library file is already in ~/Games".to_string() } else { lines.join("\n") });
+        return Ok(());
+    }
     if args.iter().any(|a| a == "--bank-sprites") {
         sprites::report(&lib);
         return Ok(());
@@ -2369,6 +2374,15 @@ fn run() -> Result<(), String> {
         sel_card: (0.0, 0.0, 0.0, 0.0),
         lib,
     };
+    // Library files outside ~/Games (Downloads, other programs' folders) are kept in
+    // ~/Games so nothing is lost when those are cleared.
+    let kept = firstrun::adopt(&app.lib);
+    if !kept.is_empty() {
+        if let Ok(l) = Library::load() {
+            app.lib = l;
+        }
+        app.toast(format!("Kept {} game file{} in ~/Games", kept.len(), if kept.len() == 1 { "" } else { "s" }));
+    }
     // Anything that stops games from starting (a missing core, no Wine): say so now
     // rather than when a game is opened.
     if let Some(first) = firstrun::problems(&app.lib).first() {

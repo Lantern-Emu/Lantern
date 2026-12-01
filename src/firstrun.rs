@@ -196,3 +196,82 @@ pub fn problems(lib: &Library) -> Vec<String> {
     }
     out
 }
+
+/// Keeps every file the library uses inside ~/Games, so clearing Downloads (or removing
+/// another program) can't lose a game: library files in ~/Downloads are moved there,
+/// files elsewhere are copied (another program may still use them). EmuDeck and SD
+/// card folders stay where they are. File names don't change, so saves and states keep
+/// matching. Returns one line per file handled.
+pub fn adopt(lib: &Library) -> Vec<String> {
+    let h = home();
+    let games = crate::addgame::games_dir();
+    let downloads = h.join("Downloads");
+    let mut out = Vec::new();
+    for g in &lib.games {
+        for key in ["path", "base", "patch"] {
+            let val = match key {
+                "path" => Some(g.path.clone()),
+                "base" => g.base.clone(),
+                _ => g.patch.clone(),
+            };
+            let Some(val) = val else { continue };
+            let src = crate::config::expand(&val);
+            if src.starts_with(&games) || src.starts_with(h.join("Emulation")) || src.starts_with("/run/media") || !src.exists() {
+                continue;
+            }
+            let moving = src.starts_with(&downloads);
+            // A fan game is its whole folder; a ROM or patch is one file.
+            let (from, rest, dest_dir) = if key == "path" && matches!(g.system.as_str(), "wine" | "native") {
+                let base = if moving { downloads.clone() } else { src.parent().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_default() };
+                let Ok(rel) = src.strip_prefix(&base) else { continue };
+                let top = rel.components().next().map(|c| base.join(c)).unwrap_or_default();
+                let rest = src.strip_prefix(&top).map(Path::to_path_buf).unwrap_or_default();
+                (top, rest, games.clone())
+            } else {
+                let sub = match (key, g.system.as_str()) {
+                    ("patch", _) => "Patches".to_string(),
+                    (_, _) if key == "path" && crate::game_kind(g) == "hack" => "ROMs/Hacks".into(),
+                    (_, "gba") => "ROMs/GBA".into(),
+                    (_, "nds") => "ROMs/NDS".into(),
+                    (_, "3ds") => "ROMs/3DS".into(),
+                    (_, s) => format!("ROMs/{}", s.to_uppercase()),
+                };
+                (src.clone(), PathBuf::new(), games.join(sub))
+            };
+            let Some(name) = from.file_name() else { continue };
+            let dest = dest_dir.join(name);
+            let new_path = if rest.as_os_str().is_empty() { dest.clone() } else { dest.join(&rest) };
+            let done = if dest.exists() {
+                Ok(()) // already there (same name): just point the library at it
+            } else {
+                let _ = std::fs::create_dir_all(&dest_dir);
+                if moving && std::fs::rename(&from, &dest).is_ok() {
+                    Ok(())
+                } else {
+                    copy_all(&from, &dest).and_then(|_| if moving { remove_all(&from) } else { Ok(()) })
+                }
+            };
+            match done.and_then(|_| crate::config::edit_game(&g.title, &[(key, Some(crate::config::toml_str(&crate::addgame::tilde(&new_path))))])) {
+                Ok(()) => out.push(format!("{} {}: {} → {}", if moving { "Moved" } else { "Copied" }, g.title, from.display(), dest.display())),
+                Err(e) => out.push(format!("Couldn't keep {} in ~/Games: {e}", g.title)),
+            }
+        }
+    }
+    out
+}
+
+fn copy_all(from: &Path, to: &Path) -> Result<(), String> {
+    if from.is_dir() {
+        std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+        for e in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+            copy_all(&e.path(), &to.join(e.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(from, to).map(|_| ()).map_err(|e| e.to_string())
+    }
+}
+
+fn remove_all(p: &Path) -> Result<(), String> {
+    if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }.map_err(|e| e.to_string())
+}

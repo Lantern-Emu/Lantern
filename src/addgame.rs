@@ -519,7 +519,7 @@ fn move_or_copy(src: &Path, dest: &Path, copy: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn tilde(p: &Path) -> String {
+pub fn tilde(p: &Path) -> String {
     p.to_string_lossy().replacen(&home().to_string_lossy().into_owned(), "~", 1)
 }
 
