@@ -2225,7 +2225,7 @@ fn run() -> Result<(), String> {
             let wants: Vec<sprites::Want> = list
                 .iter()
                 .filter_map(|x| x.mon.as_ref())
-                .map(|m| sprites::Want { national: m.national, species: m.species.clone(), shiny: m.shiny == gifts::GiftShiny::Always })
+                .map(|m| sprites::Want { national: m.national, species: m.species.clone(), shiny: m.shiny == gifts::GiftShiny::Always, form: 0 })
                 .collect();
             if let Some(h) = sprites::warm_wants(&lib, wants.iter().map(|w| (g.title.clone(), w.clone())).collect()) {
                 let _ = h.join();

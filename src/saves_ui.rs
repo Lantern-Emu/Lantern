@@ -227,7 +227,7 @@ impl SavesView {
             let wants = list
                 .iter()
                 .filter_map(|gift| gift.mon.as_ref())
-                .map(|m| (g.title.clone(), crate::sprites::Want { national: m.national, species: m.species.clone(), shiny: m.shiny == crate::gifts::GiftShiny::Always }))
+                .map(|m| (g.title.clone(), crate::sprites::Want { national: m.national, species: m.species.clone(), shiny: m.shiny == crate::gifts::GiftShiny::Always, form: 0 }))
                 .collect();
             crate::sprites::warm_wants(&self.lib, wants);
         }
@@ -649,7 +649,7 @@ impl SavesView {
         // Sprite on the right of the facts block, sized to the space that's left.
         let size = 140.0f32.min(w * 0.32);
         let (sx, sy) = (x + w - 28.0 - size, yy);
-        let want = crate::sprites::Want { national: mon.national, species: mon.species.clone(), shiny: mon.shiny == GiftShiny::Always };
+        let want = crate::sprites::Want { national: mon.national, species: mon.species.clone(), shiny: mon.shiny == GiftShiny::Always, form: 0 };
         let title = self.game.as_ref().map(|g| g.title.clone()).unwrap_or_default();
         if let Some(path) = crate::sprites::find(&self.lib, &title, &want) {
             let tex = self.sprite_tex.entry(path.clone()).or_insert_with(|| {

@@ -136,6 +136,7 @@ pub fn read_mon(b: &[u8], party: bool, location: String, place: Place) -> Option
         problem: (!checksum_ok).then(|| "checksum mismatch (bad egg?)".to_string()),
         format: "pk3".into(),
         raw: Some(b.to_vec()),
+        form: 0,
     })
 }
 
@@ -613,6 +614,7 @@ pub fn cfru_mon(b: &[u8], t: Option<&CfruTables>, location: String, place: Place
         problem,
         format,
         raw: Some(raw),
+        form: 0,
     }
 }
 

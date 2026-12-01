@@ -181,6 +181,45 @@ pub fn humanize(sym: &str) -> String {
         .join(" ")
 }
 
+/// A form's name and PokéSprite's file suffix for it: ("Alolan", "alola"). None for the
+/// usual form and for forms Lantern doesn't name.
+pub fn form_name(national: u16, form: u8) -> Option<(&'static str, &'static str)> {
+    if form == 0 {
+        return None;
+    }
+    const ALOLAN: [u16; 18] = [19, 20, 26, 27, 28, 37, 38, 50, 51, 52, 53, 74, 75, 76, 88, 89, 103, 105];
+    if ALOLAN.contains(&national) && form == 1 {
+        return Some(("Alolan", "alola"));
+    }
+    let pick = |names: &[(&'static str, &'static str)]| names.get(form as usize - 1).copied();
+    match national {
+        201 => {
+            const UNOWN: [&str; 27] = ["b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "exclamation", "question"];
+            UNOWN.get(form as usize - 1).map(|s| (*s, *s))
+        }
+        351 => pick(&[("Sunny", "sunny"), ("Rainy", "rainy"), ("Snowy", "snowy")]),
+        386 => pick(&[("Attack", "attack"), ("Defense", "defense"), ("Speed", "speed")]),
+        412 | 413 => pick(&[("Sandy Cloak", "sandy"), ("Trash Cloak", "trash")]),
+        422 | 423 => pick(&[("East Sea", "east")]),
+        479 => pick(&[("Heat", "heat"), ("Wash", "wash"), ("Frost", "frost"), ("Fan", "fan"), ("Mow", "mow")]),
+        487 => pick(&[("Origin", "origin")]),
+        492 => pick(&[("Sky", "sky")]),
+        550 => pick(&[("Blue-Striped", "blue-striped")]),
+        555 => pick(&[("Zen Mode", "zen")]),
+        585 | 586 => pick(&[("Summer", "summer"), ("Autumn", "autumn"), ("Winter", "winter")]),
+        641 | 642 | 645 => pick(&[("Therian", "therian")]),
+        646 => pick(&[("White", "white"), ("Black", "black")]),
+        647 => pick(&[("Resolute", "resolute")]),
+        648 => pick(&[("Pirouette", "pirouette")]),
+        681 => pick(&[("Blade", "blade")]),
+        720 => pick(&[("Unbound", "unbound")]),
+        741 => pick(&[("Pom-Pom", "pom-pom"), ("Pa'u", "pau"), ("Sensu", "sensu")]),
+        745 => pick(&[("Midnight", "midnight"), ("Dusk", "dusk")]),
+        800 => pick(&[("Dusk Mane", "dusk-mane"), ("Dawn Wings", "dawn-wings"), ("Ultra", "ultra")]),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::dex;
@@ -203,5 +242,26 @@ mod tests {
         assert_eq!(d.checked(Some(1), Some("Charmander")), Some(4));
         assert_eq!(d.checked(Some(1200), None), None);
         assert_eq!(d.checked(Some(150), None), Some(150));
+        assert_eq!(super::form_name(26, 1), Some(("Alolan", "alola")));
+        assert_eq!(super::form_name(479, 2), Some(("Wash", "wash")));
+        assert_eq!(super::form_name(25, 0), None);
+        assert_eq!(crate::bank::convert::types_form(26, 1), Some((12, 13)));
+        assert_eq!(crate::bank::convert::types_form(19, 1), Some((16, 0)));
+        assert_eq!(crate::bank::convert::types_form(26, 0), Some((12, 12)));
+    }
+}
+
+#[cfg(test)]
+mod form_live {
+    /// Lists the player's Pokémon that have an alternate form (skipped unless --ignored).
+    #[test]
+    #[ignore]
+    fn forms_in_saves() {
+        let lib = crate::config::Library::load().unwrap();
+        for r in crate::bank::scan(&lib) {
+            for m in r.mons.iter().filter(|m| m.form > 0) {
+                println!("{}: {} form {} = {:?}", r.title, m.species, m.form, m.national.and_then(|n| super::form_name(n, m.form)));
+            }
+        }
     }
 }

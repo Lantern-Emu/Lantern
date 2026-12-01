@@ -605,6 +605,22 @@ pub fn types(species: u16) -> Option<(u8, u8)> {
     Some((e[6], e[7]))
 }
 
+/// Types of one form: alternate forms have their own entries in the species table
+/// (Alolan Raichu is Electric / Psychic). Falls back to the species' usual types.
+pub fn types_form(species: u16, form: u8) -> Option<(u8, u8)> {
+    let base = types(species)?;
+    if form == 0 {
+        return Some(base);
+    }
+    let e = PERSONAL_UU.get(species as usize * 0x54..species as usize * 0x54 + 0x54)?;
+    let (index, count) = (u16::from_le_bytes([e[0x1C], e[0x1D]]) as usize, e[0x20]);
+    if index == 0 || form >= count {
+        return Some(base);
+    }
+    let f = PERSONAL_UU.get((index + form as usize - 1) * 0x54..(index + form as usize - 1) * 0x54 + 8)?;
+    Some((f[6], f[7]))
+}
+
 /// (abilities [1, 2, hidden], base friendship) of a species in a generation's table.
 fn personal(gen: u8, species: u16) -> Option<([u8; 3], u8)> {
     let (t, size) = match gen {
