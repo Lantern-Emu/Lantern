@@ -190,6 +190,15 @@ pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
         return Err("no Pokémon icons found in this zip (expected PokéSprite's pokemon-gen8 folder)".into());
     }
     let _ = std::fs::write(dir.join("SOURCE.txt"), format!("Imported from {} on {}\nPokéSprite images are © Nintendo/Creatures Inc./GAME FREAK Inc. For your own use; Lantern doesn't ship them.\n", zip.display(), chrono::Local::now().format("%Y-%m-%d")));
+    // Keep the zip itself in ~/Games/Imports, so clearing Downloads doesn't lose it and
+    // it can be imported again later.
+    let keep = crate::addgame::games_dir().join("Imports/PokéSprite");
+    if !zip.starts_with(&keep) {
+        if let Some(name) = zip.file_name() {
+            let _ = std::fs::create_dir_all(&keep);
+            let _ = std::fs::copy(zip, keep.join(name));
+        }
+    }
     let mut msg = format!("✓ PokéSprite: {regular} Pokémon icons and {shiny} shiny ones imported");
     if bad > 0 {
         msg += &format!(" ({bad} files skipped: not readable images)");
