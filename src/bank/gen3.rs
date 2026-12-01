@@ -728,3 +728,135 @@ mod cfru_probe {
         println!("species with national: {nat}; 496 -> {:?} {}", t.national(496), t.species_name(496));
     }
 }
+
+// ---- pokeemerald-expansion hacks (Lazarus…) ----------------------------------------
+
+/// Gen 3's last species number (Chimecho); vanilla saves never go past it.
+const GEN3_LAST: u16 = 411;
+/// pokeemerald-expansion numbers species by National Dex up to here (Gen 8); older
+/// versions of it put regional forms right after, so higher numbers aren't trusted on
+/// their own.
+const EXPANSION_LAST_NATIONAL: u16 = 905;
+
+/// A pk3's bytes decrypted, with the four parts put back in G A E M order (the layout
+/// CFRU uses), padded to the 100-byte party size.
+fn plain(raw: &[u8]) -> Option<Vec<u8>> {
+    if raw.len() < 80 {
+        return None;
+    }
+    let pid = u32le(raw, 0);
+    let key = pid ^ u32le(raw, 4);
+    let mut data = [0u8; 48];
+    for i in 0..12 {
+        let w = u32le(raw, 0x20 + i * 4) ^ key;
+        data[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+    }
+    let order = ORDERS[(pid % 24) as usize].as_bytes();
+    let mut out = vec![0u8; 100];
+    out[..raw.len().min(100)].copy_from_slice(&raw[..raw.len().min(100)]);
+    for (k, part) in [b'G', b'A', b'E', b'M'].iter().enumerate() {
+        let i = order.iter().position(|x| x == part)?;
+        out[0x20 + k * 12..0x20 + k * 12 + 12].copy_from_slice(&data[i * 12..i * 12 + 12]);
+    }
+    Some(out)
+}
+
+/// pokeemerald-expansion packs extra data into Gen 3's fields: species and moves are
+/// 11 bits (tera type / evolution trackers above), experience 21 bits (an extra nickname
+/// character above), the held item 10 bits. Clears those extras from a `plain` copy.
+fn expansion_fields(p: &mut [u8]) {
+    let put16 = |p: &mut [u8], o: usize, v: u16| p[o..o + 2].copy_from_slice(&v.to_le_bytes());
+    put16(p, 0x20, u16le(p, 0x20) & 0x7FF); // species
+    put16(p, 0x22, u16le(p, 0x22) & 0x3FF); // held item
+    let exp = u32le(p, 0x24) & 0x1F_FFFF;
+    p[0x24..0x28].copy_from_slice(&exp.to_le_bytes());
+    for k in 0..4 {
+        put16(p, 0x2C + 2 * k, u16le(p, 0x2C + 2 * k) & 0x7FF); // moves
+    }
+}
+
+/// Does this Emerald-layout save number its species by National Dex
+/// (pokeemerald-expansion) instead of Gen 3's own numbering? Yes when a species is past
+/// Gen 3's last, or when default nicknames match the National names better.
+pub fn uses_national_numbers(mons: &[Mon]) -> bool {
+    let d = dex();
+    let (mut national, mut gen3) = (0, 0);
+    for m in mons.iter().filter(|m| m.format == "pk3") {
+        let Some(p) = m.raw.as_deref().and_then(plain) else { continue };
+        let sp = u16le(&p, 0x20) & 0x7FF;
+        if sp > GEN3_LAST {
+            return true;
+        }
+        let nick = super::dex::ident(&text(&p[0x08..0x12]));
+        if nick.is_empty() {
+            continue;
+        }
+        if super::dex::ident(&d.name(sp)) == nick {
+            national += 1;
+        }
+        if d.gen3_national(sp).map(|n| super::dex::ident(&d.name(n)) == nick).unwrap_or(false) {
+            gen3 += 1;
+        }
+    }
+    national > gen3
+}
+
+/// Re-reads Emerald-layout Pokémon whose species (and moves) are National Dex / official
+/// numbers. Each becomes an official PK5 / PK6 / PK7 the bank can hold, the same way
+/// CFRU hacks' Pokémon do; held items use the hack's own numbering, so they aren't kept.
+pub fn renumber_national(mons: Vec<Mon>) -> Vec<Mon> {
+    let d = dex();
+    let max_move = 900usize;
+    let tables = CfruTables {
+        names: vec![None; 2048],
+        // Regional forms past Gen 8 aren't trusted by number (see below).
+        national: (0..2048u16).map(|sp| (sp >= 1 && sp <= EXPANSION_LAST_NATIONAL).then_some(sp)).collect(),
+        moves: (0..=max_move as u16)
+            .map(|mv| {
+                let name = d.move_name(mv);
+                (mv > 0 && !name.starts_with("Move #")).then(|| (name, Some(mv)))
+            })
+            .collect(),
+    };
+    mons.into_iter()
+        .map(|m| {
+            let Some(mut p) = m.raw.as_deref().filter(|_| m.format == "pk3").and_then(plain) else { return m };
+            expansion_fields(&mut p);
+            let sp = u16le(&p, 0x20);
+            let nick = text(&p[0x08..0x12]);
+            // Past Gen 8 the number may be a regional form: believe it only when the
+            // default nickname agrees.
+            let national = if sp <= EXPANSION_LAST_NATIONAL {
+                Some(sp)
+            } else {
+                (super::dex::ident(&d.name(sp)) == super::dex::ident(&nick)).then_some(sp)
+            };
+            // Box Pokémon have no level byte: work it out from experience.
+            if p[0x54] == 0 || !matches!(m.place, Place::Party(_)) {
+                if let Some(n) = national {
+                    p[0x54] = d.level(n, u32le(&p, 0x24));
+                }
+            }
+            let mut out = if national.is_some() && sp > EXPANSION_LAST_NATIONAL {
+                // A Gen 9 species the nickname confirmed.
+                let mut t = CfruTables { names: tables.names.clone(), national: tables.national.clone(), moves: tables.moves.clone() };
+                t.national[sp as usize] = Some(sp);
+                cfru_mon(&p, Some(&t), m.location.clone(), m.place)
+            } else {
+                cfru_mon(&p, Some(&tables), m.location.clone(), m.place)
+            };
+            if out.national.is_none() {
+                // A form Lantern can't map: name it after the species its nickname says.
+                if let Some(n) = d.national_from_ident(&nick) {
+                    out.species = format!("{} (regional form)", d.name(n));
+                    if out.level == 0 {
+                        out.level = d.level(n, u32le(&p, 0x24));
+                    }
+                    out.nickname = None;
+                    out.problem = Some(format!("a regional form of {} (this hack's species #{sp}), which Lantern can't convert yet", d.name(n)));
+                }
+            }
+            out
+        })
+        .collect()
+}
