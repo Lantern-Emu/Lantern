@@ -28,6 +28,13 @@ pub struct Settings {
     /// the sprites read from their games.
     #[serde(default)]
     pub pokesprite_first: bool,
+    /// Save backups kept as plain files per game; older ones go into older-backups.zip.
+    #[serde(default = "d_backups")]
+    pub backups_kept: u32,
+}
+
+fn d_backups() -> u32 {
+    5
 }
 
 fn d_true() -> bool {
@@ -43,7 +50,7 @@ fn d_ff() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), pokesprite_first: false }
+        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), pokesprite_first: false, backups_kept: d_backups() }
     }
 }
 

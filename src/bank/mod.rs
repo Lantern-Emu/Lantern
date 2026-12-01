@@ -135,15 +135,19 @@ pub fn backup_root() -> PathBuf {
     data_dir().join("bank/backups")
 }
 
+/// Where a game's older backups are compressed into.
+const ARCHIVE: &str = "older-backups.zip";
+
 /// Copies `save` into the game's backup folder unless an identical copy is already there.
-/// Keeps the newest 30 distinct copies per game.
+/// The newest few (Settings → Save backups kept) stay as plain files; older ones are
+/// moved into older-backups.zip in the same folder.
 pub fn backup(title: &str, save: &Path) -> Result<Option<PathBuf>, String> {
     let bytes = std::fs::read(save).map_err(|e| format!("backup read {}: {e}", save.display()))?;
     let dir = backup_root().join(safe(title));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let tag = format!("{:016x}", fnv(&bytes));
-    let mut existing: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .map(|rd| rd.flatten().map(|e| e.path()).collect())
+    let existing: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n != ARCHIVE)).collect())
         .unwrap_or_default();
     if existing.iter().any(|p| p.file_name().map(|n| n.to_string_lossy().contains(&tag)).unwrap_or(false)) {
         return Ok(None);
@@ -156,12 +160,66 @@ pub fn backup(title: &str, save: &Path) -> Result<Option<PathBuf>, String> {
     );
     let path = dir.join(name);
     crate::config::write_atomic(&path, &bytes).map_err(|e| e.to_string())?;
-    existing.push(path.clone());
-    existing.sort();
-    while existing.len() > 30 {
-        let _ = std::fs::remove_file(existing.remove(0));
-    }
+    archive_old(&dir);
     Ok(Some(path))
+}
+
+/// Moves all but the newest kept backups in `dir` into its older-backups.zip (each one
+/// is only deleted after it reads back from the zip).
+fn archive_old(dir: &Path) {
+    let keep = crate::settings::get().backups_kept.max(1) as usize;
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_file() && p.file_name().is_some_and(|n| n != ARCHIVE)).collect())
+        .unwrap_or_default();
+    files.sort(); // names start with the date, so oldest first
+    if files.len() <= keep {
+        return;
+    }
+    let zip_path = dir.join(ARCHIVE);
+    let old: Vec<PathBuf> = files[..files.len() - keep].to_vec();
+    let added = (|| -> Result<Vec<PathBuf>, String> {
+        let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&zip_path).map_err(|e| e.to_string())?;
+        let mut z = if file.metadata().map(|m| m.len()).unwrap_or(0) > 0 {
+            zip::ZipWriter::new_append(file).map_err(|e| e.to_string())?
+        } else {
+            zip::ZipWriter::new(file)
+        };
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let mut done = Vec::new();
+        for p in &old {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
+            z.start_file(name, opts).map_err(|e| e.to_string())?;
+            std::io::Write::write_all(&mut z, &bytes).map_err(|e| e.to_string())?;
+            done.push(p.clone());
+        }
+        z.finish().map_err(|e| e.to_string())?;
+        Ok(done)
+    })();
+    let Ok(added) = added else { return };
+    // Delete a plain copy only once the zip gives back the same bytes.
+    let Ok(f) = std::fs::File::open(&zip_path) else { return };
+    let Ok(mut z) = zip::ZipArchive::new(f) else { return };
+    for p in added {
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let same = z.by_name(&name).ok().and_then(|mut e| {
+            let mut b = Vec::new();
+            std::io::Read::read_to_end(&mut e, &mut b).ok()?;
+            Some(b)
+        }) == std::fs::read(&p).ok();
+        if same {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+}
+
+/// Applies the backup setting to every game's backups (at startup and after it changes).
+pub fn tidy_backups() {
+    for e in std::fs::read_dir(backup_root()).into_iter().flatten().flatten() {
+        if e.path().is_dir() {
+            archive_old(&e.path());
+        }
+    }
 }
 
 fn is_blank(b: &[u8]) -> bool {
