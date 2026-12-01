@@ -610,15 +610,23 @@ pub struct Frame {
 }
 
 impl Mapper {
-    /// `triggers_to_game`: the core has its own controls on the triggers (PokeDaisy's HUD
-    /// cursor and companion), so LT / RT go to the game as libretro L2 / R2 (12 / 13)
-    /// even on GBA / DS, whose own games have no such buttons.
+    /// `triggers_to_game`: a PokeDaisy core, whose quick menu, companion and HUD cursor
+    /// sit on X, Y, L2 and R2, so those reach the game even on GBA / DS, whose own games
+    /// have no such buttons.
     pub fn new(game: Option<&str>, system: &str, letters: bool, triggers_to_game: bool) -> Mapper {
         let st = load();
         let mut g = Vec::new();
         let mut hot = Vec::new();
         for dev in [Dev::Keyboard, Dev::Pad] {
-            for a in game_buttons(system) {
+            let mut buttons = game_buttons(system);
+            if triggers_to_game {
+                for id in ["x", "y"] {
+                    if !buttons.iter().any(|a| a.id == id) {
+                        buttons.extend(GAME.iter().find(|a| a.id == id));
+                    }
+                }
+            }
+            for a in buttons {
                 for c in effective(&st, game, a.id, dev, letters).0 {
                     g.push((a.retro.unwrap_or(0), c));
                 }
