@@ -229,6 +229,24 @@ fn section_size(id: usize) -> usize {
     }
 }
 
+/// Does a sector's stored checksum hold? The PC sectors (5-13, the only ones Lantern
+/// rewrites) must match Emerald's sizes exactly. The trainer and world sectors (0-4) may
+/// hold more: pokeemerald-expansion hacks grow them (Lazarus: sector 0), and their
+/// checksums cover the bigger size. Lantern never rewrites those, so their own checksums
+/// stay as they are.
+fn section_ok(sec: &[u8], id: usize) -> bool {
+    let stored = u16le(sec, 0xFF6);
+    if section_checksum(sec, id) == stored {
+        return true;
+    }
+    id <= 4 && (section_size(id) + 4..=3968).step_by(4).any(|n| checksum_over(sec, n) == stored)
+}
+
+fn checksum_over(sec: &[u8], n: usize) -> u16 {
+    let sum = (0..n / 4).fold(0u32, |a, i| a.wrapping_add(u32le(sec, i * 4)));
+    ((sum >> 16) as u16).wrapping_add(sum as u16)
+}
+
 fn section_checksum(sec: &[u8], id: usize) -> u16 {
     let n = section_size(id);
     let sum = (0..n / 4).fold(0u32, |a, i| a.wrapping_add(u32le(sec, i * 4)));
@@ -256,7 +274,7 @@ impl SaveFile {
                     return None;
                 }
                 let id = u16le(&bytes, o + 0xFF4) as usize;
-                if id >= 14 || section_checksum(&bytes[o..o + 0x1000], id) != u16le(&bytes, o + 0xFF6) {
+                if id >= 14 || !section_ok(&bytes[o..o + 0x1000], id) {
                     return None;
                 }
                 map[id] = o;
@@ -730,16 +748,59 @@ mod cfru_probe {
 }
 
 // ---- pokeemerald-expansion hacks (Lazarus…) ----------------------------------------
+//
+// Expansion keeps Emerald's save layout and 80-byte box Pokémon, but numbers species by
+// National Dex and packs more into the same bytes (checked against a Lazarus save):
+//   G: species 11 bits (+ tera type), held item 10 bits (its own item list), experience
+//      21 bits (+ 11th nickname character), Poké Ball in bytes 10-11 (6 bits, its own
+//      ball list, + 12th nickname character)
+//   A: moves 11 bits each (official move ids; + evolution trackers / hyper training)
+//   M: origins bits 11-14 are the Dynamax level (not the ball); IV word bit 31 is
+//      Gigantamax (not the ability); the ability is a 2-bit number in bits 29-30 of the
+//      ribbon word (2 = hidden).
+// Lantern keeps these Pokémon in that native form ("pk3x"): nothing is lost storing them
+// or moving them between expansion hacks, and they convert to official games on the way.
 
+/// Lantern's name for a pokeemerald-expansion box Pokémon.
+pub const PK3X: &str = "pk3x";
 /// Gen 3's last species number (Chimecho); vanilla saves never go past it.
 const GEN3_LAST: u16 = 411;
-/// pokeemerald-expansion numbers species by National Dex up to here (Gen 8); older
-/// versions of it put regional forms right after, so higher numbers aren't trusted on
-/// their own.
+/// Expansion numbers species by National Dex up to here (Gen 8); older versions of it put
+/// regional forms right after, so higher numbers are trusted only when the nickname agrees.
 const EXPANSION_LAST_NATIONAL: u16 = 905;
 
+/// Expansion's ball numbers → Gen 3 / 4's (Master 1, Ultra 2, Great 3, Poké 4, Safari 5,
+/// Net 6, Dive 7, Nest 8, Repeat 9, Timer 10, Luxury 11, Premier 12). Others → Poké Ball.
+fn ball_to_gen3(b: u16) -> u16 {
+    match b {
+        1 => 4,
+        2 => 3,
+        3 => 2,
+        4 => 1,
+        5 => 12,
+        7 => 6,
+        8 => 8,
+        9 => 7,
+        11 => 10,
+        13 => 9,
+        14 => 11,
+        23 => 5,
+        _ => 4,
+    }
+}
+fn ball_from_gen3(b: u16) -> u16 {
+    (1..=27).find(|&x| ball_to_gen3(x) == b && x != 0).filter(|_| (1..=12).contains(&b)).unwrap_or(1)
+}
+
+fn put16(b: &mut [u8], o: usize, v: u16) {
+    b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+}
+fn put32(b: &mut [u8], o: usize, v: u32) {
+    b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+}
+
 /// A pk3's bytes decrypted, with the four parts put back in G A E M order (the layout
-/// CFRU uses), padded to the 100-byte party size.
+/// CFRU uses), padded to the 100-byte party size. None if its checksum is wrong.
 fn plain(raw: &[u8]) -> Option<Vec<u8>> {
     if raw.len() < 80 {
         return None;
@@ -751,6 +812,10 @@ fn plain(raw: &[u8]) -> Option<Vec<u8>> {
         let w = u32le(raw, 0x20 + i * 4) ^ key;
         data[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
     }
+    let sum = (0..24).fold(0u16, |a, i| a.wrapping_add(u16le(&data, i * 2)));
+    if sum != u16le(raw, 0x1C) {
+        return None;
+    }
     let order = ORDERS[(pid % 24) as usize].as_bytes();
     let mut out = vec![0u8; 100];
     out[..raw.len().min(100)].copy_from_slice(&raw[..raw.len().min(100)]);
@@ -761,17 +826,61 @@ fn plain(raw: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// pokeemerald-expansion packs extra data into Gen 3's fields: species and moves are
-/// 11 bits (tera type / evolution trackers above), experience 21 bits (an extra nickname
-/// character above), the held item 10 bits. Clears those extras from a `plain` copy.
+/// Is this a whole expansion (or Gen 3) Pokémon, its checksum intact?
+pub fn pk3x_ok(raw: &[u8]) -> bool {
+    plain(raw).is_some()
+}
+
+/// The reverse of `plain`: a G A E M ordered box Pokémon (first 80 bytes) shuffled for
+/// its PID, checksummed and encrypted.
+fn seal(p: &[u8]) -> Vec<u8> {
+    let pid = u32le(p, 0);
+    let key = pid ^ u32le(p, 4);
+    let order = ORDERS[(pid % 24) as usize].as_bytes();
+    let mut data = [0u8; 48];
+    for (i, part) in order.iter().enumerate() {
+        let k = [b'G', b'A', b'E', b'M'].iter().position(|x| x == part).unwrap_or(0);
+        data[i * 12..i * 12 + 12].copy_from_slice(&p[0x20 + k * 12..0x20 + k * 12 + 12]);
+    }
+    let sum = (0..24).fold(0u16, |a, i| a.wrapping_add(u16le(&data, i * 2)));
+    let mut out = p[..80].to_vec();
+    put16(&mut out, 0x1C, sum);
+    for i in 0..12 {
+        let w = u32le(&data, i * 4) ^ key;
+        out[0x20 + i * 4..0x24 + i * 4].copy_from_slice(&w.to_le_bytes());
+    }
+    out
+}
+
+/// A `plain` expansion Pokémon rewritten with Gen 3's meanings, for reading it and for
+/// the CFRU → official conversion: extras masked off species, item, experience and
+/// moves; the ball back in the origins bits; the ability in IV bit 31 (a hidden ability
+/// becomes the first, as official games before Gen 5 have none).
 fn expansion_fields(p: &mut [u8]) {
-    let put16 = |p: &mut [u8], o: usize, v: u16| p[o..o + 2].copy_from_slice(&v.to_le_bytes());
     put16(p, 0x20, u16le(p, 0x20) & 0x7FF); // species
     put16(p, 0x22, u16le(p, 0x22) & 0x3FF); // held item
-    let exp = u32le(p, 0x24) & 0x1F_FFFF;
-    p[0x24..0x28].copy_from_slice(&exp.to_le_bytes());
+    put32(p, 0x24, u32le(p, 0x24) & 0x1F_FFFF); // experience
     for k in 0..4 {
         put16(p, 0x2C + 2 * k, u16le(p, 0x2C + 2 * k) & 0x7FF); // moves
+    }
+    let ball = ball_to_gen3(u16le(p, 0x2A) & 0x3F);
+    let origins = (u16le(p, 0x46) & !(0xF << 11)) | (ball << 11);
+    put16(p, 0x46, origins);
+    let ability = (u32le(p, 0x4C) >> 29) & 3;
+    let ivw = (u32le(p, 0x48) & 0x7FFF_FFFF) | if ability == 1 { 1 << 31 } else { 0 };
+    put32(p, 0x48, ivw);
+}
+
+/// National Dex number of an expansion species: trusted up to Gen 8; past that only when
+/// the default nickname agrees (higher numbers are regional forms in older versions).
+fn expansion_national(sp: u16, nick: &str) -> Option<u16> {
+    let d = dex();
+    if sp == 0 {
+        None
+    } else if sp <= EXPANSION_LAST_NATIONAL {
+        Some(sp)
+    } else {
+        (super::dex::ident(&d.name(sp)) == super::dex::ident(nick)).then_some(sp)
     }
 }
 
@@ -801,62 +910,167 @@ pub fn uses_national_numbers(mons: &[Mon]) -> bool {
     national > gen3
 }
 
-/// Re-reads Emerald-layout Pokémon whose species (and moves) are National Dex / official
-/// numbers. Each becomes an official PK5 / PK6 / PK7 the bank can hold, the same way
-/// CFRU hacks' Pokémon do; held items use the hack's own numbering, so they aren't kept.
-pub fn renumber_national(mons: Vec<Mon>) -> Vec<Mon> {
+/// One expansion Pokémon (80-byte box or 100-byte party form) as Lantern shows it. Kept
+/// in its native form (format "pk3x", the 80 box bytes), so it can be stored and moved
+/// between expansion hacks without losing anything.
+pub fn read_pk3x(raw: &[u8], party: bool, location: String, place: Place) -> Option<Mon> {
     let d = dex();
-    let max_move = 900usize;
-    let tables = CfruTables {
-        names: vec![None; 2048],
-        // Regional forms past Gen 8 aren't trusted by number (see below).
-        national: (0..2048u16).map(|sp| (sp >= 1 && sp <= EXPANSION_LAST_NATIONAL).then_some(sp)).collect(),
-        moves: (0..=max_move as u16)
-            .map(|mv| {
-                let name = d.move_name(mv);
-                (mv > 0 && !name.starts_with("Move #")).then(|| (name, Some(mv)))
-            })
-            .collect(),
+    if u32le(raw, 0) == 0 && u32le(raw, 4) == 0 {
+        return None;
+    }
+    let (mut p, problem) = match plain(raw) {
+        Some(p) => (p, None),
+        None => {
+            // Bad checksum: show it as Gen 3 would, flagged.
+            let mut m = read_mon(raw, party, location, place)?;
+            m.format = PK3X.into();
+            m.raw = Some(raw[..80].to_vec());
+            return Some(m);
+        }
     };
+    expansion_fields(&mut p);
+    let sp = u16le(&p, 0x20);
+    if sp == 0 {
+        return None;
+    }
+    let pid = u32le(&p, 0);
+    let otid = u32le(&p, 4);
+    let (tid, sid) = (otid & 0xFFFF, otid >> 16);
+    let nick = text(&p[0x08..0x12]);
+    let national = expansion_national(sp, &nick);
+    let base = national.or_else(|| d.national_from_ident(&nick));
+    let species = match (national, base) {
+        (Some(n), _) => d.name(n),
+        (None, Some(n)) => format!("{} (regional form)", d.name(n)),
+        (None, None) => format!("Species #{sp} (this game's numbering)"),
+    };
+    let exp = u32le(&p, 0x24);
+    let level = if party && raw.len() >= 100 && raw[0x54] > 0 { raw[0x54] } else { base.map(|n| d.level(n, exp)).unwrap_or(1) };
+    let ivw = u32le(&p, 0x48);
+    let e = &p[0x38..0x44];
+    let item = u16le(&p, 0x22);
+    Some(Mon {
+        national,
+        nickname: (!nick.is_empty() && super::dex::ident(&nick) != super::dex::ident(&species) && national.is_some()).then_some(nick),
+        species,
+        level,
+        shiny: (tid ^ sid ^ (pid & 0xFFFF) ^ (pid >> 16)) < 8,
+        egg: (ivw >> 30) & 1 == 1 || p[0x13] & 4 != 0,
+        nature: Some(NATURES[(pid % 25) as usize].to_string()),
+        item: (item != 0).then(|| format!("Item #{item} (this hack's numbering)")),
+        moves: (0..4).map(|k| u16le(&p, 0x2C + 2 * k)).filter(|&mv| mv != 0).map(|mv| d.move_name(mv)).collect(),
+        ivs: Some([0, 5, 10, 20, 25, 15].map(|s| ((ivw >> s) & 31) as u8)),
+        evs: Some([e[0], e[1], e[2], e[4], e[5], e[3]]),
+        ot: Some(text(&p[0x14..0x1B])),
+        ot_id: Some(tid),
+        location,
+        place,
+        problem,
+        format: PK3X.into(),
+        raw: Some(raw[..80].to_vec()),
+        form: 0,
+    })
+}
+
+/// Re-reads Emerald-layout Pokémon whose save numbers species by National Dex.
+pub fn renumber_national(mons: Vec<Mon>) -> Vec<Mon> {
     mons.into_iter()
         .map(|m| {
-            let Some(mut p) = m.raw.as_deref().filter(|_| m.format == "pk3").and_then(plain) else { return m };
-            expansion_fields(&mut p);
-            let sp = u16le(&p, 0x20);
-            let nick = text(&p[0x08..0x12]);
-            // Past Gen 8 the number may be a regional form: believe it only when the
-            // default nickname agrees.
-            let national = if sp <= EXPANSION_LAST_NATIONAL {
-                Some(sp)
-            } else {
-                (super::dex::ident(&d.name(sp)) == super::dex::ident(&nick)).then_some(sp)
-            };
-            // Box Pokémon have no level byte: work it out from experience.
-            if p[0x54] == 0 || !matches!(m.place, Place::Party(_)) {
-                if let Some(n) = national {
-                    p[0x54] = d.level(n, u32le(&p, 0x24));
-                }
+            let party = matches!(m.place, Place::Party(_));
+            match m.raw.as_deref().filter(|_| m.format == "pk3") {
+                Some(raw) => read_pk3x(raw, party, m.location.clone(), m.place.clone()).unwrap_or(m),
+                None => m,
             }
-            let mut out = if national.is_some() && sp > EXPANSION_LAST_NATIONAL {
-                // A Gen 9 species the nickname confirmed.
-                let mut t = CfruTables { names: tables.names.clone(), national: tables.national.clone(), moves: tables.moves.clone() };
-                t.national[sp as usize] = Some(sp);
-                cfru_mon(&p, Some(&t), m.location.clone(), m.place)
-            } else {
-                cfru_mon(&p, Some(&tables), m.location.clone(), m.place)
-            };
-            if out.national.is_none() {
-                // A form Lantern can't map: name it after the species its nickname says.
-                if let Some(n) = d.national_from_ident(&nick) {
-                    out.species = format!("{} (regional form)", d.name(n));
-                    if out.level == 0 {
-                        out.level = d.level(n, u32le(&p, 0x24));
-                    }
-                    out.nickname = None;
-                    out.problem = Some(format!("a regional form of {} (this hack's species #{sp}), which Lantern can't convert yet", d.name(n)));
-                }
-            }
-            out
         })
         .collect()
+}
+
+/// An expansion Pokémon as an official one (PK5 / PK6 / PK7, like a CFRU hack's): its
+/// species and moves are already official numbers.
+pub fn pk3x_to_official(raw: &[u8]) -> Result<(Vec<u8>, &'static str), String> {
+    let mut p = plain(raw).ok_or("this Pokémon's data is corrupt (checksum)")?;
+    expansion_fields(&mut p);
+    let sp = u16le(&p, 0x20);
+    let nick = text(&p[0x08..0x12]);
+    let national = expansion_national(sp, &nick).ok_or_else(|| {
+        match dex().national_from_ident(&nick) {
+            Some(n) => format!("it's a regional form of {} (this hack's species #{sp}), which Lantern can't convert yet", dex().name(n)),
+            None => format!("Lantern can't tell which species #{sp} is"),
+        }
+    })?;
+    if p[0x54] == 0 {
+        p[0x54] = dex().level(national, u32le(&p, 0x24));
+    }
+    let moves = [0, 1, 2, 3].map(|k| u16le(&p, 0x2C + 2 * k));
+    super::convert::cfru_to_bank(&p, national, moves)
+}
+
+/// An official Gen 3 Pokémon (pk3) for an expansion hack: species renumbered by National
+/// Dex, the ball and ability moved where expansion keeps them. Its held item is dropped
+/// (expansion has its own item list).
+pub fn pk3_to_pk3x(raw: &[u8]) -> Result<Vec<u8>, String> {
+    let mut p = plain(raw).ok_or("this Pokémon's data is corrupt (checksum)")?;
+    let internal = u16le(&p, 0x20);
+    let national = dex().gen3_national(internal).ok_or_else(|| format!("unknown Gen 3 species #{internal}"))?;
+    put16(&mut p, 0x20, national); // tera type 0
+    put16(&mut p, 0x22, 0); // held item
+    // Experience fits 21 bits (Gen 3's maximum is 1,640,000); no 11th nickname character.
+    let exp = u32le(&p, 0x24) & 0x1F_FFFF;
+    put32(&mut p, 0x24, exp);
+    let origins = u16le(&p, 0x46);
+    let ball = ball_from_gen3((origins >> 11) & 0xF);
+    put16(&mut p, 0x2A, ball); // ball, no 12th nickname character
+    put16(&mut p, 0x46, origins & !(0xF << 11)); // Dynamax level 0
+    let ivw = u32le(&p, 0x48);
+    let ability = ivw >> 31;
+    put32(&mut p, 0x48, ivw & 0x7FFF_FFFF); // Gigantamax off
+    let ribbons = (u32le(&p, 0x4C) & !(0xF << 27)) | (ability << 29); // shadow / unused off
+    put32(&mut p, 0x4C, ribbons);
+    put16(&mut p, 0x1E, 0); // HP lost / shiny modifier
+    p[0x12] &= 7; // language only (no nature mint)
+    Ok(seal(&p))
+}
+
+#[cfg(test)]
+mod expansion_tests {
+    use super::*;
+
+    /// An official Gen 3 Wingull (ability 2, Great Ball) renumbered for an expansion hack
+    /// reads back as the same Pokémon.
+    #[test]
+    fn pk3_to_pk3x_keeps_the_pokemon() {
+        let d = dex();
+        let internal = (1..=411u16).find(|&i| d.gen3_national(i) == Some(278)).unwrap();
+        let mut p = vec![0u8; 100];
+        put32(&mut p, 0, 0x1234_5679); // PID
+        put32(&mut p, 4, 0x0000_2611); // OT id
+        p[0x08..0x12].copy_from_slice(&[0xFF; 10]); // no nickname
+        p[0x12] = 2; // English
+        put16(&mut p, 0x20, internal);
+        put16(&mut p, 0x22, 13); // a held item (dropped)
+        put32(&mut p, 0x24, 1000); // experience
+        put16(&mut p, 0x2C, 17); // Wing Attack
+        put16(&mut p, 0x2E, 45); // Growl
+        put16(&mut p, 0x46, 15 | (3 << 11)); // met Lv 15, Great Ball
+        put32(&mut p, 0x48, 31 | (1 << 31)); // HP IV 31, second ability
+        let raw = seal(&p);
+        assert!(pk3x_ok(&raw));
+        let x = pk3_to_pk3x(&raw).unwrap();
+        let m = read_pk3x(&x, false, String::new(), Place::Box(0, 0)).unwrap();
+        assert_eq!(m.national, Some(278));
+        assert_eq!(m.species, "Wingull");
+        assert_eq!(m.moves, vec!["Wing Attack".to_string(), "Growl".to_string()]);
+        assert_eq!(m.level, d.level(278, 1000));
+        assert_eq!(m.item, None);
+        assert_eq!(m.ivs.unwrap()[0], 31);
+        let q = plain(&x).unwrap();
+        assert_eq!(u16le(&q, 0x2A) & 0x3F, 2, "Great Ball in expansion's numbering");
+        assert_eq!((u32le(&q, 0x4C) >> 29) & 3, 1, "second ability");
+        assert_eq!(u32le(&q, 0x48) >> 31, 0, "no Gigantamax");
+        assert_eq!((u16le(&q, 0x46) >> 11) & 0xF, 0, "no Dynamax level");
+        // And on to an official game again: Wingull at the same level.
+        let (bytes, f) = pk3x_to_official(&x).unwrap();
+        assert_eq!(f, "pk5");
+        assert_eq!(u16le(&crate::bank::convert::pk4_plain(&bytes).unwrap(), 0x08), 278);
+    }
 }
