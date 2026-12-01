@@ -575,7 +575,7 @@ impl SettingsView {
                 let tw = match pad {
                     None if label.trim().is_empty() => space * label.len() as f32,
                     None => gfx.measure(label.trim(), size, false).0 + space * (lead + trail) as f32,
-                    Some(_) => (gfx.measure(&label, 16.0, true).0 + 18.0).max(30.0) + 4.0,
+                    Some(_) => (gfx.measure(&label, 13.0, true).0 + 12.0).max(22.0) + 3.0,
                 };
                 if x + tw > m + w && x > m {
                     x = m;
@@ -588,18 +588,19 @@ impl SettingsView {
                         }
                     }
                     Some(is_pad) => {
-                        let bw = tw - 4.0;
+                        let bw = tw - 3.0;
                         let (fill, ink) = if is_pad {
                             (Color::RGBA(255, 255, 255, 235), Color::RGBA(12, 14, 20, 255))
                         } else {
                             (Color::RGBA(70, 74, 86, 255), WHITE)
                         };
+                        // Small enough to sit in the line like a word.
                         if is_pad {
-                            gfx.pill(x, y - 2.0, bw, 30.0, fill);
+                            gfx.pill(x, y + 3.0, bw, 22.0, fill);
                         } else {
-                            gfx.rounded(x, y - 2.0, bw, 30.0, 6.0, fill);
+                            gfx.rounded(x, y + 3.0, bw, 22.0, 5.0, fill);
                         }
-                        gfx.text(&label, 16.0, true, x + bw / 2.0, y + 3.0, ink, Align::Center);
+                        gfx.text(&label, 13.0, true, x + bw / 2.0, y + 6.0, ink, Align::Center);
                     }
                 }
                 x += tw;
