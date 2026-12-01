@@ -402,7 +402,7 @@ impl SettingsView {
         gfx.text("SETTINGS", 20.0, true, m, 50.0, with_alpha(WHITE, 170), Align::Left);
         gfx.text(if self.guide.is_some() { "Guide" } else { "Lantern" }, 40.0, true, m, 84.0, WHITE, Align::Left);
         if let Some(scroll) = self.guide {
-            self.draw_guide(gfx, m, scroll, lw);
+            self.draw_guide(gfx, m, scroll, lw, xbox);
             crate::hints(gfx, &[("▲▼", "Scroll"), ("B", "Back")], xbox);
             return;
         }
@@ -487,33 +487,74 @@ fn update_label() -> &'static str {
     }
 }
 
-/// The guide: (heading, text) lines; a heading has empty text.
+/// The guide: (heading, text) lines; a heading has empty text. In text, {A} is a
+/// controller button (drawn as a badge in the pad's own labels) and [Esc] a keyboard key
+/// (drawn as a key cap), so neither reads as an ordinary letter.
 const GUIDE: &[(&str, &str)] = &[
     ("Getting started", ""),
-    ("", "Add games with Add Game in the library (or drop them into ~/Games/ROMs). Lantern recognises the game, sets it up and moves it out of Downloads into ~/Games."),
+    ("", "{X} or [N] opens Add Game: pick a ROM, a fan game's folder or a zip. Lantern recognises the game, sets it up and moves it out of Downloads into ~/Games."),
     ("", "3DS games need your console's keys and raw DS dumps need bios7.bin: Settings → Import console files…"),
     ("", "Release builds include their emulator cores. If a game can't start, Lantern says why when it opens."),
+    ("Library", ""),
+    ("", "{A} or [Enter] opens a game's menu: Play, which save to use, the route guide, gifts and artwork."),
+    ("", "{Y} or [P] Poké Bank · {View} or [V] Saves · {Start} or [S] Settings · {LB} {RB} or [[] []] switch save profile."),
     ("Playing", ""),
-    ("", "A on a game opens its menu: Play, which save to use, the route guide, gifts, artwork and more."),
-    ("", "While playing, the pause menu (Esc / both stick clicks) has save states, fast-forward, the route guide and quitting. Hotkeys are in Settings → Controls…"),
+    ("", "{Guide} or [Esc] opens the pause menu (on a Steam Deck: click both sticks)."),
+    ("", "[F2] save state · [F4] load state · hold [Tab] to fast-forward · [H] route guide panel. On a controller: {Guide}+{RB} save state, {Guide}+{LB} load state, {R3} route guide panel. Change any of them in Settings → Controls…"),
     ("Poké Bank", ""),
-    ("", "Every Pokémon in every save, sorted by game. A on a Pokémon: copy or move it between games or into Lantern's own bank, or rename it."),
-    ("", "View / V filters (type, IVs, shiny…), F or LB searches. Every save is backed up before it's read or written."),
+    ("", "{A} on a Pokémon: copy or move it between games or into Lantern's own bank, or rename it. {View} or [V] filters, {LB} or [F] searches, {X} or [N] rescans, {B} goes back."),
+    ("", "Every save is backed up before it's read or written."),
     ("Where things live", ""),
     ("", "~/Games — your games (ROMs, fan games), patches, gift cards, Game Art, System Files and Imports (e.g. your PokéSprite zip)."),
     ("", "~/.config/lantern — library.toml, settings, controls, art choices and your console keys."),
-    ("", "~/.local/share/lantern — saves, save states, play time, Lantern's Pokémon bank, sprites and save backups (bank/backups, the newest 5 per game plus older-backups.zip)."),
+    ("", "~/.local/share/lantern — saves, save states, play time, Lantern's Pokémon bank, sprites and save backups (bank/backups: the newest 5 per game plus older-backups.zip)."),
     ("", "On Windows these are %APPDATA% and %LOCALAPPDATA%\\lantern; on macOS ~/Library/Application Support/lantern."),
     ("Updates and help", ""),
-    ("", "Settings → Check for updates (never automatic). From a terminal: lantern --help, lantern --setup (what each game needs) and lantern --tidy (keeps every file in ~/Games)."),
+    ("", "Settings → Check for updates (never automatic). In a terminal: lantern --help, lantern --setup (what each game needs), lantern --tidy (keeps every file in ~/Games)."),
 ];
 
+/// A piece of a guide line: words, a controller button or a keyboard key.
+enum Piece {
+    Word(String),
+    Pad(String),
+    Key(String),
+}
+
+fn pieces(text: &str) -> Vec<Piece> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let next = rest.find(['{', '[']).unwrap_or(rest.len());
+        for w in rest[..next].split_inclusive(' ') {
+            if !w.is_empty() {
+                out.push(Piece::Word(w.to_string()));
+            }
+        }
+        rest = &rest[next..];
+        if rest.is_empty() {
+            break;
+        }
+        let (open, close, pad) = if rest.starts_with('{') { ('{', '}', true) } else { ('[', ']', false) };
+        // "[[]" and "[]]" are the bracket keys themselves.
+        let end = rest[1..].find(close).map(|e| e + 1).unwrap_or(rest.len() - 1);
+        let _ = open;
+        // "[]]": the key named "]" (its name is empty up to the first ']').
+        let (name, skip) = if rest[1..end].is_empty() && !pad { (close.to_string(), end + 2) } else { (rest[1..end].to_string(), end + 1) };
+        out.push(if pad { Piece::Pad(name) } else { Piece::Key(name) });
+        rest = &rest[skip.min(rest.len())..];
+    }
+    out
+}
+
 impl SettingsView {
-    fn draw_guide(&mut self, gfx: &mut Gfx, m: f32, scroll: usize, lw: f32) {
+    fn draw_guide(&mut self, gfx: &mut Gfx, m: f32, scroll: usize, lw: f32, xbox: bool) {
         let w = (lw - 2.0 * m).min(1200.0);
+        let (size, lh) = (21.0, 34.0);
+        // Measuring drops trailing spaces, so a space's width is measured on its own.
+        let space = gfx.measure("a a", size, false).0 - gfx.measure("aa", size, false).0;
         let mut y = 160.0;
         for (head, text) in GUIDE.iter().skip(scroll) {
-            if y > 960.0 {
+            if y > 950.0 {
                 break;
             }
             if !head.is_empty() {
@@ -522,11 +563,48 @@ impl SettingsView {
                 y += 30.0;
                 continue;
             }
-            for l in crate::wrap(gfx, text, 21.0, w) {
-                gfx.text(&l, 21.0, false, m, y, WHITE, Align::Left);
-                y += 30.0;
+            let mut x = m;
+            for p in pieces(text) {
+                let (label, pad) = match &p {
+                    Piece::Word(s) => (s.clone(), None),
+                    Piece::Pad(b) => (crate::hint_label(b, xbox), Some(true)),
+                    Piece::Key(k) => (k.clone(), Some(false)),
+                };
+                let lead = label.len() - label.trim_start().len();
+                let trail = label.len() - label.trim_end().len();
+                let tw = match pad {
+                    None if label.trim().is_empty() => space * label.len() as f32,
+                    None => gfx.measure(label.trim(), size, false).0 + space * (lead + trail) as f32,
+                    Some(_) => (gfx.measure(&label, 16.0, true).0 + 18.0).max(30.0) + 4.0,
+                };
+                if x + tw > m + w && x > m {
+                    x = m;
+                    y += lh;
+                }
+                match pad {
+                    None => {
+                        if !label.trim().is_empty() {
+                            gfx.text(label.trim(), size, false, x + space * lead as f32, y, WHITE, Align::Left);
+                        }
+                    }
+                    Some(is_pad) => {
+                        let bw = tw - 4.0;
+                        let (fill, ink) = if is_pad {
+                            (Color::RGBA(255, 255, 255, 235), Color::RGBA(12, 14, 20, 255))
+                        } else {
+                            (Color::RGBA(70, 74, 86, 255), WHITE)
+                        };
+                        if is_pad {
+                            gfx.pill(x, y - 2.0, bw, 30.0, fill);
+                        } else {
+                            gfx.rounded(x, y - 2.0, bw, 30.0, 6.0, fill);
+                        }
+                        gfx.text(&label, 16.0, true, x + bw / 2.0, y + 3.0, ink, Align::Center);
+                    }
+                }
+                x += tw;
             }
-            y += 8.0;
+            y += lh + 6.0;
         }
     }
 }
