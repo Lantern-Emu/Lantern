@@ -162,7 +162,7 @@ fn export(lib: &Library) -> Result<PathBuf, String> {
     let f = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
     let mut z = zip::ZipWriter::new(f);
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    let mut add = |z: &mut zip::ZipWriter<std::fs::File>, src: &Path, as_name: &str| -> Result<(), String> {
+    let add = |z: &mut zip::ZipWriter<std::fs::File>, src: &Path, as_name: &str| -> Result<(), String> {
         let b = std::fs::read(src).map_err(|e| e.to_string())?;
         let mut o = opts;
         if let Ok(t) = std::fs::metadata(src).and_then(|m| m.modified()) {
@@ -342,7 +342,7 @@ impl SavesView {
                 v.push(("Back".into(), String::new(), true));
                 v
             }
-            Page::GiftConfirm(g) => vec![
+            Page::GiftConfirm(_g) => vec![
                 (format!("Send to {}", self.game.as_ref().map(|x| x.title.as_str()).unwrap_or("the game")), "A backup of the save is made first".into(), true),
                 ("Cancel".into(), String::new(), true),
             ],
@@ -508,7 +508,7 @@ impl SavesView {
                     self.go(Page::Home);
                 }
             }
-            Page::Gifts(list, waiting) => match list.get(sel).cloned() {
+            Page::Gifts(list, _waiting) => match list.get(sel).cloned() {
                 Some(g) => self.go(Page::GiftConfirm(g)),
                 None => self.go(Page::Home),
             },

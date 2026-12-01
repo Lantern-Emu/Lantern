@@ -356,6 +356,8 @@ struct Session {
     /// The "Swap DS screens" hotkey: which DS screen is on the left.
     ds_swap: bool,
     menu: Option<usize>,
+    /// A pause-menu row's dropdown (Speed, Route guide, Screens).
+    menu_popup: Option<ui::Popup>,
     /// Fast-forward switched on from the pause menu: Some(speed), 0 = as fast as possible.
     ff: Option<u32>,
     ff_acc: f64,
@@ -471,6 +473,7 @@ impl Session {
             ds_stacked_now: true,
             ds_votes: 0,
             ds_swap: false,
+            menu_popup: None,
             menu: None,
             ff: None,
             ff_acc: 0.0,
@@ -766,8 +769,8 @@ impl Session {
                 let y = top + i as f32 * step;
                 gfx.hit(MARGIN - 28.0, y - 8.0, 560.0, step - 4.0, Hit::Item(2, i));
                 let label = match *item {
-                    "Fast forward" => format!("{item}: {}", self.ff.map(settings::ff_label).unwrap_or_else(|| "Off".into())),
-                    "Route guide panel" => format!("{item}: {}", if self.hud { "Shown" } else { "Hidden" }),
+                    "Speed" => format!("{item}: {}", self.ff.map(settings::ff_label).unwrap_or_else(|| "Normal".into())),
+                    "Route guide" if self.guide.has_panel() => format!("{item}: panel {}", if self.hud { "shown" } else { "hidden" }),
                     "Screens" => format!(
                         "{item}: {}",
                         if self.ds_side_by_side == Some(true) { "Side by side" } else { "Stacked" }
@@ -776,6 +779,11 @@ impl Session {
                 };
                 if i == sel {
                     let (tw, _) = gfx.measure(&label, fs, true);
+                    if let Some(p) = &mut self.menu_popup {
+                        p.x = MARGIN + tw + 48.0;
+                        p.y = y - 8.0;
+                        p.w = 320.0;
+                    }
                     gfx.pill(MARGIN - 28.0, y - 8.0, tw + 56.0, step - 6.0, WHITE);
                     gfx.text(&label, fs, true, MARGIN, y, rgba(12, 14, 20, 255), Align::Left);
                 } else {
@@ -802,17 +810,19 @@ impl Session {
                     gfx.text(l, 19.0, false, bx + 28.0, y0 + 6.0 + k as f32 * 27.0, rgba(255, 255, 255, 210), Align::Left);
                 }
             }
-            hints(gfx, &[("A", "Select"), ("B", "Resume")], self.xbox);
+            if let Some(p) = &self.menu_popup {
+                p.draw(gfx);
+                hints(gfx, &[("A", "Choose"), ("B", "Close")], self.xbox);
+            } else {
+                hints(gfx, &[("A", "Select"), ("B", "Resume")], self.xbox);
+            }
         }
     }
 
     fn menu_items(&self) -> Vec<&'static str> {
-        let mut v = vec!["Resume", "Save state", "Load state", "Fast forward"];
-        if !self.guide.locs().is_empty() {
+        let mut v = vec!["Resume", "Save state", "Load state", "Speed"];
+        if !self.guide.locs().is_empty() || self.guide.has_panel() {
             v.push("Route guide");
-        }
-        if self.guide.has_panel() {
-            v.push("Route guide panel");
         }
         v.push("Set as artwork");
         if self.ds_side_by_side.is_some() {
@@ -822,8 +832,54 @@ impl Session {
         v
     }
 
+    /// The dropdown for a pause-menu row, and which option is current; None for rows
+    /// that act straight away.
+    fn menu_options(&self, item: &str) -> Option<(Vec<String>, usize)> {
+        match item {
+            "Speed" => {
+                let mut o = vec!["Normal".to_string()];
+                o.extend(settings::FF_SPEEDS.iter().map(|v| settings::ff_label(*v)));
+                let cur = self.ff.and_then(|f| settings::FF_SPEEDS.iter().position(|v| *v == f)).map(|i| i + 1).unwrap_or(0);
+                Some((o, cur))
+            }
+            "Route guide" => {
+                let mut o = Vec::new();
+                if !self.guide.locs().is_empty() {
+                    o.push("Open the full guide".to_string());
+                }
+                if self.guide.has_panel() {
+                    o.push(if self.hud { "Hide the panel".into() } else { "Show the panel beside the game".into() });
+                }
+                Some((o, 0))
+            }
+            "Screens" => Some((
+                vec!["Side by side".into(), "Stacked".into(), "Swap the two screens".into()],
+                if self.ds_side_by_side == Some(true) { 0 } else { 1 },
+            )),
+            _ => None,
+        }
+    }
+
+    /// Applies a choice from a pause-menu dropdown.
+    fn menu_choose(&mut self, item: &str, choice: &str) {
+        match (item, choice) {
+            ("Speed", "Normal") => self.ff = None,
+            ("Speed", c) => {
+                self.ff = settings::FF_SPEEDS.iter().copied().find(|v| settings::ff_label(*v) == c);
+                self.ff_acc = 0.0;
+            }
+            ("Route guide", "Open the full guide") => self.open_browse(),
+            ("Route guide", _) => self.toggle_hud(),
+            ("Screens", "Side by side") => self.ds_side_by_side = self.ds_side_by_side.map(|_| true),
+            ("Screens", "Stacked") => self.ds_side_by_side = self.ds_side_by_side.map(|_| false),
+            ("Screens", _) => self.ds_swap = !self.ds_swap,
+            _ => {}
+        }
+    }
+
     /// Closes Lantern's pause menu and goes back to the game.
     fn close_menu(&mut self) {
+        self.menu_popup = None;
         self.menu = None;
         self.audio.resume();
         // Buttons still held from the menu aren't new presses in the game.
@@ -1192,11 +1248,10 @@ fn describe_option(item: &str, era: &str) -> String {
         "Resume" => "Back to the game.".into(),
         "Save state" => format!("Takes a snapshot of this exact moment, separate from the game's own save (one snapshot per save profile; making a new one replaces the old). Handy before a tough battle or a shiny attempt.{}", if era == "pc" { "" } else { "" }),
         "Load state" => format!("Jumps back to the snapshot you saved with Save state. For shiny hunting: Save state right before talking to the Pokémon, and Load state if it isn't shiny.{}", rng_note),
-        "Fast forward" => "Runs the game faster: Off → 2× → 3× → 4× → 8× → Max, then off again. Sound is muted while it's on. Holding Tab fast-forwards at the speed set in Settings.".into(),
+        "Speed" => "Runs the game faster: 2×, 3×, 4×, 8× or Max (as fast as this computer can), until you set it back to Normal. Sound is muted meanwhile. Holding Tab fast-forwards at the speed set in Settings.".into(),
         "Set as artwork" => "Saves what's on screen right now as this game's cover and background in the library. Works offline; title screens make great covers.".into(),
-        "Route guide" => "Every wild Pokémon in every place in this game: grass, caves, surfing, fishing, gifts and one-time encounters, with levels and how often each appears. It opens on where you are. Works offline; the data is built into Lantern.".into(),
-        "Route guide panel" => "Shows or hides the panel beside the game with where you are, your party, and what can appear there. It follows you as you walk in FireRed, LeafGreen, Emerald, Ruby, Sapphire, Platinum, HeartGold, SoulSilver, Black, White, Black 2 and White 2, and in ROM hacks built on them, whose wild Pokémon Lantern reads from the hack's own files. Shortcut while playing: H, or click the right stick.".into(),
-        "Screens" => "DS only: show the two screens side by side (biggest on a wide monitor) or stacked like the console.".into(),
+        "Route guide" => "Every wild Pokémon in every place in this game: grass, caves, surfing, fishing, gifts and one-time encounters, with levels and how often each appears; it opens on where you are. The panel beside the game shows where you are, your party and what can appear there, and follows you as you walk in most GBA and DS games (and hacks built on them). Panel shortcut: H, or click the right stick (left stick on a Steam Deck). Works offline.".into(),
+        "Screens" => "DS only: the two screens side by side (biggest on a wide monitor) or stacked like the console, and which one comes first. Swap shortcut: F3, or click the left stick.".into(),
         "Reset" => format!("Restarts the game like turning the console off and on. Anything since your last in-game save is lost; your in-game save is kept. This is the classic soft reset for shiny hunting: save in-game right before the encounter, check it, Reset if it isn't shiny.{}", rng_note),
         "Quit to library" => "Leaves the game. Your in-game save is kept and written to disk; progress since your last in-game save is lost unless you made a Save state.".into(),
         _ => String::new(),
@@ -2079,7 +2134,12 @@ fn set_window_icon(window: &mut sdl2::video::Window) {
 fn make_gfx(video: &sdl2::VideoSubsystem, windowed: bool) -> Result<Gfx, String> {
     // An OpenGL renderer lets GPU-rendered cores (3DS) share the window.
     sdl2::hint::set("SDL_RENDER_DRIVER", "opengl");
-    let mut wb = video.window("Lantern", 1600, 900);
+    // Test hook: LANTERN_WINDOW=1280x800 sets the window size (e.g. a Steam Deck's screen).
+    let (w, h) = std::env::var("LANTERN_WINDOW")
+        .ok()
+        .and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))))
+        .unwrap_or((1600, 900));
+    let mut wb = video.window("Lantern", w, h);
     wb.position_centered().resizable().opengl();
     if !windowed {
         wb.fullscreen_desktop();
@@ -2773,9 +2833,15 @@ fn run() -> Result<(), String> {
                         extra.push(key(Keycode::Return, false));
                     }
                 }
-                (Hit::Item(2, i), Mode::Playing(s)) => {
+                (Hit::Item(2, i), Mode::Playing(s)) if s.menu_popup.is_none() => {
                     s.menu = Some(i);
                     extra.push(key(Keycode::Return, false));
+                }
+                (Hit::Item(ui::POPUP_LIST, i), Mode::Playing(s)) => {
+                    if let Some(p) = &mut s.menu_popup {
+                        p.sel = i.min(p.options.len().saturating_sub(1));
+                        extra.push(key(Keycode::Return, false));
+                    }
                 }
                 (Hit::Item(5, i), Mode::Saves(v)) => {
                     if v.click(i) {
@@ -3133,6 +3199,25 @@ fn run() -> Result<(), String> {
                         }
                         continue;
                     }
+                    // A row's dropdown is open: it gets the navigation.
+                    if let (Some(i), Some(p)) = (s.menu, &mut s.menu_popup) {
+                        match nav {
+                            Some(Nav::Up) => p.nav(true, false),
+                            Some(Nav::Down) => p.nav(false, true),
+                            Some(Nav::Back | Nav::Menu) => s.menu_popup = None,
+                            Some(Nav::Accept) => {
+                                let choice = p.options.get(p.sel).cloned().unwrap_or_default();
+                                s.menu_popup = None;
+                                let item = s.menu_items()[i];
+                                s.menu_choose(item, &choice);
+                                if s.browse.is_some() {
+                                    s.menu = None;
+                                }
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
                     // While the game runs, the Pause-menu hotkey opens the menu (see
                     // Controls); keys and buttons go to the game, not to menu navigation.
                     match (s.menu, nav) {
@@ -3141,6 +3226,19 @@ fn run() -> Result<(), String> {
                         }
                         (Some(i), Some(Nav::Up)) => s.menu = Some(i.saturating_sub(1)),
                         (Some(i), Some(Nav::Down)) => s.menu = Some((i + 1).min(s.menu_items().len() - 1)),
+                        (Some(i), Some(Nav::Accept)) if s.menu_options(s.menu_items()[i]).is_some() => {
+                            let item = s.menu_items()[i];
+                            let (opts, cur) = s.menu_options(item).unwrap_or_default();
+                            if opts.len() == 1 {
+                                // Only one thing to do: do it.
+                                s.menu_choose(item, &opts[0]);
+                                if s.browse.is_some() {
+                                    s.menu = None;
+                                }
+                            } else if !opts.is_empty() {
+                                s.menu_popup = Some(ui::Popup::new(i, opts, cur));
+                            }
+                        }
                         (Some(i), Some(Nav::Accept)) => match s.menu_items()[i] {
                             "Resume" => {
                                 s.close_menu();
@@ -3154,15 +3252,6 @@ fn run() -> Result<(), String> {
                                 app.toast(m);
                                 s.close_menu();
                             }
-                            "Fast forward" => {
-                                // Off → 2× → 3× → 4× → 8× → Max → Off
-                                s.ff = match s.ff {
-                                    None => Some(2),
-                                    Some(0) => None,
-                                    Some(v) => settings::FF_SPEEDS.iter().position(|x| *x == v).and_then(|i| settings::FF_SPEEDS.get(i + 1).copied()),
-                                };
-                                s.ff_acc = 0.0;
-                            }
                             "Set as artwork" => {
                                 let title = app.lib.games[s.idx].title.clone();
                                 match s.screen_art(&title) {
@@ -3173,9 +3262,6 @@ fn run() -> Result<(), String> {
                                     Err(e) => app.toast(format!("Couldn't save artwork: {e}")),
                                 }
                             }
-                            "Screens" => s.ds_side_by_side = s.ds_side_by_side.map(|v| !v),
-                            "Route guide" => s.open_browse(),
-                            "Route guide panel" => s.toggle_hud(),
                             "Reset" => {
                                 s.core.reset();
                                 s.close_menu();
@@ -3305,6 +3391,14 @@ fn run() -> Result<(), String> {
                 }
             }
             Mode::Playing(s) => {
+                // Test hook: LANTERN_TEST_MENU_AT=<seconds> opens the pause menu once.
+                if let Some(at) = std::env::var("LANTERN_TEST_MENU_AT").ok().and_then(|v| v.parse::<f32>().ok()) {
+                    if s.menu.is_none() && t0.elapsed().as_secs_f32() >= at {
+                        std::env::remove_var("LANTERN_TEST_MENU_AT");
+                        s.menu = Some(0);
+                        s.audio.pause();
+                    }
+                }
                 if s.menu.is_none() {
                     let ms = events.mouse_state();
                     let fired = s.sample_input(&events.keyboard_state(), &pads, (ms.x(), ms.y(), ms.left()));

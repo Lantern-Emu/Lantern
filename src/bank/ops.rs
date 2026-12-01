@@ -8,7 +8,6 @@
 //!    read-back doesn't match, the original bytes are put back.
 //!  * Party Pokémon are never removed (a game needs its party); they can be copied.
 
-use super::dex::dex;
 use super::convert;
 use super::gen3::{self, SaveFile};
 use super::gen4::{self, DpptFile, HgssFile};

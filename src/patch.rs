@@ -50,7 +50,7 @@ pub fn bps(src: &[u8], p: &[u8]) -> Result<Vec<u8>, String> {
         return Err("not a BPS patch".into());
     }
     let mut i = 4;
-    let mut num = |i: &mut usize| -> Result<usize, String> {
+    let num = |i: &mut usize| -> Result<usize, String> {
         let (mut data, mut shift) = (0usize, 1usize);
         loop {
             let x = *p.get(*i).ok_or("BPS patch is truncated")? as usize;

@@ -6,7 +6,7 @@ description = "All-in-one Pokémon emulator front end and Poké Bank"
 repository = "https://github.com/magicdongson/lantern"
 
 [dependencies]
-sdl2 = { version = "0.37", features = ["unsafe_textures"] }
+sdl2 = { version = "0.38", features = ["unsafe_textures"] }
 libloading = "0.8"
 fontdue = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
