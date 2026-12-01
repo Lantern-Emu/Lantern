@@ -490,7 +490,13 @@ impl Session {
             browse: None,
             pinned: None,
             xbox: controls::by_letter(&lib.button_layout, controls::pad_family()),
-            mapper: controls::Mapper::new(Some(&game.title), &game.system, controls::by_letter(&lib.button_layout, controls::pad_family())),
+            mapper: controls::Mapper::new(
+                Some(&game.title),
+                &game.system,
+                controls::by_letter(&lib.button_layout, controls::pad_family()),
+                // PokeDaisy's cores use the stick clicks for their HUD cursor.
+                core_path.to_string_lossy().to_lowercase().contains("pokedaisy"),
+            ),
             ff_hold: false,
         })
     }
