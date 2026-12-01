@@ -90,6 +90,16 @@ Last updated: 2026-11-30
 | Rename Pokémon (actions menu → Rename…) | ✅ | Written into the save through the backed-up write; box Pokémon only. Tested on Gen 3/4 save copies |
 | Forms (Alolan forms, Rotom, Giratina, Unown and more) | ✅ | Read from Gen 4–7 saves; form name, form types and PokéSprite form icons. Unit-tested |
 
+## Steam Deck
+
+| Feature | Status | Notes |
+|---|---|---|
+| Runs on SteamOS | ✅ | Built on Ubuntu 22.04 (glibc 2.34) so it runs on SteamOS's glibc; installed in ~/Applications/Lantern |
+| Non-Steam game in Game Mode, in the Emulation collection, with cover / wide / hero / logo art | ✅ | Added through Steam's own API (no Steam restart). Art in assets/steam/ |
+| Controls without the Steam button | ✅ | Pause menu = both stick clicks (also over PC games); R3 fast-forward, L3 route panel; swap DS screens from the pause menu |
+| 1280×800 screen | ✅ | Library, Settings and game menu checked by screenshot at 1280×800 |
+| Wine games on the Deck | ❌ | SteamOS has no Wine; would need Proton |
+
 ## Windows / PC fan games
 
 | Feature | Status | Notes |
@@ -109,7 +119,9 @@ Last updated: 2026-11-30
 |---|---|---|
 | Automatic setup when game files are added (Add Game or dropped into the game folders) | ✅ | Recognises the game from its header, decrypts 3DS packages (games added, updates/DLC installed), unscrambles raw DS dumps, then shows what's ready (route data, live tracking, Poké Bank). Tested with a scrambled DS dump and a 3DS update |
 | Background pickup of waiting files (at startup, then every minute on the library screen) | ✅ | Handled files are remembered in `auto-done.txt` |
-| `lantern --setup`: what's set up for every game | ✅ | |
+| `lantern --setup`: what's set up for every game | ✅ | Also says which save each game will use |
+| First launch without a library.toml | ✅ | Writes one from the installed libretro cores (RetroArch Flatpak / native / Steam, system) and ROM folders (incl. EmuDeck's on the SD card). Tested on a Steam Deck |
+| Saves from other emulators | ✅ | A game with no Lantern save continues the newest RetroArch / EmuDeck / DeSmuME / mGBA save for the same ROM (copied; the original is only read). Found your Lazarus save on the Deck |
 | Shelves (official / hacks / fan games), mouse + keyboard | ✅ | |
 | Game menu: A or a click on a game opens Play · Save ▸ · Misc. ▸ · Manage ▸ | ✅ | Save ▸ picks which save profile to play (becomes the ★). Misc. ▸ has Event gifts (games that take them), Poké Bank (opens on that game), Route guide, Controls for this game. Manage ▸ has Find artwork, Show the file in the file manager, Remove… (asked twice; the last question starts on “No, keep it”). Tested with screenshots in a sandbox, including a real remove-to-Trash |
 | Route guide from the library (no need to start the game) | ✅ | Places on the left, wild Pokémon on the right. Official games, Black-based and FireRed-based hacks; HeartGold-based hacks still need the in-game guide |
@@ -131,7 +143,7 @@ Last updated: 2026-11-30
 | Bulbagarden Archives box art in Search the internet (no key) | ✅ | Official games only: files named "<game> <region> boxart" (English first, then other regions), so LeafGreen never shows for FireRed. Live: FireRed, Platinum, Black 2 and Ultra Sun found; Unbound correctly nothing |
 | Settings (themes, SteamGridDB key, speeds, panel) with dropdowns | ✅ | 8 rows instead of 10; Add Game's Shelf and Copy / Move are dropdowns too |
 | Settings → Import console files…: pick a zip, 7z, folder or single file | ✅ | Finds aes_keys.txt, seeddb.bin, boot9 / boot11 (3DS), bios7, bios9, firmware (DS) and gba_bios (GBA) by name, checks each by its contents (size / layout), and copies it into Lantern's folder and ~/Games/System Files (SHA1SUMS refreshed). A different file already there is kept as `.old-<date>`; other files in the zip are left alone; key values are never shown. Tested with a zip of copies of your files: checksums match, and importing it again changes nothing |
-| Pause menu tidy-up (fewer rows, Speed as a dropdown, Controls for this game) | ❌ | Not done yet |
+| Pause menu tidy-up | 🟠 | Speed is a dropdown (Normal, 2×–8×, Max); Route guide and its panel are one row; DS Screens has Side by side / Stacked / Swap. Builds, not yet seen with a game running. "Controls for this game" still to do (needs Controls to open over a running game) |
 | Save export / import (zip) | ✅ | |
 | `lantern --doctor` health check | ✅ | |
 | App icon: an original anglerfish with a glowing lure (assets/icons/lantern.svg) | ✅ | On the window (taskbar / alt-tab), in the installers (PNG + Windows .ico), and in your app launcher |

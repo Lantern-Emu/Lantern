@@ -565,7 +565,7 @@ fn garc_prefix(version: u16, entry_count: usize, recs: &[GarcRecord]) -> R<Vec<u
 fn apply_garc(img: &mut Image, src_off: u64, patch: &Path, out: &Path, progress: &dyn Fn(String)) -> R<u64> {
     let f = File::open(patch).map_err(e)?;
     let mut z = zip::ZipArchive::new(f).map_err(|x| format!("{}: {x}", patch.display()))?;
-    let mut read_member = |z: &mut zip::ZipArchive<File>, name: &str| -> R<Vec<u8>> {
+    let read_member = |z: &mut zip::ZipArchive<File>, name: &str| -> R<Vec<u8>> {
         let mut v = Vec::new();
         z.by_name(name).map_err(|x| format!("{name}: {x}"))?.read_to_end(&mut v).map_err(e)?;
         Ok(v)
@@ -935,7 +935,7 @@ fn write_cxi(img: &mut Image, small: &BTreeMap<String, Vec<u8>>, romfs_new: &BTr
     let l1_size = l1.len() as u64;
     let master = hash_level(&l1);
     let mut w = bh.w;
-    let mut pad_to = |w: &mut std::io::BufWriter<File>, data: &[u8]| -> R<()> {
+    let pad_to = |w: &mut std::io::BufWriter<File>, data: &[u8]| -> R<()> {
         w.write_all(data).map_err(e)?;
         let extra = align(data.len() as u64, BLOCK) - data.len() as u64;
         w.write_all(&vec![0u8; extra as usize]).map_err(e)
@@ -990,7 +990,7 @@ fn write_cxi(img: &mut Image, small: &BTreeMap<String, Vec<u8>>, romfs_new: &BTr
     h[0x1C0..0x1E0].copy_from_slice(&Sha256::digest(&exefs[..0x200]));
     h[0x1E0..0x200].copy_from_slice(&Sha256::digest(&super_block));
 
-    let mut put = |w: &mut std::io::BufWriter<File>, at: u64, data: &[u8]| -> R<()> {
+    let put = |w: &mut std::io::BufWriter<File>, at: u64, data: &[u8]| -> R<()> {
         w.seek(SeekFrom::Start(at)).map_err(e)?;
         w.write_all(data).map_err(e)
     };

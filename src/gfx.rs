@@ -189,13 +189,6 @@ impl Gfx {
         let _ = self.canvas.copy_ex(&self.grad_h, src, r, 0.0, None, flip, false);
     }
 
-    pub fn circle(&mut self, cx: f32, cy: f32, radius: f32, c: Color) {
-        let r = self.r(cx - radius, cy - radius, radius * 2.0, radius * 2.0);
-        self.circle.set_color_mod(c.r, c.g, c.b);
-        self.circle.set_alpha_mod(c.a);
-        let _ = self.canvas.copy(&self.circle, None, r);
-    }
-
     /// Pill: a rectangle with fully rounded ends.
     pub fn pill(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color) {
         self.rounded(x, y, w, h, h / 2.0, c);
