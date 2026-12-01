@@ -494,7 +494,7 @@ impl Session {
                 Some(&game.title),
                 &game.system,
                 controls::by_letter(&lib.button_layout, controls::pad_family()),
-                // PokeDaisy's cores use the stick clicks for their HUD cursor.
+                // PokeDaisy's cores use the triggers (L2 / R2) for their HUD.
                 core_path.to_string_lossy().to_lowercase().contains("pokedaisy"),
             ),
             ff_hold: false,

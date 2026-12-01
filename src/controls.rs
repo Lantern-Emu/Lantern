@@ -610,10 +610,10 @@ pub struct Frame {
 }
 
 impl Mapper {
-    /// `sticks_to_game`: the core has its own controls on the stick clicks (PokeDaisy's
-    /// HUD cursor), so L3 / R3 go to the game as libretro buttons 14 / 15 and Lantern's
-    /// stick-click hotkeys step aside (both sticks together still opens the menu).
-    pub fn new(game: Option<&str>, system: &str, letters: bool, sticks_to_game: bool) -> Mapper {
+    /// `triggers_to_game`: the core has its own controls on the triggers (PokeDaisy's HUD
+    /// cursor and companion), so LT / RT go to the game as libretro L2 / R2 (12 / 13)
+    /// even on GBA / DS, whose own games have no such buttons.
+    pub fn new(game: Option<&str>, system: &str, letters: bool, triggers_to_game: bool) -> Mapper {
         let st = load();
         let mut g = Vec::new();
         let mut hot = Vec::new();
@@ -628,18 +628,13 @@ impl Mapper {
                     continue;
                 }
                 for c in effective(&st, game, h.id, dev, letters).0 {
-                    let stick = c.contains(&p(PadB::L3)) || c.contains(&p(PadB::R3));
-                    let both = c.contains(&p(PadB::L3)) && c.contains(&p(PadB::R3));
-                    if sticks_to_game && stick && !(both && h.id == "menu") {
-                        continue;
-                    }
                     hot.push((h.id, c));
                 }
             }
         }
-        if sticks_to_game {
-            g.push((14, vec![p(PadB::L3)]));
-            g.push((15, vec![p(PadB::R3)]));
+        if triggers_to_game && !g.iter().any(|(id, _)| *id == 12 || *id == 13) {
+            g.push((12, vec![p(PadB::LT)]));
+            g.push((13, vec![p(PadB::RT)]));
         }
         Mapper { game: g, hot, prev: BTreeSet::new(), consumed: BTreeSet::new(), armed: BTreeSet::new(), resync: true, stick_dpad: matches!(system, "gba" | "gb" | "gbc" | "nds") }
     }
