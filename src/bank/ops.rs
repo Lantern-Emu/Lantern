@@ -88,6 +88,7 @@ fn prepare(target: &GameReport, mon: &Mon) -> Result<Vec<u8>, String> {
     };
     // 1. The species must exist in the target game at all.
     let max = target.dex_max.unwrap_or(match to {
+        "pk3x" => 905,
         "pk7" => 807,
         "pk6" => 721,
         "pk5" => 649,
@@ -98,6 +99,8 @@ fn prepare(target: &GameReport, mon: &Mon) -> Result<Vec<u8>, String> {
         Some(n) if n > max => {
             return Err(format!("{} (#{n:03}) doesn't exist in {game}: it only has #001–#{max:03}", mon.species))
         }
+        // An expansion hack's own form goes back into expansion hacks as it is.
+        None if mon.format == "pk3x" && to == "pk3x" => {}
         None => return Err(format!("{} isn't a species {game} knows", mon.species)),
         _ => {}
     }
@@ -145,7 +148,7 @@ impl Ed {
             return DpptFile::open(bytes, code).map(Ed::G4d);
         }
         match format {
-            "pk3" => SaveFile::open(bytes).map(Ed::G3),
+            "pk3" | "pk3x" => SaveFile::open(bytes).map(Ed::G3),
             "pk4" => HgssFile::open(bytes).map(Ed::G4),
             "pk5" => BwFile::open(bytes).map(Ed::G5),
             f => Err(format!("can't edit {f} saves")),
@@ -214,7 +217,7 @@ impl Ed {
 /// How many Pokémon a save holds, read the same way the Bank reads it.
 fn count_mons(report: &GameReport, bytes: &[u8]) -> Result<usize, String> {
     match report.format {
-        Some("pk3") => Ok(gen3::read(bytes, report.gen3.ok_or("not a Gen 3 save")?)?.mons.len()),
+        Some("pk3" | "pk3x") => Ok(gen3::read(bytes, report.gen3.ok_or("not a Gen 3 save")?)?.mons.len()),
         Some("pk4") => match &report.dppt {
             Some(c) => Ok(gen4::read_dppt(bytes, c)?.1.len()),
             None => Ok(gen4::read_hgss(bytes, &|_| None)?.1.len()),
@@ -236,6 +239,9 @@ fn convert_note(mon: &Mon, t: &GameReport) -> String {
         ("pk3" | "pk4", Some("pk5")) => " It's converted for Gen 5 the way Poké Transfer does it: same stats, moves, nature and trainer; friendship resets to 70 and it's marked as arriving by Poké Transfer today.".into(),
         ("pk3" | "pk4" | "pk5", Some("pk6")) => " It's converted for Gen 6 the way Poké Transporter does it: same stats, moves, nature and original trainer; you become its handler, its friendship resets, and its individual Gen 3–5 ribbons are summarised as ribbon counts.".into(),
         ("pk3" | "pk4" | "pk5" | "pk6", Some("pk7")) => " It's converted for Gen 7 the way Poké Transporter and Pokémon Bank do it: same stats, moves, nature and original trainer; you become its handler.".into(),
+        ("pk3x", Some("pk3x")) => " It goes in exactly as it is.".into(),
+        ("pk3x", Some(_)) => " It becomes an official Pokémon the way ROM-hack Pokémon do: same stats, moves, nature, ability and trainer, at the level it shows; its held item stays behind (hacks number items their own way).".into(),
+        (_, Some("pk3x")) => " It's renumbered for the hack (which counts species by National Dex), keeping its stats, moves, nature, ability, ball and trainer; its held item stays behind (the hack numbers items its own way).".into(),
         ("pk5", Some("pk4")) => " The official games can't send Pokémon back to Gen 4, so Lantern converts it itself: stats, moves, nature and trainer are kept, but where it was met becomes a faraway place.".into(),
         _ => String::new(),
     }
@@ -281,10 +287,10 @@ pub fn plans(reports: &[GameReport], ri: usize, mi: usize) -> Vec<Plan> {
         return v;
     }
 
-    let storable = (matches!(mon.format.as_str(), "pk3" | "pk4" | "pk5" | "pk6" | "pk7") && mon.raw.is_some() && mon.problem.is_none())
+    let storable = (matches!(mon.format.as_str(), "pk3" | "pk3x" | "pk4" | "pk5" | "pk6" | "pk7") && mon.raw.is_some() && mon.problem.is_none())
         .then_some(())
         .ok_or_else(|| match mon.format.as_str() {
-            "pk3" | "pk4" | "pk5" | "pk6" | "pk7" => "this Pokémon's data is corrupt".to_string(),
+            "pk3" | "pk3x" | "pk4" | "pk5" | "pk6" | "pk7" => "this Pokémon's data is corrupt".to_string(),
             f => mon.problem.clone().unwrap_or_else(|| format!("the bank can store Gen 3, HeartGold / SoulSilver and Black / White Pokémon so far ({f} isn't supported yet)")),
         })
         .err();
@@ -396,7 +402,7 @@ fn restore(report: &GameReport, original: &[u8]) {
 pub(crate) fn store_in_bank(mon: &Mon, from: &str) -> Result<PathBuf, String> {
     let raw = mon.raw.as_deref().ok_or("no data")?;
     let size = match mon.format.as_str() {
-        "pk3" => 80,
+        "pk3" | "pk3x" => 80,
         "pk4" | "pk5" => 136,
         "pk6" | "pk7" => 232,
         f => return Err(format!("the bank can't store {f} Pokémon yet")),
@@ -564,7 +570,7 @@ pub fn rename(reports: &[GameReport], ri: usize, mi: usize, nick: &str) -> Resul
 pub fn bank_report() -> GameReport {
     let mut mons = Vec::new();
     let mut files: Vec<PathBuf> = std::fs::read_dir(storage_dir())
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| ["pk3", "pk4", "pk5", "pk6", "pk7"].iter().any(|e| x == *e)).unwrap_or(false)).collect())
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| ["pk3", "pk3x", "pk4", "pk5", "pk6", "pk7"].iter().any(|e| x == *e)).unwrap_or(false)).collect())
         .unwrap_or_default();
     files.sort();
     for (i, p) in files.iter().enumerate() {
@@ -586,6 +592,8 @@ pub fn bank_report() -> GameReport {
         let loc = if from.is_empty() { format!("Bank · {}", i + 1) } else { format!("from {}", short(&from)) };
         let m = if ext == "pk6" || ext == "pk7" {
             super::gen67::read_mon(&raw[..232], false, if ext == "pk6" { "pk6" } else { "pk7" }, 807, loc, Place::Bank(p.clone()))
+        } else if ext == "pk3x" {
+            gen3::read_pk3x(&raw[..80], false, loc, Place::Bank(p.clone()))
         } else if ext == "pk5" {
             gen5::read_pk5(&raw[..136], false, loc, Place::Bank(p.clone()))
         } else if is4 {
@@ -667,6 +675,24 @@ pub fn selftest(lib: &crate::config::Library) -> Result<(), String> {
     println!("7 release from bank: {}", run(&r, 0, 0, &Op::DeleteFromBank)?);
     let r = scan();
     assert_eq!(r[0].mons.len(), 0);
+
+    // A species newer than any official format Lantern writes (expansion hacks): it is
+    // stored as it is and goes back in unchanged.
+    if let Some(mi) = r[fi].mons.iter().position(|m| m.national.map(|n| n > 807).unwrap_or(false) && matches!(m.place, Place::Box(..))) {
+        let before = r[fi].mons[mi].raw.clone();
+        let sp = r[fi].mons[mi].species.clone();
+        println!("8 copy {sp} to bank: {}", run(&r, fi, mi, &Op::CopyToBank)?);
+        let r = scan();
+        assert_eq!(r[0].mons.len(), 1);
+        assert_eq!(r[0].mons[0].species, sp);
+        assert_eq!(r[0].mons[0].raw, before);
+        let n = r[fi].mons.len();
+        println!("9 {sp} bank -> game: {}", run(&r, 0, 0, &Op::MoveInto(fi))?);
+        let r = scan();
+        assert_eq!(r[fi].mons.len(), n + 1);
+        assert_eq!(r[0].mons.len(), 0);
+        assert!(r[fi].mons.iter().filter(|m| m.raw == before).count() == 2, "{sp} came back changed");
+    }
     println!("end: {} has {} (started with {total0}: +1 clone)", r[fi].title, r[fi].mons.len());
     Ok(())
 }

@@ -920,6 +920,20 @@ pub fn for_target(raw: &[u8], from: &str, to: &str) -> Result<Vec<u8>, String> {
 
 /// `for_target`, with the receiving trainer (needed for 3DS games).
 pub fn for_target_with(raw: &[u8], from: &str, to: &str, t: Option<&crate::bank::gen67::Trainer3ds>) -> Result<Vec<u8>, String> {
+    use crate::bank::gen3::{pk3_to_pk3x, pk3x_ok, pk3x_to_official, PK3X};
+    // pokeemerald-expansion hacks: kept as they are between hacks; into official games
+    // the way CFRU Pokémon go (as an official Gen 5+ Pokémon, then on from there).
+    if from == PK3X && to == PK3X {
+        return if pk3x_ok(raw) { Ok(raw[..80].to_vec()) } else { Err("this Pokémon's data is corrupt (checksum)".into()) };
+    }
+    if from == PK3X {
+        let (bytes, f) = pk3x_to_official(raw)?;
+        return if f == to { Ok(bytes) } else { for_target_with(&bytes, f, to, t) };
+    }
+    if to == PK3X {
+        let pk3 = if from == "pk3" { raw[..80].to_vec() } else { for_target_with(raw, from, "pk3", t)? };
+        return pk3_to_pk3x(&pk3);
+    }
     if matches!(to, "pk6" | "pk7") {
         let t = t.ok_or("couldn't read the 3DS save's trainer")?;
         let pk6 = match from {

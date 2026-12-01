@@ -650,9 +650,23 @@ fn auto_fallback(r: &mut GameReport, g: &Game, path: &Path) -> Result<(), String
     t.writable = false;
     t.format = None;
     t.gen3 = None;
+    // pokeemerald-expansion hacks keep Emerald's sectors and box layout, so their PC
+    // boxes can be written like Emerald's (only when every sector checks out).
+    let expansion = a.engine.contains("pokeemerald-expansion");
+    if expansion {
+        let ok = std::fs::read(path).ok().map(|b| gen3::SaveFile::open(b).is_ok()).unwrap_or(false);
+        if ok {
+            t.writable = true;
+            t.format = Some(gen3::PK3X);
+            t.gen3 = Some(gen3::Game::Emerald);
+            t.dex_max = Some(905);
+        }
+    }
     t.dppt = None;
     t.ctr_version = None;
-    t.note = Some(format!(
+    t.note = Some(if t.writable {
+        "Lantern worked this save out on its own: a pokeemerald-expansion hack (Emerald's layout, species by National Dex). Its Pokémon can be stored in the bank as they are, and Pokémon can be put into its PC boxes; the save is backed up first and checked after every write.".to_string()
+    } else { format!(
         "Lantern worked this save out on its own ({}{}). Its Pokémon can be copied into the bank; Lantern won't write into this save.",
         if a.exact { "it matches a known layout" } else { "it found the Pokémon by scanning the file" },
         if path != emu_save(g).as_path() && !matches!(g.system.as_str(), "gba" | "gb" | "gbc" | "nds" | "3ds") {
@@ -660,7 +674,7 @@ fn auto_fallback(r: &mut GameReport, g: &Game, path: &Path) -> Result<(), String
         } else {
             String::new()
         }
-    ));
+    ) });
     if !a.exact {
         if let Some(tr) = &t.trainer {
             t.trainer = Some(format!("{tr}?"));
