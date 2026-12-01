@@ -23,6 +23,9 @@ pub enum Hit {
 pub struct Gfx {
     /// Clickable areas drawn this frame (window pixels).
     pub hits: Vec<(Rect, Hit)>,
+    /// The text box being typed in this frame (logical x, y, w, h): the on-screen
+    /// keyboard opens under it.
+    pub field: Option<(f32, f32, f32, f32)>,
     pub canvas: Canvas<Window>,
     pub tc: TextureCreator<WindowContext>,
     regular: fontdue::Font,
@@ -120,7 +123,7 @@ impl Gfx {
             image::Rgba([255, 255, 255, (a * 255.0) as u8])
         });
         let circle = texture_from_rgba(&tc, &circle_img).ok_or("texture")?;
-        let mut g = Gfx { hits: Vec::new(), canvas, tc, regular, bold, fallback, cjk: None, text: HashMap::new(), grad_v, grad_h, circle, s: 1.0 };
+        let mut g = Gfx { hits: Vec::new(), field: None, canvas, tc, regular, bold, fallback, cjk: None, text: HashMap::new(), grad_v, grad_h, circle, s: 1.0 };
         g.update_scale();
         Ok(g)
     }

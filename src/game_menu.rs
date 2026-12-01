@@ -18,6 +18,8 @@ pub enum Pick {
     Route,
     Controls,
     Art,
+    /// Rename the game in the library.
+    Rename,
     ShowFile,
     /// Remove from the library; true = also move the file to the Trash.
     Remove(bool),
@@ -47,6 +49,7 @@ enum Key {
     Route,
     Controls,
     Art,
+    Rename,
     ShowFile,
     Remove,
     RemoveHow(bool),
@@ -110,6 +113,7 @@ impl GameMenu {
             }
             Level::Manage => {
                 v.push(("Find artwork…".into(), Key::Art));
+                v.push(("Rename…".into(), Key::Rename));
                 v.push(("Show the file in the file manager".into(), Key::ShowFile));
                 v.push(("Remove from Lantern…".into(), Key::Remove));
                 v.push(("◀  Back".into(), Key::Back));
@@ -156,7 +160,7 @@ impl GameMenu {
             Level::Save => self.up(Level::Top, 1),
             Level::Misc => self.up(Level::Top, 1 + profiles::supported(&self.game) as usize),
             Level::Manage => self.up(Level::Top, 2 + profiles::supported(&self.game) as usize),
-            Level::RemoveHow => self.up(Level::Manage, 2),
+            Level::RemoveHow => self.up(Level::Manage, 3),
             Level::RemoveSure(_) => self.up(Level::RemoveHow, 0),
         }
     }
@@ -188,6 +192,7 @@ impl GameMenu {
             Key::Route => Pick::Route,
             Key::Controls => Pick::Controls,
             Key::Art => Pick::Art,
+            Key::Rename => Pick::Rename,
             Key::ShowFile => Pick::ShowFile,
             Key::Remove => self.up(Level::RemoveHow, 0),
             Key::RemoveHow(t) => self.up(Level::RemoveSure(t), 0),

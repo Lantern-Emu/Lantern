@@ -1016,13 +1016,17 @@ impl BankView {
         if let Some((ri, mi, name)) = &self.renaming {
             let m = &self.reports[*ri].mons[*mi];
             let t = format!("New name for {}: {name}▏", m.nickname.clone().unwrap_or_else(|| m.species.clone()));
-            gfx.text(&t, 20.0, true, 100.0, 140.0, WHITE, Align::Left);
+            let tw = gfx.text(&t, 20.0, true, 100.0, 140.0, WHITE, Align::Left);
+            gfx.field = Some((90.0, 134.0, tw + 20.0, 34.0));
         } else if self.typing || !self.query.is_empty() {
             // The search box; a click on it types again.
             let caret = if self.typing { "▏" } else { "" };
             let t = format!("Search: {}{caret}", self.query);
             let w = gfx.text(&t, 20.0, true, m, 140.0, WHITE, Align::Left);
             gfx.hit(m - 10.0, 134.0, w + 20.0, 34.0, Hit::Key(sdl2::keyboard::Keycode::F));
+            if self.typing {
+                gfx.field = Some((m - 10.0, 134.0, w + 20.0, 34.0));
+            }
             if !self.filter.is_empty() {
                 let mut f = self.filter_text();
                 if f.chars().count() > 60 {
