@@ -34,6 +34,8 @@ pub struct SettingsView {
     /// library.toml changed (button layout / DS screens): the app reloads it.
     pub reload: bool,
     popup: Option<Popup>,
+    /// The guide page is open, scrolled this many lines.
+    guide: Option<usize>,
 }
 
 /// Row index of the updates button.
@@ -101,7 +103,7 @@ struct Item {
 
 impl SettingsView {
     pub fn new() -> Self {
-        SettingsView { sel: 0, typing: false, typed: String::new(), want_paste: false, key_for: Svc::SteamGridDb, toast: None, reload: false, popup: None }
+        SettingsView { sel: 0, typing: false, typed: String::new(), want_paste: false, key_for: Svc::SteamGridDb, toast: None, reload: false, popup: None, guide: None }
     }
 
     fn items(&self, lib: &Library) -> Vec<Item> {
@@ -164,6 +166,7 @@ impl SettingsView {
                 value: None,
                 desc: "Your own 3DS keys (aes_keys.txt), seeddb.bin, boot9 / boot11, DS bios7 / bios9 / firmware and GBA BIOS: pick a zip, 7z, folder or single file. Each file is checked, then copied into Lantern and ~/Games/System Files; anything it replaces is kept as .old.",
             },
+            Item { label: "Guide…", value: None, desc: "How to use Lantern, and where it keeps your games, saves, backups and settings." },
             Item { label: "Back", value: None, desc: "Return to the library. Settings are saved as you change them." },
         ]
     }
@@ -319,6 +322,16 @@ impl SettingsView {
     }
 
     pub fn nav(&mut self, up: bool, down: bool, back: bool, lib: &Library) -> Act {
+        if let Some(s) = &mut self.guide {
+            if back {
+                self.guide = None;
+            } else if up {
+                *s = s.saturating_sub(1);
+            } else if down {
+                *s = (*s + 1).min(GUIDE.len().saturating_sub(1));
+            }
+            return Act::None;
+        }
         if let Some(p) = &mut self.popup {
             if back {
                 self.popup = None;
@@ -338,6 +351,14 @@ impl SettingsView {
     }
 
     pub fn accept(&mut self, lib: &Library) -> Act {
+        if self.guide.is_some() {
+            self.guide = None;
+            return Act::None;
+        }
+        if self.items(lib).get(self.sel).map(|i| i.label) == Some("Guide…") {
+            self.guide = Some(0);
+            return Act::None;
+        }
         if let Some(p) = self.popup.take() {
             self.choose(p.owner, p.sel);
             return Act::None;
@@ -379,7 +400,12 @@ impl SettingsView {
         gfx.grad_v(0.0, 0.0, lw, 420.0, with_alpha(th.accent, 255), 70, 0);
         let m = 100.0;
         gfx.text("SETTINGS", 20.0, true, m, 50.0, with_alpha(WHITE, 170), Align::Left);
-        gfx.text("Lantern", 40.0, true, m, 84.0, WHITE, Align::Left);
+        gfx.text(if self.guide.is_some() { "Guide" } else { "Lantern" }, 40.0, true, m, 84.0, WHITE, Align::Left);
+        if let Some(scroll) = self.guide {
+            self.draw_guide(gfx, m, scroll, lw);
+            crate::hints(gfx, &[("▲▼", "Scroll"), ("B", "Back")], xbox);
+            return;
+        }
         gfx.text("Everything here works offline.", 20.0, false, m, 140.0, with_alpha(WHITE, 160), Align::Left);
         let items = self.items(lib);
         let w = (lw - 2.0 * m).min(1100.0);
@@ -458,5 +484,49 @@ fn update_label() -> &'static str {
         Upd::Installing(_) => "Updating…",
         Upd::Installed(_) => "Restart to finish updating",
         Upd::Failed(_) => "Update check failed, try again",
+    }
+}
+
+/// The guide: (heading, text) lines; a heading has empty text.
+const GUIDE: &[(&str, &str)] = &[
+    ("Getting started", ""),
+    ("", "Add games with Add Game in the library (or drop them into ~/Games/ROMs). Lantern recognises the game, sets it up and moves it out of Downloads into ~/Games."),
+    ("", "3DS games need your console's keys and raw DS dumps need bios7.bin: Settings → Import console files…"),
+    ("", "Release builds include their emulator cores. If a game can't start, Lantern says why when it opens."),
+    ("Playing", ""),
+    ("", "A on a game opens its menu: Play, which save to use, the route guide, gifts, artwork and more."),
+    ("", "While playing, the pause menu (Esc / both stick clicks) has save states, fast-forward, the route guide and quitting. Hotkeys are in Settings → Controls…"),
+    ("Poké Bank", ""),
+    ("", "Every Pokémon in every save, sorted by game. A on a Pokémon: copy or move it between games or into Lantern's own bank, or rename it."),
+    ("", "View / V filters (type, IVs, shiny…), F or LB searches. Every save is backed up before it's read or written."),
+    ("Where things live", ""),
+    ("", "~/Games — your games (ROMs, fan games), patches, gift cards, Game Art, System Files and Imports (e.g. your PokéSprite zip)."),
+    ("", "~/.config/lantern — library.toml, settings, controls, art choices and your console keys."),
+    ("", "~/.local/share/lantern — saves, save states, play time, Lantern's Pokémon bank, sprites and save backups (bank/backups, the newest 5 per game plus older-backups.zip)."),
+    ("", "On Windows these are %APPDATA% and %LOCALAPPDATA%\\lantern; on macOS ~/Library/Application Support/lantern."),
+    ("Updates and help", ""),
+    ("", "Settings → Check for updates (never automatic). From a terminal: lantern --help, lantern --setup (what each game needs) and lantern --tidy (keeps every file in ~/Games)."),
+];
+
+impl SettingsView {
+    fn draw_guide(&mut self, gfx: &mut Gfx, m: f32, scroll: usize, lw: f32) {
+        let w = (lw - 2.0 * m).min(1200.0);
+        let mut y = 160.0;
+        for (head, text) in GUIDE.iter().skip(scroll) {
+            if y > 960.0 {
+                break;
+            }
+            if !head.is_empty() {
+                y += 10.0;
+                gfx.text(&head.to_uppercase(), 16.0, true, m, y, with_alpha(WHITE, 150), Align::Left);
+                y += 30.0;
+                continue;
+            }
+            for l in crate::wrap(gfx, text, 21.0, w) {
+                gfx.text(&l, 21.0, false, m, y, WHITE, Align::Left);
+                y += 30.0;
+            }
+            y += 8.0;
+        }
     }
 }
