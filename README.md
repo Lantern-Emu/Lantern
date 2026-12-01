@@ -74,7 +74,8 @@ See **[FEATURES.md](FEATURES.md)** for the full list and how tested each piece i
 How much works varies by game (route tracking, Bank read/write, gifts); FEATURES.md has the details.
 
 > Lantern doesn't include any games, BIOS files or console keys. Use dumps of games
-> and consoles you own. Don't share yours because they may end up on google for anyone to find!
+> and consoles you own. Don't share yours because they may end up on google for anyone to find with a very 
+simple google search!
 
 ## Getting started
 
@@ -129,7 +130,8 @@ lantern --import-console-files "System Files.zip"
 
 Lantern keeps copies in its config folder and in `~/Games/System Files/`, ready for
 any emulator. Key values are never shown.
-
+Don't share yours because they may end up on google for anyone to find with a very 
+simple google search!
 ### Poké Bank sprites
 
 The Poké Bank shows each Pokémon's sprite, read from your own games when it scans
