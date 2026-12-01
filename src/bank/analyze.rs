@@ -157,6 +157,14 @@ pub fn analyze_with(save: &[u8], rom: Option<&[u8]>) -> Result<Analysis, String>
     };
     if let Some(mut b) = best {
         if hits.len() <= clean(&b.mons) {
+            // pokeemerald-expansion hacks keep Emerald's layout but number species by
+            // National Dex.
+            if b.engine.contains("Ruby/Sapphire/Emerald") && gen3::uses_national_numbers(&b.mons) {
+                b.mons = gen3::renumber_national(b.mons);
+                b.engine = "Gen 3 · pokeemerald-expansion layout (National Dex numbers)".into();
+                b.dex_max = Some(1025);
+                evidence.push("species are numbered by National Dex (pokeemerald-expansion)".into());
+            }
             evidence.push(format!("read with the {}", b.engine.split(" · ").last().unwrap_or(&b.engine)));
             b.evidence = evidence;
             return Ok(b);
