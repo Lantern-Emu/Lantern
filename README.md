@@ -45,6 +45,9 @@ saves, and move them between games, from FireRed to Ultra Sun.
 - Gen 7 saves are re-signed (MemeCrypto), so the games accept them.
 - Checks compatibility before writing, and backs up every save before it touches it.
 - Works out saves it has never seen (new hacks, moved layouts): `lantern --analyze-save`.
+- Search by name, filter by game, type, IVs, EVs, level, nature or shiny, and rename Pokémon (written into the save).
+- Shows each Pokémon's sprite (read from your own games), types, form (Alolan and others) and where else it can go.
+- Japanese and Korean text drawn with your system's CJK font.
 
 **🎁 Event gifts**
 - PKHeX's official event database is built in (Gen 4–7 Wonder Cards), filtered to what each game can receive.
@@ -53,7 +56,9 @@ saves, and move them between games, from FireRed to Ultra Sun.
 **🧰 Library that sets itself up**
 - Drop in a ROM, patch, zip/7z or 3DS package and Lantern recognises it, decrypts 3DS games with your own keys, unscrambles raw DS dumps, and tells you what's ready.
 - Patches IPS, BPS and xdelta, including 3DS patch sets such as Pokémon Y Legacy (done natively, no external tools).
-- Cover art, backgrounds and logos from libretro-thumbnails and SteamGridDB.
+- Cover art, backgrounds and logos from libretro-thumbnails, SteamGridDB, TheGamesDB and the Bulbagarden Archives, or offline from the ROM's own icon.
+- Keeps every game, patch and import in `~/Games`, so clearing Downloads loses nothing (`lantern --tidy`).
+- Warns at startup when a game can't start (no core, no Wine), and Settings → Guide explains the controls and where everything is.
 - Continues saves you already have in RetroArch, DeSmuME or mGBA the first time you start a game.
 
 See **[FEATURES.md](FEATURES.md)** for the full list and how tested each piece is.
@@ -186,6 +191,10 @@ lantern --gifts / --send-gift    list or send event gifts
 lantern --decrypt [FILES]        decrypt 3DS CIAs with your console's keys
 lantern --import-console-files F import keys / BIOS from a zip, 7z, folder or file
 lantern --pc-unhook              remove Lantern's hook from every PC game
+lantern --tidy                   keep every library file in ~/Games
+lantern --bank-sprites           get Poké Bank sprites ready and report coverage
+lantern --import-pokesprite ZIP  import your PokéSprite icons
+lantern --check-update / --update  check for / install an update
 lantern --version
 ```
 
@@ -195,7 +204,8 @@ lantern --version
 |---|---|---|---|
 | Library, settings, controls, console files | `~/.config/lantern` | `%APPDATA%\lantern` | `~/Library/Application Support/lantern` |
 | Saves, states, profiles, play time | `~/.local/share/lantern` | `%LOCALAPPDATA%\lantern` | `~/Library/Application Support/lantern` |
-| Your games, patches, gifts, art | `~/Games` | `%USERPROFILE%\Games` | `~/Games` |
+| Your games, patches, gifts, art, imports | `~/Games` | `%USERPROFILE%\Games` | `~/Games` |
+| Save backups (newest 5 per game, older ones in `older-backups.zip`) | `~/.local/share/lantern/bank/backups` | `%LOCALAPPDATA%\lantern\bank\backups` | `~/Library/Application Support/lantern/bank/backups` |
 
 ## Updates
 

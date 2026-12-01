@@ -86,6 +86,9 @@ Last updated: 2026-11-30
 | Event gifts for X/Y, Omega Ruby / Alpha Sapphire (WC6) | ✅ | PKHeX's WC6 database bundled (only cards the game can receive are listed). Tested: Volcanion into Alpha Sapphire, game loads the save |
 | Event gifts for Sun/Moon, Ultra Sun/Ultra Moon (WC7) | ✅ | PKHeX's WC7 database bundled. Tested: Marshadow into Ultra Sun, save signed and loaded by the game (collecting it in-game not yet tried) |
 | Gen 3 events | ❌ | |
+| Search by species or nickname (F or /, LB on a controller) | ✅ | Works with the filter |
+| Rename Pokémon (actions menu → Rename…) | ✅ | Written into the save through the backed-up write; box Pokémon only. Tested on Gen 3/4 save copies |
+| Forms (Alolan forms, Rotom, Giratina, Unown and more) | ✅ | Read from Gen 4–7 saves; form name, form types and PokéSprite form icons. Unit-tested |
 
 ## Windows / PC fan games
 
@@ -132,6 +135,11 @@ Last updated: 2026-11-30
 | Save export / import (zip) | ✅ | |
 | `lantern --doctor` health check | ✅ | |
 | App icon: an original anglerfish with a glowing lure (assets/icons/lantern.svg) | ✅ | On the window (taskbar / alt-tab), in the installers (PNG + Windows .ico), and in your app launcher |
+| Every library file kept in ~/Games (`lantern --tidy`, also at startup) | ✅ | Moved from Downloads, copied from other folders; the PokéSprite zip kept in ~/Games/Imports |
+| Startup warning when games can't start (no core, no Wine) | ✅ | Also listed by `lantern --setup` |
+| Save backups: newest 5 per game as files, older ones in older-backups.zip | ✅ | Settings → Save backups kept (3–50); nothing is deleted |
+| Settings → Guide | ✅ | Controls (as button badges and key caps) and where every file lives |
+| Japanese / Korean text | ✅ | Full Gen 4 character table; system CJK font loaded when needed |
 
 ## Your console files
 
