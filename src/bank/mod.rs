@@ -54,6 +54,8 @@ pub struct Mon {
     pub format: String,
     /// The game's own bytes for this Pokémon, where the format has them.
     pub raw: Option<Vec<u8>>,
+    /// Alternate form (0 = the usual one): Alolan forms, Rotom's appliances, Unown letters…
+    pub form: u8,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

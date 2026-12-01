@@ -26,6 +26,9 @@ pub struct Want {
     pub national: Option<u16>,
     pub species: String,
     pub shiny: bool,
+    /// Alternate form (0 = usual): only PokéSprite has form pictures; games' sprites
+    /// are read for the usual form.
+    pub form: u8,
 }
 
 impl Want {
@@ -103,6 +106,18 @@ fn reach(s: &Source) -> u16 {
 /// The order follows Settings → Poké Bank pictures: the game's sprite or the
 /// PokéSprite icon first; a copy borrowed from another game always comes last.
 pub fn find(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
+    // A form: PokéSprite's picture of it, else the usual form's sprite.
+    if w.form > 0 {
+        if let Some(n) = w.national {
+            if let Some((_, suffix)) = crate::bank::dex::form_name(n, w.form) {
+                let icon = pokesprite_dir().join(if w.shiny { "shiny" } else { "regular" }).join(format!("{n:04}-{suffix}.png"));
+                if icon.exists() {
+                    return Some(icon);
+                }
+            }
+        }
+        return find(lib, title, &Want { form: 0, ..w.clone() });
+    }
     let own = cached(title, w);
     let icon = w.national.map(|n| pokesprite_dir().join(if w.shiny { "shiny" } else { "regular" }).join(format!("{n:04}.png")));
     let order = if crate::settings::get().pokesprite_first { [icon, Some(own)] } else { [Some(own), icon] };
@@ -134,7 +149,16 @@ pub fn is_pokesprite(zip: &Path) -> bool {
 pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
     let f = std::fs::File::open(zip).map_err(|e| format!("couldn't open {}: {e}", zip.display()))?;
     let mut z = zip::ZipArchive::new(f).map_err(|e| format!("not a zip file: {e}"))?;
-    let by_slug: HashMap<String, u16> = crate::bank::dex::dex().species.iter().map(|(&n, s)| (s.slug.clone(), n)).collect();
+    // "raichu" -> 0026.png; "raichu-alola" -> 0026-alola.png (forms Lantern names).
+    let mut by_slug: HashMap<String, String> = HashMap::new();
+    for (&n, s) in &crate::bank::dex::dex().species {
+        by_slug.insert(s.slug.clone(), format!("{n:04}"));
+        for f in 1..=28u8 {
+            if let Some((_, suffix)) = crate::bank::dex::form_name(n, f) {
+                by_slug.insert(format!("{}-{suffix}", s.slug), format!("{n:04}-{suffix}"));
+            }
+        }
+    }
     let dir = pokesprite_dir();
     let (mut regular, mut shiny, mut bad) = (0, 0, 0);
     for i in 0..z.len() {
@@ -143,7 +167,7 @@ pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
         let Some(rest) = name.split_once("pokemon-gen8/").map(|(_, r)| r) else { continue };
         let Some((kind, file)) = rest.split_once('/') else { continue };
         let (Some(stem), false) = (file.strip_suffix(".png"), file.contains('/')) else { continue };
-        let (true, Some(&n)) = (kind == "regular" || kind == "shiny", by_slug.get(stem)) else { continue };
+        let (true, Some(n)) = (kind == "regular" || kind == "shiny", by_slug.get(stem)) else { continue };
         if e.size() > 256 * 1024 {
             bad += 1;
             continue;
@@ -159,7 +183,7 @@ pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
         };
         let out = dir.join(kind);
         std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-        img.to_rgba8().save(out.join(format!("{n:04}.png"))).map_err(|e| e.to_string())?;
+        img.to_rgba8().save(out.join(format!("{n}.png"))).map_err(|e| e.to_string())?;
         if kind == "shiny" { shiny += 1 } else { regular += 1 }
     }
     if regular == 0 {
@@ -204,7 +228,7 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 pub fn warm(lib: &Library, reports: &[GameReport]) -> Option<std::thread::JoinHandle<()>> {
     let wants = reports
         .iter()
-        .flat_map(|r| r.mons.iter().map(|m| (r.title.clone(), Want { national: m.national, species: m.species.clone(), shiny: m.shiny })))
+        .flat_map(|r| r.mons.iter().map(|m| (r.title.clone(), Want { national: m.national, species: m.species.clone(), shiny: m.shiny, form: m.form })))
         .collect();
     warm_wants(lib, wants)
 }
@@ -221,6 +245,7 @@ pub fn warm_wants(lib: &Library, wants: Vec<(String, Want)>) -> Option<std::thre
     // (game title, sprites it should provide)
     let mut jobs: HashMap<String, HashSet<Want>> = HashMap::new();
     for (title, w) in wants {
+        let w = Want { form: 0, ..w };
         if lib.games.iter().any(|g| g.title == title && source(g).is_some()) {
             jobs.entry(title.clone()).or_default().insert(w.clone());
         }
@@ -276,7 +301,7 @@ pub fn report(lib: &Library) {
         }
         let (mut own, mut icons, mut borrowed, mut none) = (0, 0, 0, 0);
         for m in &r.mons {
-            let w = Want { national: m.national, species: m.species.clone(), shiny: m.shiny };
+            let w = Want { national: m.national, species: m.species.clone(), shiny: m.shiny, form: m.form };
             match find(lib, &r.title, &w) {
                 Some(p) if p.starts_with(game_dir(&r.title)) => own += 1,
                 Some(p) if p.starts_with(pokesprite_dir()) => icons += 1,

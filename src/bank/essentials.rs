@@ -219,5 +219,6 @@ fn read_mon(p: &Value, location: String, place: Place, pbs: &Pbs, trainer_id: i6
         problem: None,
         format: "essentials".into(),
         raw: None,
+        form: 0,
     })
 }

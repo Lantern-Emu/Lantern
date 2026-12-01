@@ -161,6 +161,7 @@ pub fn read_pk4(raw: &[u8], party: bool, location: String, place: Place, names: 
         problem: (sum != checksum).then(|| "checksum mismatch (bad egg?)".to_string()),
         format: "pk4".into(),
         raw: Some(raw.to_vec()),
+        form: u[0x40] >> 3,
     })
 }
 

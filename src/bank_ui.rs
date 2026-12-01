@@ -209,7 +209,7 @@ impl BankView {
         }
         let types = ticked("type:");
         if !types.is_empty() {
-            let Some((a, b)) = mon.national.and_then(crate::bank::convert::types) else { return false };
+            let Some((a, b)) = mon.national.and_then(|n| crate::bank::convert::types_form(n, mon.form)) else { return false };
             let named = |t: u8| TYPES.get(t as usize).map(|n| n.to_lowercase());
             if !types.iter().any(|t| named(a).as_deref() == Some(*t) || named(b).as_deref() == Some(*t)) {
                 return false;
@@ -1441,7 +1441,7 @@ impl BankView {
     /// decoded it from its game (or borrowed its species' sprite from another game).
     fn draw_sprite(&mut self, gfx: &mut Gfx, x: f32, y: f32, size: f32, ri: usize, mi: usize) {
         let (title, mon) = (&self.reports[ri].title, &self.reports[ri].mons[mi]);
-        let want = crate::sprites::Want { national: mon.national, species: mon.species.clone(), shiny: mon.shiny };
+        let want = crate::sprites::Want { national: mon.national, species: mon.species.clone(), shiny: mon.shiny, form: mon.form };
         let Some(path) = crate::sprites::find(&self.lib, title, &want) else { return };
         let tex = self.sprite_tex.entry(path.clone()).or_insert_with(|| {
             let img = image::open(&path).ok()?.to_rgba8();
@@ -1465,7 +1465,10 @@ impl BankView {
         let mon: &Mon = &r.mons[mi];
         let vx = x + (w * 0.3).min(150.0);
         let mut yy = y;
-        let tw = gfx.text(&mon.species, 34.0, true, x, yy, WHITE, Align::Left);
+        let mut tw = gfx.text(&mon.species, 34.0, true, x, yy, WHITE, Align::Left);
+        if let Some((form, _)) = mon.national.and_then(|n| crate::bank::dex::form_name(n, mon.form)) {
+            tw += gfx.text(form, 20.0, true, x + tw + 12.0, yy + 10.0, rgba(255, 255, 255, 170), Align::Left) + 12.0;
+        }
         if mon.shiny {
             gfx.text("SHINY", 17.0, true, x + tw + 14.0, yy + 12.0, rgba(250, 190, 40, 255), Align::Left);
         }
@@ -1479,7 +1482,7 @@ impl BankView {
         gfx.text(&sub, 20.0, false, x, yy, rgba(255, 255, 255, 180), Align::Left);
         yy += 30.0;
         // Its types, each in the type's colour (lightened to read on the dark panel).
-        if let Some((a, b)) = mon.national.and_then(crate::bank::convert::types) {
+        if let Some((a, b)) = mon.national.and_then(|n| crate::bank::convert::types_form(n, mon.form)) {
             let mut tx = x;
             for t in if a == b { vec![a] } else { vec![a, b] } {
                 let (r, g, bl) = TYPE_COLORS[t as usize % 18];
