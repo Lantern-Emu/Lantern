@@ -973,7 +973,7 @@ pub fn patch_as_new(patch: &Path, base: &Path, title: &str, lib: &Library) -> Re
 /// and states carry over. The clean ROM is kept (it's the hack's base from now on).
 pub fn patch_replace_game(patch: &Path, title: &str, lib: &Library) -> Result<String, String> {
     if is_patch_set(patch) {
-        return Err("3DS patch sets build a new game with its own title and save; use “Make a new patched game”".into());
+        return Err("3DS patch sets build a new game with its own title and save; use “Create a new title”".into());
     }
     let g = lib.games.iter().find(|g| g.title == title).ok_or("that game isn't in the library any more")?;
     let base = clean_rom_of(g);
@@ -1013,7 +1013,7 @@ pub fn patch_replace_game(patch: &Path, title: &str, lib: &Library) -> Result<St
 /// it as "<name>.unpatched.<ext>", and the patched game is added to the library.
 pub fn patch_replace_file(patch: &Path, rom: &Path, title: &str, lib: &Library) -> Result<String, String> {
     if is_patch_set(patch) {
-        return Err("3DS patch sets build a new game with its own title and save; use “Make a new patched game”".into());
+        return Err("3DS patch sets build a new game with its own title and save; use “Create a new title”".into());
     }
     let e = ext(rom);
     let backup = rom.with_extension(format!("unpatched.{e}"));

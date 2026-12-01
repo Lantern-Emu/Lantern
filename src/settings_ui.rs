@@ -440,6 +440,7 @@ impl SettingsView {
             let shown = if self.typed.is_empty() { "…".to_string() } else { "•".repeat(self.typed.len().min(40)) };
             gfx.text("Type the key, Enter to save, Esc to cancel:", 19.0, true, m, dy, Color::RGBA(255, 210, 120, 255), Align::Left);
             gfx.text(&shown, 22.0, false, m, dy + 36.0, WHITE, Align::Left);
+            gfx.field = Some((m - 18.0, dy - 14.0, w, 130.0));
         } else if let Some(it) = items.get(self.sel) {
             for (k, l) in crate::wrap(gfx, it.desc, 19.0, w - 40.0).iter().enumerate().take(4) {
                 gfx.text(l, 19.0, false, m, dy + k as f32 * 27.0, with_alpha(WHITE, 200), Align::Left);

@@ -305,6 +305,53 @@ pub fn edit_game(title: &str, set: &[(&str, Option<String>)]) -> Result<(), Stri
     Err(format!("{title} isn't in library.toml"))
 }
 
+/// Renames a library game. Everything Lantern keeps by title (play time, save profiles,
+/// per-game controls, fetched-art record) moves with it; saves and states follow the
+/// game's file, so they're untouched.
+pub fn rename_game(old: &str, new: &str, lib: &Library) -> Result<(), String> {
+    let new = new.trim();
+    if new.is_empty() {
+        return Err("the name can't be empty".into());
+    }
+    if new == old {
+        return Ok(());
+    }
+    if lib.games.iter().any(|g| g.title == new) {
+        return Err(format!("there's already a game called {new}"));
+    }
+    edit_game(old, &[("title", Some(toml_str(new)))])?;
+    rekey(&data_dir().join("stats.toml"), Some("games"), old, new);
+    rekey(&data_dir().join("profiles.toml"), Some("games"), old, new);
+    rekey(&crate::art::art_file(), None, old, new);
+    let mut c = crate::controls::load();
+    if let Some(l) = c.game.remove(old) {
+        c.game.insert(new.to_string(), l);
+        let _ = crate::controls::save(&c);
+    }
+    Ok(())
+}
+
+/// Moves `old` to `new` in a TOML file's table (the top level when `table` is None).
+fn rekey(path: &Path, table: Option<&str>, old: &str, new: &str) {
+    let Some(mut doc) = std::fs::read_to_string(path).ok().and_then(|t| t.parse::<toml::Table>().ok()) else { return };
+    let map = match table {
+        Some(k) => match doc.get_mut(k).and_then(|v| v.as_table_mut()) {
+            Some(m) => m,
+            None => return,
+        },
+        None => &mut doc,
+    };
+    if map.contains_key(new) {
+        return;
+    }
+    if let Some(v) = map.remove(old) {
+        map.insert(new.to_string(), v);
+        if let Ok(t) = toml::to_string(&doc) {
+            let _ = write_atomic(path, t.as_bytes());
+        }
+    }
+}
+
 /// A string as a TOML literal.
 pub fn toml_str(s: &str) -> String {
     toml::Value::String(s.to_string()).to_string()

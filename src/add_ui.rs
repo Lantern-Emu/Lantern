@@ -1,6 +1,6 @@
 //! Add Game screen: a file explorer (places, path bar, columns, filter and sort) →
-//! detect → confirm → artwork, plus "Patch a game": patch file → a library game or a game
-//! file → a new patched game or a replacement. Controller, keyboard and mouse all work.
+//! detect → confirm → artwork, plus "Add a patch": patch file → an existing title or a game
+//! file → a new title or an override. Controller, keyboard and mouse all work.
 //! Slow work runs on a background thread.
 
 use crate::addgame::{self, ArtCand, Detected, What};
@@ -220,6 +220,8 @@ enum Page {
     PatchGames { patch: PathBuf, games: Vec<(String, PathBuf, Option<bool>)> },
     /// Base chosen: new game or replace? `game` is the library game, None for a file.
     PatchHow { patch: PathBuf, base: PathBuf, game: Option<String>, fits: Option<bool>, title: String },
+    /// Renaming a library game: its current title and the new one being typed.
+    Rename { old: String, title: String },
     ArtAsk { title: String },
     OnlineAsk { title: String },
     /// candidates, and the roles each one fills (bit r = ROLES[r])
@@ -304,6 +306,15 @@ impl AddView {
         let mut v = AddView::new(lib, Some(game.clone()));
         v.go(Page::ArtAsk { title: game.title });
         v.direct = true;
+        v
+    }
+
+    /// The library's Manage → Rename: straight to the name, ready to type.
+    pub fn rename(lib: Library, game: Game) -> Self {
+        let mut v = AddView::new(lib, Some(game.clone()));
+        v.go(Page::Rename { old: game.title.clone(), title: game.title });
+        v.direct = true;
+        v.typing = true;
         v
     }
 
@@ -439,7 +450,7 @@ impl AddView {
             Page::Home => {
                 let mut v = vec![
                     ("Add games…".to_string(), "ROMs, 3DS images and packages, PC games, archives · tick several to add them together".to_string(), true),
-                    ("Patch a game…".to_string(), "Apply an IPS / BPS / xdelta patch to a game in your library or a game file".to_string(), true),
+                    ("Add a patch…".to_string(), "IPS / BPS / xdelta file or zip: add it to a game you already have, as a new title or over the old one".to_string(), true),
                 ];
                 if let Some(g) = &self.current {
                     v.push((format!("Find artwork for {}", g.title), "Scan the game offline, or search online".into(), true));
@@ -502,7 +513,7 @@ impl AddView {
                 v
             }
             Page::PatchTarget { .. } => vec![
-                ("A game in your library…".into(), "Lantern checks which game the patch was made for".into(), true),
+                ("Add to an existing title…".into(), "Pick a game in your library: Lantern checks which one the patch was made for".into(), true),
                 ("A game file on this computer…".into(), "Pick the clean ROM yourself".into(), true),
                 ("Cancel".into(), String::new(), true),
             ],
@@ -526,16 +537,21 @@ impl AddView {
             Page::PatchHow { patch, base, game, title, .. } => {
                 let what = game.clone().unwrap_or_else(|| base.file_name().unwrap_or_default().to_string_lossy().into_owned());
                 vec![
-                    ("Make a new patched game".into(), format!("{what} stays as it is"), true),
+                    ("Create a new title".into(), format!("A separate copy with its own saves; {what} stays as it is"), true),
                     (format!("Title: {title}"), "Rename with the keyboard".into(), true),
                     match game {
-                        _ if addgame::is_patch_set(patch) => ("Replace".into(), "Not for 3DS patch sets: the patched game always gets its own title and save".into(), false),
-                        Some(g) => (format!("Replace {g} with the patched version"), "Same saves and place in the library; the clean ROM is kept".into(), true),
+                        _ if addgame::is_patch_set(patch) => ("Override".into(), "Not for 3DS patch sets: the patched game always gets its own title and save".into(), false),
+                        Some(g) => (format!("Override {g}"), "Same title, saves and place in the library; the clean ROM is kept".into(), true),
                         None => ("Patch this file in place".into(), "The original is kept beside it as “….unpatched”".into(), true),
                     },
                     ("Cancel".into(), String::new(), true),
                 ]
             }
+            Page::Rename { title, .. } => vec![
+                (format!("Title: {title}"), "Type the new name (Backspace deletes, Enter finishes)".into(), true),
+                ("Save".into(), String::new(), !title.trim().is_empty()),
+                ("Cancel".into(), String::new(), true),
+            ],
             Page::ArtAsk { .. } => vec![
                 ("Scan the game and local files".into(), "Offline: icons inside the game, its own title art, images next to it".into(), true),
                 ("Search the internet".into(), "Checks for a connection first, then asks before downloading".into(), true),
@@ -568,7 +584,7 @@ impl AddView {
     pub fn text_event(&mut self, ev: &Event) -> bool {
         let title = match &mut self.page {
             Page::Confirm { det, .. } => &mut det.title,
-            Page::PatchHow { title, .. } => title,
+            Page::PatchHow { title, .. } | Page::Rename { title, .. } => title,
             _ => {
                 self.typing = false;
                 return false;
@@ -659,7 +675,7 @@ impl AddView {
         let again = self.sel == i && self.side.is_none();
         self.sel = i;
         self.side = None;
-        again || !matches!(self.page, Page::Browse { .. } | Page::Confirm { .. } | Page::PatchHow { .. })
+        again || !matches!(self.page, Page::Browse { .. } | Page::Confirm { .. } | Page::PatchHow { .. } | Page::Rename { .. })
     }
 
     pub fn hover_side(&mut self, i: usize) {
@@ -862,7 +878,7 @@ impl AddView {
                 Page::Confirm { det, .. } if det.duplicate_of.is_some() => {
                     format!("Already in your library as {}", det.duplicate_of.clone().unwrap_or_default())
                 }
-                Page::Confirm { .. } => "No clean ROM found for this patch: use Patch a game… and pick the game".into(),
+                Page::Confirm { .. } => "No clean ROM found for this patch: use Add a patch… and pick the game".into(),
                 Page::Browse { .. } => format!("Lantern can't use this kind of file here (showing all files: change Show to “{}”)", self.fitting_label()),
                 _ => "Not available".into(),
             });
@@ -1064,6 +1080,27 @@ impl AddView {
                 }
                 _ => self.go(Page::Home),
             },
+            Page::Rename { old, mut title } => match sel {
+                0 => {
+                    self.typing = true;
+                    self.page = Page::Rename { old, title };
+                    self.sel = sel;
+                }
+                1 => match crate::config::rename_game(&old, &title, &self.lib) {
+                    Ok(()) => {
+                        title = title.trim().to_string();
+                        self.toast = Some(format!("Renamed {old} to {title}"));
+                        self.reload = Some(title);
+                        self.go(Page::Home);
+                    }
+                    Err(e) => {
+                        self.toast = Some(format!("Not renamed: {e}"));
+                        self.page = Page::Rename { old, title };
+                        self.sel = sel;
+                    }
+                },
+                _ => self.go(Page::Home),
+            },
             Page::ArtAsk { title } => match sel {
                 0 => {
                     let Some(g) = self.game_by_title(&title) else { return Act::None };
@@ -1159,9 +1196,12 @@ impl AddView {
         };
         match job {
             Job::Detected(Ok(det)) => {
-                if det.what == What::Patch && det.base.is_none() {
-                    // No clean ROM found by itself: let the user pick the game.
-                    self.toast = Some("Pick the game this patch is for".into());
+                if det.what == What::Patch {
+                    // A patch picked through Add games: same choice as Add a patch (an
+                    // existing title → new title or override).
+                    if det.base.is_none() {
+                        self.toast = Some("Pick the game this patch is for".into());
+                    }
                     self.go(Page::PatchTarget { patch: det.src });
                     return;
                 }
@@ -1270,15 +1310,15 @@ impl AddView {
                 format!("The download has {} patches (kept in ~/Games/Patches). Pick the one to use; hacks often come as a full and a clean version, or one per game.", patches.len()),
             ),
             Page::PatchTarget { patch } => (
-                "Which game should this patch go onto?".into(),
+                "Add this patch to…".into(),
                 format!("Patch: {}", patch.file_name().unwrap_or_default().to_string_lossy()),
             ),
             Page::PatchGames { patch, .. } => (
-                "Pick the game".into(),
+                "Which existing title?".into(),
                 format!("Games checked against {} — the ones it was made for are listed first.", patch.file_name().unwrap_or_default().to_string_lossy()),
             ),
             Page::PatchHow { patch, base, fits, .. } => (
-                "New game, or replace?".into(),
+                "Create a new title, or override?".into(),
                 format!(
                     "{} onto {}.{}",
                     patch.file_name().unwrap_or_default().to_string_lossy(),
@@ -1290,6 +1330,7 @@ impl AddView {
                     }
                 ),
             ),
+            Page::Rename { old, .. } => (format!("Rename {old}"), "Saves, save profiles, play time, controls and artwork stay with it.".into()),
             Page::ArtAsk { title } => (format!("Artwork for {title}"), "Where should Lantern look for pictures?".into()),
             Page::OnlineAsk { title } => (
                 "You're online. Download artwork?".into(),
@@ -1423,6 +1464,9 @@ impl AddView {
                 None => i == self.sel,
             };
             gfx.hit(m - 18.0, y - 6.0, w, row_h - 8.0, Hit::Item(3, i));
+            if self.typing && label.starts_with("Title: ") {
+                gfx.field = Some((m - 18.0, y - 6.0, w, row_h - 8.0));
+            }
             if on {
                 crate::rounded_rect(gfx, m - 18.0, y - 6.0, w, row_h - 8.0, 16.0, if *enabled { WHITE } else { rgba(70, 72, 82, 255) });
             }
@@ -1501,6 +1545,7 @@ impl AddView {
         }
         let back = if matches!(self.page, Page::Home) { "Close" } else { "Back" };
         match &self.page {
+            _ if self.typing => crate::hints(gfx, &[("A", "Type"), ("B", "Delete"), ("Start", "Done")], xbox),
             _ if self.popup.is_some() => crate::hints(gfx, &[("A", "Choose"), ("B", "Close")], xbox),
             Page::ArtPick { cands, .. } if self.sel < cands.len() => crate::hints(gfx, &[("◀▶", "Cover / Background / Logo"), ("A", "Use here"), ("B", back)], xbox),
             _ => crate::hints(gfx, &[("A", "Choose"), ("B", back)], xbox),

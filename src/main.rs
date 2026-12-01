@@ -11,6 +11,7 @@ mod controls_ui;
 mod game_menu;
 mod route_ui;
 mod ui;
+mod osk;
 mod ctr3ds;
 mod gfx;
 mod gifts;
@@ -1355,6 +1356,8 @@ struct App {
     game_menu: Option<game_menu::GameMenu>,
     /// Where the selected card was drawn (x, y, w, h), for placing that pop-up.
     sel_card: (f32, f32, f32, f32),
+    /// On-screen keyboard, shown while a Lantern text box is being typed in.
+    osk: osk::Osk,
 }
 
 impl App {
@@ -1806,6 +1809,32 @@ impl App {
 
 /// The controller's name for a hint's button ("A" = confirm, "B" = back, "X" / "Y" the
 /// left / top face buttons), or the hint as written when no controller is connected.
+/// Is a Lantern text box being typed in (the on-screen keyboard is up)?
+fn typing(mode: &Mode) -> bool {
+    match mode {
+        Mode::Add(v) => v.typing,
+        Mode::Bank(v) => v.typing,
+        Mode::Settings(v) => v.typing,
+        _ => false,
+    }
+}
+
+/// Gives a typed character or key to the text box being typed in.
+fn feed_text(mode: &mut Mode, ev: &Event) {
+    match mode {
+        Mode::Add(v) => {
+            v.text_event(ev);
+        }
+        Mode::Bank(v) => {
+            v.text_event(ev);
+        }
+        Mode::Settings(v) => {
+            v.text_event(ev);
+        }
+        _ => {}
+    }
+}
+
 fn hint_label(btn: &str, xbox: bool) -> String {
     use controls::PadB;
     if controls::pad_name().is_none() {
@@ -2439,6 +2468,7 @@ fn run() -> Result<(), String> {
         profile: std::collections::HashMap::new(),
         game_menu: None,
         sel_card: (0.0, 0.0, 0.0, 0.0),
+        osk: osk::Osk::default(),
         lib,
     };
     // Library files outside ~/Games (Downloads, other programs' folders) are kept in
@@ -2520,6 +2550,12 @@ fn run() -> Result<(), String> {
         // Test hook: LANTERN_TEST_IMPORT=1 opens Settings → Import console files.
         if std::env::var_os("LANTERN_TEST_IMPORT").is_some() {
             mode = Mode::Add(Box::new(add_ui::AddView::import_system_files(app.lib.clone())));
+        }
+        // Test hook: LANTERN_TEST_RENAME=1 opens Rename on the first game (with the on-screen keyboard).
+        if std::env::var_os("LANTERN_TEST_RENAME").is_some() {
+            if let Some(g) = app.lib.games.first().cloned() {
+                mode = Mode::Add(Box::new(add_ui::AddView::rename(app.lib.clone(), g)));
+            }
         }
         // Test hook: LANTERN_TEST_BROWSE=<folder> [LANTERN_TEST_PATCH=1] opens the explorer.
         if let Ok(p) = std::env::var("LANTERN_TEST_BROWSE") {
@@ -2814,6 +2850,7 @@ fn run() -> Result<(), String> {
         for h in clicked {
             match (h, &mut mode) {
                 (Hit::Key(k), _) => extra.push(key(k, false)),
+                (Hit::Item(osk::LIST, i), m) if typing(m) => extra.extend(app.osk.click(i)),
                 (Hit::Item(ui::POPUP_LIST, i), Mode::Library) if app.game_menu.is_some() => {
                     if let Some(m) = &mut app.game_menu {
                         m.hover(i);
@@ -2945,6 +2982,21 @@ fn run() -> Result<(), String> {
                 }
                 continue;
             }
+            // A text box has the keyboard: every key, button and stick goes to the
+            // on-screen keyboard and the box, nothing else.
+            if typing(&mode) {
+                let dir = match nav {
+                    Some(Nav::Left) => Some((-1, 0)),
+                    Some(Nav::Right) => Some((1, 0)),
+                    Some(Nav::Up) => Some((0, -1)),
+                    Some(Nav::Down) => Some((0, 1)),
+                    _ => None,
+                };
+                for e in app.osk.event(&ev, xbox, dir) {
+                    feed_text(&mut mode, &e);
+                }
+                continue;
+            }
             match &mut mode {
                 Mode::Library if app.game_menu.is_some() => {
                     let m = app.game_menu.as_mut().unwrap();
@@ -3004,6 +3056,10 @@ fn run() -> Result<(), String> {
                         Pick::Art => {
                             app.game_menu = None;
                             next = Some(Mode::Add(Box::new(add_ui::AddView::art_for(app.lib.clone(), game))));
+                        }
+                        Pick::Rename => {
+                            app.game_menu = None;
+                            next = Some(Mode::Add(Box::new(add_ui::AddView::rename(app.lib.clone(), game))));
                         }
                         Pick::ShowFile => {
                             app.game_menu = None;
@@ -3143,6 +3199,14 @@ fn run() -> Result<(), String> {
                         None => add_ui::Act::None,
                     };
                     if matches!(act, add_ui::Act::Close) || v.close_now || (v.direct && v.at_home()) {
+                        if let Some(t) = v.reload.take() {
+                            // A rename moves play time to the new title on disk.
+                            app.stats = config::Stats::load();
+                            app.reload(Some(&t));
+                        }
+                        if let Some(t) = v.toast.take() {
+                            app.toast(t);
+                        }
                         next = Some(if v.from_settings {
                             let mut sv = settings_ui::SettingsView::new();
                             sv.select_label("Import console files…", &app.lib);
@@ -3335,6 +3399,7 @@ fn run() -> Result<(), String> {
         }
 
         app.gfx.hits.clear();
+        app.gfx.field = None;
         match &mut mode {
             Mode::Library => app.draw_library(dt),
             Mode::Route(v) => v.draw(&mut app.gfx, dt, xbox),
@@ -3492,6 +3557,12 @@ fn run() -> Result<(), String> {
             if keep {
                 app.auto_rx = Some(rx);
             }
+        }
+        if typing(&mode) {
+            let f = app.gfx.field;
+            app.osk.draw(&mut app.gfx, f, xbox);
+        } else {
+            app.osk.reset();
         }
         app.draw_notice();
         app.draw_toast();
