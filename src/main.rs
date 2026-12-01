@@ -3400,8 +3400,13 @@ fn run() -> Result<(), String> {
                     }
                 }
                 if s.menu.is_none() {
+                    // The game is laid out in output pixels; on a scaled display (HiDPI)
+                    // the mouse comes in window coordinates, so convert it first.
                     let ms = events.mouse_state();
-                    let fired = s.sample_input(&events.keyboard_state(), &pads, (ms.x(), ms.y(), ms.left()));
+                    let (ww, wh) = app.gfx.canvas.window().size();
+                    let (ow, oh) = app.gfx.canvas.output_size().unwrap_or((ww, wh));
+                    let (mx, my) = (ms.x() * ow as i32 / ww.max(1) as i32, ms.y() * oh as i32 / wh.max(1) as i32);
+                    let fired = s.sample_input(&events.keyboard_state(), &pads, (mx, my, ms.left()));
                     for h in fired {
                         match h {
                             "menu" => {
