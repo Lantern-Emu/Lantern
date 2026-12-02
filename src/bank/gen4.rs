@@ -150,6 +150,8 @@ pub fn read_pk4(raw: &[u8], party: bool, location: String, place: Place, names: 
         shiny,
         egg: (ivw >> 30) & 1 == 1,
         nature: Some(NATURES[(pid % 25) as usize].to_string()),
+        ability: super::dex::ability_name(u[0x15] as u16),
+        hidden_ability: Some(false),
         item,
         moves,
         ivs: Some([0, 5, 10, 20, 25, 15].map(|s| ((ivw >> s) & 31) as u8)),

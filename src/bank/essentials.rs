@@ -200,6 +200,22 @@ fn read_mon(p: &Value, location: String, place: Place, pbs: &Pbs, trainer_id: i6
         Some([g(0), g(1), g(2), g(4), g(5), g(3)])
     };
     let nick = iv("@name").and_then(|v| v.str()).filter(|n| !n.is_empty() && *n != species);
+    // Its ability: newer Essentials saves name it (:INTIMIDATE); older ones keep a slot
+    // (0, 1, or 2 for the hidden one) into the species' abilities.
+    let slots = national.and_then(|n| super::convert::species_abilities(n, 0));
+    let flag = iv("@abilityflag").and_then(|v| v.int());
+    let ability = match iv("@ability") {
+        Some(Value::Sym(s)) => Some(d.ability_named(s)),
+        Some(v @ Value::Str(_)) => v.str().map(|s| d.ability_named(&s)),
+        _ => flag.and_then(|f| slots.as_ref().and_then(|a| a.get(f.clamp(0, 2) as usize).cloned().flatten())),
+    };
+    let hidden_ability = match flag {
+        Some(2) => Some(true),
+        _ => match (&ability, slots.as_ref().and_then(|a| a[2].clone())) {
+            (Some(a), Some(h)) => Some(*a == h),
+            _ => None,
+        },
+    };
     Some(Mon {
         national,
         species,
@@ -208,6 +224,8 @@ fn read_mon(p: &Value, location: String, place: Place, pbs: &Pbs, trainer_id: i6
         shiny,
         egg: iv("@eggsteps").and_then(|v| v.int()).unwrap_or(0) > 0,
         nature,
+        ability,
+        hidden_ability,
         item,
         moves,
         ivs: six("@iv"),

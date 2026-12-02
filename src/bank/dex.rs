@@ -30,6 +30,54 @@ pub const NATURES: [&str; 25] = [
     "Calm", "Gentle", "Sassy", "Careful", "Quirky",
 ];
 
+/// What a nature does: (the stat it raises, the stat it lowers), as indexes into the
+/// usual HP Atk Def SpA SpD Spe order. None for the five neutral natures (Hardy,
+/// Docile, Serious, Bashful, Quirky) and for names it doesn't know.
+pub fn nature_effect(nature: &str) -> Option<(usize, usize)> {
+    let n = NATURES.iter().position(|x| x.eq_ignore_ascii_case(nature.trim()))?;
+    // Natures run up-stat by down-stat over Atk, Def, Spe, SpA, SpD.
+    const STAT: [usize; 5] = [1, 2, 5, 3, 4];
+    let (up, down) = (n / 5, n % 5);
+    (up != down).then(|| (STAT[up], STAT[down]))
+}
+
+/// Ability names by id (Gen 3–7 numbering, 1–233), from data/abilities.tsv.
+fn ability_names() -> &'static [&'static str] {
+    static N: OnceLock<Vec<&'static str>> = OnceLock::new();
+    N.get_or_init(|| {
+        let mut v = vec![""];
+        for l in include_str!("../../data/abilities.tsv").lines().filter(|l| !l.starts_with('#')) {
+            if let Some((_, name)) = l.split_once('\t') {
+                v.push(name);
+            }
+        }
+        v
+    })
+}
+
+/// An ability's name from its id.
+pub fn ability_name(id: u16) -> Option<String> {
+    ability_names().get(id as usize).filter(|n| !n.is_empty()).map(|n| n.to_string())
+}
+
+/// The official name for an ability written any way ("INTIMIDATE", "intimidate",
+/// "Lightning Rod" / "LIGHTNINGROD").
+pub fn ability_from_ident(name: &str) -> Option<String> {
+    let id = ident(name);
+    ability_names().iter().find(|n| !n.is_empty() && ident(n) == id).map(|n| n.to_string())
+}
+
+impl Dex {
+    /// An ability named by a fan game (an internal name like INTIMIDATE): the official
+    /// name if it's one, else tidied up ("CURSEDSKIN" -> "Cursedskin").
+    pub fn ability_named(&self, s: &str) -> String {
+        ability_from_ident(s).unwrap_or_else(|| humanize(s))
+    }
+}
+
+/// Stat names in the usual order, as the games print them.
+pub const STAT_NAMES: [&str; 6] = ["HP", "Attack", "Defense", "Sp. Atk", "Sp. Def", "Speed"];
+
 /// Lowercase letters and digits only: "MR_MIME", "mr-mime", "Mr. Mime" -> "mrmime".
 pub fn ident(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()
@@ -263,5 +311,24 @@ mod form_live {
                 println!("{}: {} form {} = {:?}", r.title, m.species, m.form, m.national.and_then(|n| super::form_name(n, m.form)));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod nature_tests {
+    use super::nature_effect;
+
+    #[test]
+    fn effects() {
+        assert_eq!(nature_effect("Adamant"), Some((1, 3))); // +Atk -SpA
+        assert_eq!(nature_effect("Modest"), Some((3, 1))); // +SpA -Atk
+        assert_eq!(nature_effect("Jolly"), Some((5, 3))); // +Spe -SpA
+        assert_eq!(nature_effect("Timid"), Some((5, 1))); // +Spe -Atk
+        assert_eq!(nature_effect("Bold"), Some((2, 1))); // +Def -Atk
+        assert_eq!(nature_effect("Calm"), Some((4, 1))); // +SpD -Atk
+        assert_eq!(nature_effect("Brave"), Some((1, 5))); // +Atk -Spe
+        assert_eq!(nature_effect("Hardy"), None);
+        assert_eq!(nature_effect("Quirky"), None);
+        assert_eq!(nature_effect("nonsense"), None);
     }
 }

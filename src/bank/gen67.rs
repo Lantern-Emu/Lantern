@@ -121,6 +121,9 @@ pub fn read_mon(raw: &[u8], party: bool, format: &str, max: u16, location: Strin
         shiny: (tid ^ sid ^ (pid & 0xFFFF) ^ (pid >> 16)) < 16,
         egg: (ivw >> 30) & 1 == 1,
         nature: NATURES.get(u[0x1C] as usize).map(|s| s.to_string()),
+        ability: super::dex::ability_name(u[0x14] as u16),
+        // The ability number: 1, 2, or 4 for the hidden one.
+        hidden_ability: Some(u[0x15] == 4 || super::convert::is_hidden_ability(species, 0, super::dex::ability_name(u[0x14] as u16).as_deref())),
         item: match u16le(&u, 0x0A) {
             0 => None,
             i => Some(d.item4(i).unwrap_or_else(|| format!("Item #{i}"))),

@@ -154,6 +154,14 @@ impl Personal3 {
         }
         Some(Personal3 { entries })
     }
+
+    /// The ability a species (by the game's internal id) has in a Gen 3 game for its
+    /// ability bit: the second one if it has two and the bit is set, else the first.
+    pub fn ability(&self, internal: u16, second: bool) -> Option<u16> {
+        let (a, _) = self.entries.get(&internal)?;
+        let id = if second && a[1] != 0 { a[1] } else { a[0] };
+        (id != 0).then_some(id as u16)
+    }
 }
 
 /// The species table of the first vanilla Gen 3 ROM in the library (cached).
@@ -629,6 +637,33 @@ pub fn types_form(species: u16, form: u8) -> Option<(u8, u8)> {
     }
     let f = PERSONAL_UU.get((index + form as usize - 1) * 0x54..(index + form as usize - 1) * 0x54 + 8)?;
     Some((f[6], f[7]))
+}
+
+/// A species' (or form's) abilities from the Gen 7 table: [first, second, hidden], as
+/// names (None where it has no such ability).
+pub fn species_abilities(species: u16, form: u8) -> Option<[Option<String>; 3]> {
+    let e = PERSONAL_UU.get(species as usize * 0x54..species as usize * 0x54 + 0x54)?;
+    let (index, count) = (u16::from_le_bytes([e[0x1C], e[0x1D]]) as usize, e[0x20]);
+    let e = if form > 0 && index != 0 && form < count {
+        PERSONAL_UU.get((index + form as usize - 1) * 0x54..(index + form as usize - 1) * 0x54 + 0x54)?
+    } else {
+        e
+    };
+    let a = [e[0x18], e[0x19], e[0x1A]];
+    Some(a.map(|id| super::dex::ability_name(id as u16)))
+}
+
+/// Is `ability` this species' hidden ability? (Some hacks give it without setting the
+/// save's hidden-ability flag.)
+pub fn is_hidden_ability(species: u16, form: u8, ability: Option<&str>) -> bool {
+    match (ability, species_abilities(species, form).and_then(|a| a[2].clone())) {
+        (Some(a), Some(h)) => {
+            // Not when the species' other abilities share its name (one ability for all).
+            let others = species_abilities(species, form).map(|x| x[0].as_deref() == Some(a) || x[1].as_deref() == Some(a)).unwrap_or(false);
+            a == h && !others
+        }
+        _ => false,
+    }
 }
 
 /// (abilities [1, 2, hidden], base friendship) of a species in a generation's table.
