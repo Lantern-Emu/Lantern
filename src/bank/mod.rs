@@ -226,9 +226,9 @@ fn is_blank(b: &[u8]) -> bool {
     b.iter().all(|&x| x == 0xFF || x == 0x00)
 }
 
-/// The save the Bank reads for an emulated game: its favorited save profile.
+/// The save the Bank reads for an emulated game: the profile it plays (see `profiles::current`).
 pub(crate) fn emu_save(g: &Game) -> PathBuf {
-    crate::profiles::sram_path(g, &crate::profiles::favorite(g))
+    crate::profiles::sram_path(g, &crate::profiles::current(g))
 }
 
 /// The save file a game's report comes from, if it has one Lantern can find.
@@ -717,7 +717,7 @@ fn read_file(
             return false;
         }
     }
-    let fav = crate::profiles::favorite(g);
+    let fav = crate::profiles::current(g);
     match parse(&bytes) {
         Ok((trainer, mons)) => {
             // Say which save profile this is when it isn't the main one.
