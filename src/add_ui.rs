@@ -260,6 +260,8 @@ pub struct AddView {
     /// Live previews: library card, background, logo; rebuilt when the choice changes.
     previews: Vec<Option<Texture>>,
     preview_key: (usize, Vec<u8>),
+    /// Rename screen: the game's fogged backdrop and its cover, made on first draw.
+    glass: Option<(Option<Texture>, Option<Texture>)>,
     pub typing: bool,
     pub toast: Option<String>,
     /// Set when the library file changed: the app reloads and selects this title.
@@ -292,6 +294,7 @@ impl AddView {
             popup: None,
             previews: Vec::new(),
             preview_key: (usize::MAX, Vec::new()),
+            glass: None,
             typing: false,
             toast: None,
             reload: None,
@@ -1164,6 +1167,41 @@ impl AddView {
         Act::None
     }
 
+    /// Rename screen backdrop: the game's art, heavily blurred under a frosted tint (fogged
+    /// glass), with its cover card on the right.
+    fn draw_glass(&mut self, gfx: &mut Gfx) {
+        let Some(g) = &self.current else { return };
+        if self.glass.is_none() {
+            let open = |p: &Option<String>| p.as_ref().and_then(|p| crate::gfx::open_image(&expand(p)));
+            let (cover, hero) = (open(&g.cover), open(&g.hero));
+            let bg = hero.as_ref().or(cover.as_ref()).map(|i| {
+                let small = crate::gfx::crop_to(i, 320, 180);
+                image::imageops::blur(&small, 9.0)
+            });
+            let card = cover.map(|c| {
+                let mut c = crate::gfx::crop_to(&c, 480, 720);
+                crate::gfx::round_corners(&mut c, 26.0);
+                c
+            });
+            self.glass = Some((bg.and_then(|i| crate::gfx::texture_from_rgba(&gfx.tc, &i)), card.and_then(|i| crate::gfx::texture_from_rgba(&gfx.tc, &i))));
+        }
+        let lw = gfx.lw();
+        let th = crate::settings::theme();
+        let Some((bg, card)) = &mut self.glass else { return };
+        if let Some(t) = bg {
+            gfx.image_cover(t, 0.0, 0.0, lw, 1080.0, 255);
+            // Fog: a milky tint, then the theme's shade so text stays readable.
+            gfx.fill(0.0, 0.0, lw, 1080.0, rgba(255, 255, 255, 34));
+            gfx.fill(0.0, 0.0, lw, 1080.0, with_alpha(th.shade, 150));
+        }
+        if let Some(t) = card {
+            let (w, h) = (300.0, 450.0);
+            let x = lw - 100.0 - w;
+            crate::rounded_rect(gfx, x + 8.0, 150.0 + 10.0, w, h, 18.0, rgba(0, 0, 0, 140));
+            gfx.image_cover(t, x, 150.0, w, h, 255);
+        }
+    }
+
     fn browse_base_for(&self, use_here: bool) -> usize {
         1 + use_here as usize + (!self.marked.is_empty() && self.want == Want::Games) as usize
     }
@@ -1293,13 +1331,16 @@ impl AddView {
         let th = crate::settings::theme();
         gfx.canvas.set_draw_color(th.bg);
         gfx.canvas.clear();
+        if matches!(self.page, Page::Rename { .. }) {
+            self.draw_glass(gfx);
+        }
         gfx.grad_v(0.0, 0.0, lw, 420.0, th.accent, 70, 0);
         if matches!(self.page, Page::Browse { .. }) {
             self.draw_explorer(gfx, dt, xbox);
             return;
         }
         let m = 100.0;
-        gfx.text(if self.from_settings { "SETTINGS" } else { "ADD GAME" }, 20.0, true, m, 50.0, rgba(255, 255, 255, 170), Align::Left);
+        gfx.text(if self.from_settings { "SETTINGS" } else if matches!(self.page, Page::Rename { .. }) { "LIBRARY" } else { "ADD GAME" }, 20.0, true, m, 50.0, rgba(255, 255, 255, 170), Align::Left);
         let (heading, desc): (String, String) = match &self.page {
             Page::Home => ("What would you like to do?".into(), "Everything here works offline.".into()),
             Page::Browse { .. } => (String::new(), String::new()),
