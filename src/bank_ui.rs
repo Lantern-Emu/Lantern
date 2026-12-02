@@ -1359,7 +1359,10 @@ impl BankView {
                     x += gfx.text("SHINY", 15.0, true, x, y + 6.0, if sel { rgba(170, 110, 0, 255) } else { rgba(250, 190, 40, 255) }, Align::Left) + 10.0;
                 }
                 if let Some(n) = &mon.nickname {
-                    gfx.text(&format!("“{n}”"), 20.0, false, x, y + 3.0, dim, Align::Left);
+                    x += gfx.text(&format!("“{n}”"), 20.0, false, x, y + 3.0, dim, Align::Left) + 12.0;
+                }
+                if let Some(n) = &mon.nature {
+                    gfx.text(n, 18.0, false, x, y + 5.0, dim, Align::Left);
                 }
                 let where_ = if self.game == 0 {
                     self.reports[ri].title.replace("Pokémon ", "")
@@ -1631,12 +1634,7 @@ impl BankView {
         }
         let mut head_w = tw;
         yy += 48.0;
-        let sub = format!(
-            "Lv {}{}  ·  {}",
-            mon.level,
-            mon.nature.as_deref().map(|n| format!("  ·  {n}")).unwrap_or_default(),
-            r.title.replace("Pokémon ", "")
-        );
+        let sub = format!("Lv {}  ·  {}", mon.level, r.title.replace("Pokémon ", ""));
         head_w = head_w.max(gfx.text(&sub, 20.0, false, x, yy, rgba(255, 255, 255, 180), Align::Left));
         yy += 30.0;
         // Its types, each in the type's colour (lightened to read on the dark panel).
@@ -1671,10 +1669,81 @@ impl BankView {
             gfx.text(item, 21.0, false, ix, yy - 3.0, WHITE, Align::Left);
             yy += 36.0;
         }
+        // Its nature and what it does: the stat it raises in green, lowers in red.
+        let effect = mon.nature.as_deref().and_then(crate::bank::dex::nature_effect);
+        let (up_c, down_c) = (rgba(120, 220, 140, 255), rgba(255, 130, 120, 255));
+        if let Some(n) = &mon.nature {
+            label(gfx, "NATURE", yy);
+            let mut nx = vx + gfx.text(n, 21.0, true, vx, yy - 3.0, WHITE, Align::Left) + 16.0;
+            match effect {
+                Some((up, down)) => {
+                    use crate::bank::dex::STAT_NAMES;
+                    nx += gfx.text(&format!("+{}", STAT_NAMES[up]), 19.0, true, nx, yy - 1.0, up_c, Align::Left) + 12.0;
+                    gfx.text(&format!("−{}", STAT_NAMES[down]), 19.0, true, nx, yy - 1.0, down_c, Align::Left);
+                }
+                None => {
+                    gfx.text("No effect", 19.0, false, nx, yy - 1.0, rgba(255, 255, 255, 130), Align::Left);
+                }
+            }
+            yy += 36.0;
+        }
+        // Its ability, tagged if it's the hidden one; then what its species' hidden
+        // ability is (Gen 3 and 4 games had none).
+        let species_ha = mon.national.and_then(|n| crate::bank::convert::species_abilities(n, mon.form)).and_then(|a| a[2].clone());
+        if let Some(a) = &mon.ability {
+            label(gfx, "ABILITY", yy);
+            let ax = vx + gfx.text(a, 21.0, true, vx, yy - 3.0, WHITE, Align::Left) + 14.0;
+            if mon.hidden_ability == Some(true) {
+                let th = crate::settings::theme();
+                let tag = "Hidden ability";
+                let tw = gfx.measure(tag, 15.0, true).0 + 20.0;
+                gfx.pill(ax, yy - 2.0, tw, 26.0, crate::settings::with_alpha(th.accent, 255));
+                gfx.text(tag, 15.0, true, ax + 10.0, yy + 1.0, rgba(255, 255, 255, 255), Align::Left);
+            }
+            yy += 36.0;
+        }
+        let old_gen = mon.format.starts_with("pk3") || mon.format.starts_with("pk4");
+        if mon.ability.is_some() || species_ha.is_some() {
+            label(gfx, "HIDDEN ABILITY", yy);
+            let dim = rgba(255, 255, 255, 140);
+            match &species_ha {
+                Some(h) => {
+                    let has = mon.hidden_ability == Some(true);
+                    let hx = vx + gfx.text(h, 21.0, has, vx, yy - 3.0, if has { WHITE } else { rgba(255, 255, 255, 200) }, Align::Left) + 12.0;
+                    // (Gen 3 and 4 games had none: hidden abilities came in Gen 5.)
+                    let note = if has {
+                        "it has this one"
+                    } else if old_gen {
+                        "(Gen 5+)"
+                    } else {
+                        ""
+                    };
+                    let room = x - 24.0 + w - 20.0 - hx;
+                    if !note.is_empty() && gfx.measure(note, 17.0, false).0 <= room {
+                        gfx.text(note, 17.0, false, hx, yy, dim, Align::Left);
+                    }
+                }
+                None => {
+                    gfx.text("None for this Pokémon", 19.0, false, vx, yy - 1.0, dim, Align::Left);
+                }
+            }
+            yy += 36.0;
+        }
         if let Some(iv) = mon.ivs {
+            // Each IV in turn, the ones its nature raises or lowers in those colours.
             label(gfx, "IVs", yy);
-            let s = format!("{}/{}/{}/{}/{}/{}", iv[0], iv[1], iv[2], iv[3], iv[4], iv[5]);
-            gfx.text(&s, 21.0, false, vx, yy - 3.0, WHITE, Align::Left);
+            let mut ix = vx;
+            for (k, v) in iv.iter().enumerate() {
+                let c = match effect {
+                    Some((up, _)) if up == k => up_c,
+                    Some((_, down)) if down == k => down_c,
+                    _ => WHITE,
+                };
+                ix += gfx.text(&v.to_string(), 21.0, effect.is_some_and(|(u, d)| u == k || d == k), ix, yy - 3.0, c, Align::Left);
+                if k < 5 {
+                    ix += gfx.text("/", 21.0, false, ix, yy - 3.0, rgba(255, 255, 255, 110), Align::Left);
+                }
+            }
             yy += 36.0;
         }
         if let Some(ot) = &mon.ot {

@@ -39,6 +39,10 @@ pub struct Mon {
     pub shiny: bool,
     pub egg: bool,
     pub nature: Option<String>,
+    /// Its ability, and whether that's its species' hidden ability (None where the
+    /// save doesn't say: Gen 3 and 4 had no hidden abilities, so false there).
+    pub ability: Option<String>,
+    pub hidden_ability: Option<bool>,
     pub item: Option<String>,
     pub moves: Vec<String>,
     /// HP Atk Def SpA SpD Spe
@@ -792,13 +796,15 @@ pub fn print(lib: &Library) {
                 .map(|o| o.title.as_str())
                 .collect();
             println!(
-                "   {:<12} {:<12} Lv{:<3} {}{}{}  moves: {}{}  | fits: {}",
+                "   {:<12} {:<12} Lv{:<3} {}{}{}  [{}{}]  moves: {}{}  | fits: {}",
                 m.location,
                 m.species,
                 m.level,
                 m.nickname.as_deref().map(|n| format!("\"{n}\" ")).unwrap_or_default(),
                 if m.shiny { "★ " } else { "" },
                 m.nature.as_deref().unwrap_or(""),
+                m.ability.as_deref().unwrap_or("?"),
+                if m.hidden_ability == Some(true) { " (hidden)" } else { "" },
                 m.moves.join(", "),
                 m.item.as_deref().map(|i| format!("  @ {i}")).unwrap_or_default(),
                 if fits.is_empty() { "-".into() } else { fits.join(", ") },

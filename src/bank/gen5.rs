@@ -121,6 +121,9 @@ pub fn read_pk5(raw: &[u8], party: bool, location: String, place: Place) -> Opti
         shiny: (tid ^ sid ^ (pid & 0xFFFF) ^ (pid >> 16)) < 8,
         egg: (ivw >> 30) & 1 == 1,
         nature: NATURES.get(u[0x41] as usize).map(|s| s.to_string()),
+        ability: super::dex::ability_name(u[0x15] as u16),
+        // Gen 5 flags a hidden ability (Dream World / Hidden Grottoes).
+        hidden_ability: Some(u[0x42] & 1 == 1 || national.is_some_and(|n| super::convert::is_hidden_ability(n, 0, super::dex::ability_name(u[0x15] as u16).as_deref()))),
         item,
         moves: (0..4).map(|k| u16le(&u, 0x28 + 2 * k)).filter(|&m| m != 0).map(|m| d.move_name(m)).collect(),
         ivs: Some([0, 5, 10, 20, 25, 15].map(|s| ((ivw >> s) & 31) as u8)),

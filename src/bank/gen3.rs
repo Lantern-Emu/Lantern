@@ -125,6 +125,8 @@ pub fn read_mon(b: &[u8], party: bool, location: String, place: Place) -> Option
         shiny,
         egg: is_egg,
         nature: Some(NATURES[(pid % 25) as usize].to_string()),
+        ability: super::convert::personal3().ok().and_then(|p| p.ability(internal, ivw >> 31 == 1)).and_then(super::dex::ability_name),
+        hidden_ability: Some(false),
         item,
         moves,
         ivs: Some(ivs),
@@ -586,6 +588,8 @@ pub fn cfru_mon(b: &[u8], t: Option<&CfruTables>, location: String, place: Place
         shiny: (tid ^ sid ^ (pid & 0xFFFF) ^ (pid >> 16)) < 8,
         egg: (ivw >> 30) & 1 == 1,
         nature: Some(NATURES[(pid % 25) as usize].to_string()),
+        ability: None,
+        hidden_ability: None,
         item: None,
         moves,
         ivs: Some([0, 5, 10, 20, 25, 15].map(|s| ((ivw >> s) & 31) as u8)),
@@ -922,6 +926,11 @@ pub fn read_pk3x(raw: &[u8], party: bool, location: String, place: Place) -> Opt
         shiny: (tid ^ sid ^ (pid & 0xFFFF) ^ (pid >> 16)) < 8,
         egg: (ivw >> 30) & 1 == 1 || p[0x13] & 4 != 0,
         nature: Some(NATURES[(pid % 25) as usize].to_string()),
+        ability: national.and_then(|n| super::convert::species_abilities(n, 0)).and_then(|a| {
+            let slot = ((u32le(&p, 0x4C) >> 29) & 3) as usize;
+            a.get(slot.min(2)).cloned().flatten().or_else(|| a[0].clone())
+        }),
+        hidden_ability: Some((u32le(&p, 0x4C) >> 29) & 3 == 2),
         item: (item != 0).then(|| format!("Item #{item} (this hack's numbering)")),
         moves: (0..4).map(|k| u16le(&p, 0x2C + 2 * k)).filter(|&mv| mv != 0).map(|mv| d.move_name(mv)).collect(),
         ivs: Some([0, 5, 10, 20, 25, 15].map(|s| ((ivw >> s) & 31) as u8)),
