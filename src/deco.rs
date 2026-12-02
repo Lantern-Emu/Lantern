@@ -842,6 +842,24 @@ thread_local! {
     static GROWN: RefCell<Vec<(f32, f32, f32, f32, f32, f32)>> = const { RefCell::new(Vec::new()) };
 }
 
+// ---- strength -------------------------------------------------------------------
+
+thread_local! {
+    /// How strongly decorations show this frame (1 = fully).
+    static STRENGTH: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+/// Sets how strongly the theme's decorations show from here on (1 = fully). The
+/// in-game menus tone them right down so the game stays the focus; Lantern sets it
+/// back to 1 at the start of every frame. Button hints always show fully.
+pub fn set_strength(k: f32) {
+    STRENGTH.with(|s| s.set(k.clamp(0.0, 1.0)));
+}
+
+fn strength() -> f32 {
+    STRENGTH.with(|s| s.get())
+}
+
 // ---- building sprites in the background -----------------------------------------
 //
 // Rendering a sprite takes a few milliseconds to tens of them (the cracks, the
@@ -963,6 +981,7 @@ fn sprite_dims(s: Shape, side: u32) -> (u32, u32) {
 /// False if it isn't built yet (it's been asked for).
 #[allow(clippy::too_many_arguments)]
 fn sprite(gfx: &mut Gfx, s: Shape, cx: f32, cy: f32, w: f32, h: f32, deg: f32, c: Color) -> bool {
+    let c = if s.is_chip() { c } else { fade(c, strength()) };
     if w < 0.6 || h < 0.6 || c.a == 0 {
         return true;
     }
@@ -1062,6 +1081,7 @@ fn flying_img() -> Option<RgbaImage> {
 /// its claws) instead of its middle.
 #[allow(clippy::too_many_arguments)]
 fn silhouette_at(gfx: &mut Gfx, which: usize, cx: f32, bottom: f32, size: f32, ws: f32, hs: f32, deg: f32, c: Color, flip: bool, from_top: bool) -> bool {
+    let c = fade(c, strength());
     if size < 1.0 || c.a == 0 {
         return true;
     }

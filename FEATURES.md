@@ -48,6 +48,14 @@ Last updated: 2026-11-30
 | Unbound wild-Pokémon lists | 🟠 | All 165 areas read; place names need you in the game world (untested) |
 | Hide / show (H, right-stick click, Settings) | ✅ | |
 
+## Nuzlocke and battle panel
+
+| Feature | Status | Notes |
+|---|---|---|
+| Nuzlocke run tracking (Pause → Nuzlocke), kept per save profile in ~/.local/share/lantern/nuzlocke | 🟡 | Your party when the run starts is the starting team. Catches are filed under their place; the first wild battle in a place uses it even if you don't catch it; gifts don't use a place. A Pokémon at 0 HP is dead (with place, level and the Pokémon it faced); the whole party down ends the run. Dupes clause (evolution families, from PokeAPI via `tools/gen_battle.py`) and shiny clause, each switchable. Unit-tested and tried in the app on FireRed and Platinum; not yet played through a real run. A Pokémon taken out of the PC counts as a gift; a catch sent to a full party's PC shows as "met, not caught". Gen 5 has no battle reading, so there every new Pokémon counts as a gift and failed encounters aren't seen |
+| Battle panel beside the game: the opponent (types, HP, legendary, shiny), its weaknesses / resistances / immunities, how your moves land and how its moves land on you (STAB marked), a trainer's whole team, and in a Nuzlocke whether you may catch it | 🟡 | FireRed and Platinum checked in battle (`lantern --probe`); LeafGreen shares FireRed's addresses; Emerald addresses from the decomp, not yet checked; HeartGold / SoulSilver use the same method as Platinum (battle overlay 12; the overlay table was found in HeartGold) but haven't been seen in a battle. Trainer vs wild read from the game, checked only on wild battles. Type chart follows the generation (no Fairy before Gen 6, Steel resisting Ghost and Dark). Not yet: Gen 5, Ruby / Sapphire, GBA hacks, 3DS, level caps |
+| `lantern --probe CORE ROM STATE OUTDIR SCRIPT` (developer tool) | ✅ | Runs a game headless from a save state or battery save, pressing buttons from a script; writes screenshots, RAM dumps and what the tracker and battle reader see |
+
 ## Poké Bank
 
 | Feature | Status | Notes |

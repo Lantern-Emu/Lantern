@@ -2,6 +2,7 @@ mod add_ui;
 mod addgame;
 mod art;
 mod balls;
+mod battle;
 mod deco;
 mod icons;
 mod sprites;
@@ -23,10 +24,12 @@ mod cutecharm;
 mod gifts;
 mod hunt;
 mod ndscrypt;
+mod nuzlocke;
 mod patch;
 mod patchset;
 mod pchook;
 mod vcdiff;
+mod probe;
 mod profiles;
 mod retro;
 mod romguide;
@@ -410,6 +413,16 @@ struct Session {
     browse: Option<(usize, usize)>,
     /// The location picked in the guide, for games Lantern can't follow live.
     pinned: Option<usize>,
+    /// Battle reading (battle.rs) and the battle going on, if any.
+    battle_reader: battle::Reader,
+    battle: Option<battle::Battle>,
+    battle_check: Instant,
+    /// The Nuzlocke run for this game and save profile (nuzlocke.rs).
+    nuz: Option<nuzlocke::Tracker>,
+    /// Its key: the save file's name.
+    nuz_key: String,
+    /// Pause → Nuzlocke → Show the run is open: its scroll.
+    nuz_view: Option<usize>,
     /// Shiny-hunt grid: copies of this game running beside it (see hunt.rs).
     hunt: Option<hunt::Hunt>,
     /// How to start those copies; None for cores that can't have any (3DS).
@@ -467,6 +480,7 @@ impl Session {
         };
         let stem = rom.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let sram_path = profiles::sram_path(game, profile);
+        let nuz_key = sram_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let mut sram_last = Vec::new();
         let mut imported_from = None;
         if let Some(sram) = core.sram() {
@@ -531,6 +545,12 @@ impl Session {
             profile: profile.to_string(),
             started: Instant::now(),
             guide: routes::Tracker::new(game),
+            battle_reader: battle::Reader::new(game, routes::version_for(game)),
+            battle: None,
+            battle_check: Instant::now(),
+            nuz: nuzlocke::Tracker::load(&nuz_key),
+            nuz_key,
+            nuz_view: None,
             hud: settings::get().route_hud,
             browse: None,
             pinned: None,
@@ -882,6 +902,13 @@ impl Session {
             let lw = gfx.lw();
             self.draw_guide(gfx, lw - HUD_W, HUD_W, false);
         }
+        if self.nuz_view.is_some() {
+            let lw = gfx.lw();
+            gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 200));
+            let w = 1100.0f32.min(lw - 120.0);
+            self.draw_nuz_view(gfx, (lw - w) / 2.0, w);
+            return;
+        }
         if self.browse.is_some() {
             let lw = gfx.lw();
             gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 200));
@@ -897,6 +924,8 @@ impl Session {
             gfx.fill(0.0, 0.0, lw, 1080.0, settings::with_alpha(th.bg, 200));
             gfx.grad_h(0.0, 0.0, 900.0, 1080.0, settings::with_alpha(th.shade, 255), 240, 0);
             gfx.grad_v(0.0, 0.0, lw, 420.0, settings::with_alpha(th.accent, 255), 55, 0);
+            // Over a game the theme stays in the background: decorations much fainter.
+            deco::set_strength(0.35);
             deco::ambient(gfx);
             gfx.text("PAUSED", 22.0, true, MARGIN, 210.0, settings::with_alpha(th.accent, 255), Align::Left);
             let tw = gfx.text(title, 52.0, true, MARGIN, 245.0, WHITE, Align::Left);
@@ -912,6 +941,12 @@ impl Session {
                 let label = match *item {
                     "Speed" => format!("{item}: {}", self.ff.map(settings::ff_label).unwrap_or_else(|| "Normal".into())),
                     "Route guide" if self.guide.has_panel() => format!("{item}: panel {}", if self.hud { "shown" } else { "hidden" }),
+                    "Nuzlocke" => match &self.nuz {
+                        Some(n) if n.run.wiped => format!("{item}: wiped out"),
+                        Some(n) if n.run.over => format!("{item}: ended"),
+                        Some(n) => format!("{item}: on · {} lost", n.run.deaths()),
+                        None => format!("{item}: off"),
+                    },
                     "Shiny hunt" => match &self.hunt {
                         Some(h) => format!("{item}: {} games", h.size()),
                         None => format!("{item}: off"),
@@ -1032,6 +1067,9 @@ impl Session {
         if !self.guide.locs().is_empty() || self.guide.has_panel() {
             v.push("Route guide");
         }
+        if self.guide.live || self.nuz.is_some() {
+            v.push("Nuzlocke");
+        }
         v.push("Set as artwork");
         if self.ds_side_by_side.is_some() {
             v.push("Screens");
@@ -1060,6 +1098,22 @@ impl Session {
                 }
                 Some((o, 0))
             }
+            "Nuzlocke" => Some((
+                match &self.nuz {
+                    None => vec!["Start a Nuzlocke run".into()],
+                    Some(n) => {
+                        let mut o = vec!["Show the run".to_string()];
+                        if n.run.active() {
+                            o.push(format!("Dupes clause: {} (turn {})", on_off(n.run.rules.dupes), on_off(!n.run.rules.dupes)));
+                            o.push(format!("Shiny clause: {} (turn {})", on_off(n.run.rules.shiny), on_off(!n.run.rules.shiny)));
+                            o.push("End the run".into());
+                        }
+                        o.push("Start a new run (forgets this one)".into());
+                        o
+                    }
+                },
+                0,
+            )),
             "Shiny hunt" => Some(match &self.hunt {
                 None => (hunt::SIZES.iter().map(|n| format!("Run {n} games at once")).collect(), 0),
                 Some(h) => {
@@ -1086,6 +1140,36 @@ impl Session {
             ("Speed", c) => {
                 self.ff = settings::FF_SPEEDS.iter().copied().find(|v| settings::ff_label(*v) == c);
                 self.ff_acc = 0.0;
+            }
+            ("Nuzlocke", c) if c.starts_with("Start a") => {
+                if let Some(old) = self.nuz.take() {
+                    old.forget();
+                }
+                let n = nuzlocke::Tracker::start(&self.nuz_key, &self.guide.party);
+                self.note = Some(match n.run.mons.len() {
+                    0 => "Nuzlocke run started".to_string(),
+                    1 => "Nuzlocke run started with your Pokémon".to_string(),
+                    k => format!("Nuzlocke run started with your {k} Pokémon"),
+                });
+                self.nuz = Some(n);
+                if !self.hud && self.guide.has_panel() {
+                    self.toggle_hud();
+                }
+            }
+            ("Nuzlocke", "Show the run") => self.nuz_view = Some(0),
+            ("Nuzlocke", c) if c.starts_with("Dupes clause") || c.starts_with("Shiny clause") => {
+                if let Some(n) = &mut self.nuz {
+                    let r = &mut n.run.rules;
+                    let v = if c.starts_with("Dupes") { &mut r.dupes } else { &mut r.shiny };
+                    *v = !*v;
+                    n.save();
+                }
+            }
+            ("Nuzlocke", "End the run") => {
+                if let Some(n) = &mut self.nuz {
+                    n.run.over = true;
+                    n.save();
+                }
             }
             ("Route guide", "Open the full guide") => self.open_browse(),
             ("Route guide", _) => self.toggle_hud(),
@@ -1116,6 +1200,30 @@ impl Session {
         self.audio.resume();
         // Buttons still held from the menu aren't new presses in the game.
         self.mapper.resync();
+    }
+
+    /// Reads the battle (a few times a second) and feeds the Nuzlocke run. Returns toasts.
+    fn poll_battle(&mut self) -> Vec<String> {
+        if self.battle_check.elapsed() < Duration::from_millis(400) {
+            return Vec::new();
+        }
+        self.battle_check = Instant::now();
+        self.battle = self.battle_reader.read(&mut self.core, &self.guide.party);
+        let Some(n) = &mut self.nuz else { return Vec::new() };
+        let guide = &self.guide;
+        n.update(guide.place.as_deref(), &guide.party, self.battle.as_ref(), &|s| guide.species_label(s))
+    }
+
+    /// Pause → Nuzlocke → Show the run controls. Returns false when it closes.
+    fn nuz_nav(&mut self, nav: Nav) -> bool {
+        let Some(scroll) = self.nuz_view else { return false };
+        self.nuz_view = match nav {
+            Nav::Up => Some(scroll.saturating_sub(1)),
+            Nav::Down => Some(scroll + 1),
+            Nav::Back | Nav::Menu | Nav::Accept => None,
+            _ => Some(scroll),
+        };
+        self.nuz_view.is_some()
     }
 
     fn toggle_hud(&mut self) {
@@ -1167,6 +1275,89 @@ impl Session {
         true
     }
 
+    /// Pause → Nuzlocke → Show the run: team, graveyard and places.
+    fn draw_nuz_view(&mut self, gfx: &mut Gfx, x: f32, w: f32) {
+        let th = settings::theme();
+        rounded_rect(gfx, x, 0.0, w + 30.0, 1080.0, 0.0, settings::with_alpha(th.panel, 250));
+        let (x0, iw) = (x + 44.0, w - 88.0);
+        let dim = rgba(255, 255, 255, 150);
+        gfx.text("NUZLOCKE", 16.0, true, x0, 60.0, settings::with_alpha(th.accent, 255), Align::Left);
+        let Some(n) = &self.nuz else { return };
+        let run = &n.run;
+        let name = |s: u16| self.guide.species_label(s);
+        let state = if run.wiped { "Wiped Out" } else if run.over { "Ended" } else { "In Progress" };
+        gfx.text(state, 40.0, true, x0, 86.0, WHITE, Align::Left);
+        let caught = run.mons.iter().filter(|m| !m.gift).count();
+        let sub = format!(
+            "Started {} · {} caught · {} lost · dupes clause {} · shiny clause {}",
+            run.started,
+            caught,
+            run.deaths(),
+            on_off(run.rules.dupes),
+            on_off(run.rules.shiny)
+        );
+        let sub = fit_text(gfx, &sub, 18.0, false, iw);
+        gfx.text(&sub, 18.0, false, x0, 140.0, dim, Align::Left);
+        // (heading?, left, right, colour)
+        let mut lines: Vec<(bool, String, String, Color)> = Vec::new();
+        let alive: Vec<_> = run.mons.iter().filter(|m| m.dead.is_none()).collect();
+        lines.push((true, format!("Team · {}", alive.len()), String::new(), WHITE));
+        for m in &alive {
+            let how = if m.gift { "joined" } else { "caught" };
+            let note = if m.extra { " · not a first encounter" } else { "" };
+            let at = if m.place == nuzlocke::STARTING_TEAM { "starting team".to_string() } else { format!("{how} in {}", m.place) };
+            lines.push((false, format!("{} (Lv {})", name(m.species), m.level), format!("{at}{note}"), if m.extra { rgba(255, 210, 120, 255) } else { dim }));
+        }
+        let dead: Vec<_> = run.mons.iter().filter(|m| m.dead.is_some()).collect();
+        if !dead.is_empty() {
+            lines.push((true, format!("Graveyard · {}", dead.len()), String::new(), WHITE));
+            for m in dead {
+                let d = m.dead.as_ref().unwrap();
+                let by = match d.killer {
+                    Some(k) => format!(" to {}{}", name(k), if d.trainer { " (trainer)" } else { "" }),
+                    None => String::new(),
+                };
+                lines.push((false, format!("☠ {} (Lv {})", name(m.species), d.level), format!("{}{by}", d.place), rgba(235, 130, 120, 255)));
+            }
+        }
+        lines.push((true, format!("Places · {}", run.areas.len()), String::new(), WHITE));
+        for a in &run.areas {
+            let (t, c) = match &a.outcome {
+                nuzlocke::Outcome::Caught(pid) => (format!("caught {}", run.mon(*pid).map(|m| name(m.species)).unwrap_or_default()), rgba(120, 220, 140, 255)),
+                nuzlocke::Outcome::Missed(s) => (format!("met {}, not caught", name(*s)), dim),
+            };
+            lines.push((false, a.place.clone(), t, c));
+        }
+        if run.areas.is_empty() {
+            lines.push((false, "No places used yet".into(), String::new(), dim));
+        }
+        let skip = self.nuz_view.unwrap_or(0).min(lines.len().saturating_sub(1));
+        self.nuz_view = Some(skip);
+        let (mut y, bottom) = (200.0, 960.0);
+        let mut hidden = 0;
+        for (k, (head, a, b, c)) in lines.iter().enumerate().skip(skip) {
+            let h = if *head { 52.0 } else { 36.0 };
+            if y + h > bottom {
+                hidden = lines.len() - k;
+                break;
+            }
+            if *head {
+                gfx.text(&a.to_uppercase(), 17.0, true, x0, y + 18.0, settings::with_alpha(th.accent, 230), Align::Left);
+            } else {
+                let bw = gfx.measure(b, 18.0, false).0.min(iw * 0.6);
+                let b = fit_text(gfx, b, 18.0, false, iw * 0.6);
+                let a = fit_text(gfx, a, 21.0, true, iw - bw - 20.0);
+                gfx.text(&a, 21.0, true, x0, y, WHITE, Align::Left);
+                gfx.text(&b, 18.0, false, x0 + iw, y + 2.0, *c, Align::Right);
+            }
+            y += h;
+        }
+        if hidden > 0 {
+            gfx.text(&format!("{hidden} more ▼"), 16.0, false, x0, bottom + 2.0, dim, Align::Left);
+        }
+        hints(gfx, &[("B", "Back")], self.xbox);
+    }
+
     /// The route guide: the panel beside the game (`full` false) or the Pause → Route guide view.
     fn draw_guide(&mut self, gfx: &mut Gfx, x: f32, w: f32, full: bool) {
         let th = settings::theme();
@@ -1198,6 +1389,13 @@ impl Session {
         let fit = fit_text(gfx, &title, tsize, true, iw);
         gfx.text(&fit, tsize, true, x0, y, WHITE, Align::Left);
         y += tsize + 14.0;
+        // Nuzlocke: what this place means for the run.
+        if let (false, Some(n)) = (full, &self.nuz) {
+            let (txt, c) = nuz_place_line(&n.run, self.guide.place.as_deref(), &|s| self.guide.species_label(s));
+            let txt = fit_text(gfx, &txt, 17.0, true, iw);
+            gfx.text(&txt, 17.0, true, x0, y - 4.0, c, Align::Left);
+            y += 28.0;
+        }
         if full {
             if let Some(i) = shown {
                 let mut cx = x0 + gfx.text(&format!("{} of {}", i + 1, locs.len()), 18.0, false, x0, y, dim, Align::Left) + 18.0;
@@ -1218,8 +1416,12 @@ impl Session {
                 let cy = y + (k / cols) as f32 * 50.0;
                 let name = if m.egg { "Egg".to_string() } else { self.guide.species_label(m.species) };
                 let name = if m.shiny { format!("★ {name}") } else { name };
+                let rec = self.nuz.as_ref().and_then(|n| n.run.mon(m.pid));
+                let dead = rec.is_some_and(|r| r.dead.is_some());
+                let name = if dead { format!("☠ {name}") } else { name };
                 let name = fit_text(gfx, &name, 18.0, true, cw - 70.0);
-                gfx.text(&name, 18.0, true, cx, cy, WHITE, Align::Left);
+                let nc = if dead { rgba(235, 110, 100, 255) } else if rec.is_some_and(|r| r.extra) { rgba(255, 210, 120, 255) } else { WHITE };
+                gfx.text(&name, 18.0, true, cx, cy, nc, Align::Left);
                 if !m.egg {
                     gfx.text(&format!("Lv {}", m.level), 16.0, false, cx + cw - 12.0, cy + 2.0, dim, Align::Right);
                     let frac = if m.max_hp > 0 { (m.hp as f32 / m.max_hp as f32).clamp(0.0, 1.0) } else { 0.0 };
@@ -1239,8 +1441,141 @@ impl Session {
             Sub(String),
             Row(String, String, String, &'static str),
             Text(String),
+            /// Name on the left, a coloured note on the right.
+            Pair(String, String, Color),
+            /// Type chips.
+            Types(Vec<u8>),
+            /// HP bar (fraction).
+            Bar(f32),
+            /// Wrapped, coloured text.
+            Note(String, Color),
         }
         let mut lines: Vec<L> = Vec::new();
+        let battle = if full { None } else { self.battle.clone() };
+        if let Some(b) = &battle {
+            let gen = self.battle_reader.gen;
+            let label = |s: u16| self.guide.species_label(s);
+            let good = rgba(120, 220, 140, 255);
+            let bad = rgba(240, 120, 110, 255);
+            let meh = rgba(255, 255, 255, 150);
+            let eff_color = |q: u32| if q == 0 { meh } else if q > 4 { good } else if q < 4 { bad } else { rgba(255, 255, 255, 220) };
+            let alive = b.foes.iter().filter(|m| m.hp > 0).count();
+            lines.push(L::Head(if b.wild { "Wild battle".into() } else { format!("Trainer battle · {alive} of {} left", b.foes.len()) }));
+            // Theirs, out front.
+            let foe_mon = b.foe.as_ref().and_then(|f| b.foes.iter().find(|m| m.species == f.species && m.level == f.level)).or_else(|| b.foes.iter().find(|m| m.hp > 0)).or(b.foes.first());
+            let foe_types = b.foe.as_ref().map(|f| f.types).or_else(|| foe_mon.and_then(|m| battle::species_types(m.species, gen)));
+            if let Some(m) = foe_mon {
+                let (_, legend) = battle::family(m.species);
+                let mut name = label(m.species);
+                if m.shiny {
+                    name = format!("★ {name}");
+                }
+                lines.push(L::Pair(name, format!("Lv {}{}", m.level, if legend { " · Legendary" } else { "" }), rgba(255, 255, 255, 170)));
+                if let Some((a, t2)) = foe_types {
+                    lines.push(L::Types(if a == t2 { vec![a] } else { vec![a, t2] }));
+                }
+                let (hp, max) = b.foe.as_ref().map(|f| (f.hp, f.max_hp)).unwrap_or((m.hp, m.max_hp));
+                if max > 0 {
+                    lines.push(L::Bar(hp as f32 / max as f32));
+                }
+                // Nuzlocke: may you catch it?
+                if let (true, Some(n)) = (b.wild, &self.nuz) {
+                    if n.run.active() {
+                        use nuzlocke::CatchRule as C;
+                        let (t, c) = match n.run.catch_rule(self.guide.place.as_deref(), m) {
+                            C::Allowed => ("Nuzlocke: first encounter here, catch it!".to_string(), good),
+                            C::Shiny => ("Nuzlocke: shiny! Catch it (shiny clause)".to_string(), rgba(255, 215, 90, 255)),
+                            C::Dupe => ("Nuzlocke: you already have its family, so this one doesn't count (dupes clause)".to_string(), meh),
+                            C::Used => ("Nuzlocke: this place's encounter is used. Don't catch it".to_string(), bad),
+                        };
+                        lines.push(L::Note(t, c));
+                    }
+                }
+                // What it's weak to.
+                if let Some(ft) = foe_types {
+                    let mut weak = Vec::new();
+                    let mut resist = Vec::new();
+                    let mut immune = Vec::new();
+                    for t in 0..18u8 {
+                        if gen < 6 && t == battle::FAIRY {
+                            continue;
+                        }
+                        let q = battle::effect(t, ft, gen);
+                        let n = bank_ui::TYPES[t as usize];
+                        match q {
+                            0 => immune.push(n.to_string()),
+                            1..=2 => resist.push(n.to_string()),
+                            8 => weak.push(n.to_string()),
+                            16.. => weak.insert(0, format!("{n} ×4")),
+                            _ => {}
+                        }
+                    }
+                    if !weak.is_empty() {
+                        lines.push(L::Note(format!("Weak to {}", weak.join(", ")), good));
+                    }
+                    if !resist.is_empty() {
+                        lines.push(L::Note(format!("Resists {}", resist.join(", ")), meh));
+                    }
+                    if !immune.is_empty() {
+                        lines.push(L::Note(format!("Immune to {}", immune.join(", ")), meh));
+                    }
+                }
+                // Yours: how your moves land on it.
+                let mine = b.mine.clone().or_else(|| {
+                    self.guide.party.iter().find(|p| p.hp > 0 && !p.egg).map(|p| battle::Fighter {
+                        species: p.species,
+                        level: p.level,
+                        hp: p.hp,
+                        max_hp: p.max_hp,
+                        types: battle::species_types(p.species, gen).unwrap_or((0, 0)),
+                        moves: p.moves,
+                    })
+                });
+                if let (Some(me), Some(ft)) = (&mine, foe_types) {
+                    lines.push(L::Head(format!("{}'s moves", label(me.species))));
+                    for mv in me.moves.iter().filter(|v| **v != 0) {
+                        let name = crate::bank::dex::dex().move_name(*mv);
+                        let (txt, c) = match battle::move_info(*mv, gen) {
+                            Some((_, _, b'-')) => ("status".to_string(), meh),
+                            Some((t, _, _)) => {
+                                let q = battle::effect(t, ft, gen);
+                                let stab = if t == me.types.0 || t == me.types.1 { " · STAB" } else { "" };
+                                (format!("{} {}{stab}", bank_ui::TYPES[t as usize], battle::effect_label(q)), eff_color(q))
+                            }
+                            None => (String::new(), meh),
+                        };
+                        lines.push(L::Pair(name, txt, c));
+                    }
+                    // Its moves on you.
+                    let theirs: Vec<u16> = m.moves.iter().copied().filter(|v| *v != 0).collect();
+                    if !theirs.is_empty() {
+                        lines.push(L::Head(format!("Its moves on {}", label(me.species))));
+                        for mv in theirs {
+                            let name = crate::bank::dex::dex().move_name(mv);
+                            let (txt, c) = match battle::move_info(mv, gen) {
+                                Some((_, _, b'-')) => ("status".to_string(), meh),
+                                Some((t, _, _)) => {
+                                    let q = battle::effect(t, me.types, gen);
+                                    // Here a strong hit is bad news.
+                                    let c = if q == 0 { meh } else if q > 4 { bad } else if q < 4 { good } else { rgba(255, 255, 255, 220) };
+                                    (format!("{} {}", bank_ui::TYPES[t as usize], battle::effect_label(q)), c)
+                                }
+                                None => (String::new(), meh),
+                            };
+                            lines.push(L::Pair(name, txt, c));
+                        }
+                    }
+                }
+            }
+            // A trainer's whole team.
+            if !b.wild && b.foes.len() > 1 {
+                lines.push(L::Head("Their team".into()));
+                for m in &b.foes {
+                    let st = if m.hp == 0 { "fainted".to_string() } else { format!("Lv {}", m.level) };
+                    lines.push(L::Pair(label(m.species), st, if m.hp == 0 { meh } else { rgba(255, 255, 255, 200) }));
+                }
+            }
+        } else {
         match shown {
             Some(i) => {
                 let loc = &locs[i];
@@ -1267,6 +1602,7 @@ impl Session {
             None if self.guide.live => lines.push(L::Text("The guide follows you once you're in the game world.".into())),
             None => lines.push(L::Text(format!("Lantern can't tell where you are in this game, so pick a place in Pause → Route guide and it stays here."))),
         }
+        }
         let skip = if full { self.browse.map(|b| b.1).unwrap_or(0).min(lines.len().saturating_sub(1)) } else { 0 };
         if let (true, Some((l, _))) = (full, self.browse) {
             self.browse = Some((l, skip));
@@ -1280,6 +1616,10 @@ impl Session {
                 L::Sub(_) => rs + 26.0,
                 L::Row(_, _, _, n) => rs + 12.0 + if n.is_empty() { 0.0 } else { rs - 2.0 },
                 L::Text(_) => 30.0,
+                L::Pair(..) => rs + 10.0,
+                L::Types(_) => 34.0,
+                L::Bar(_) => 18.0,
+                L::Note(t, _) => wrap(gfx, t, 16.0, iw).len() as f32 * 22.0 + 6.0,
             };
             if y + h > bottom {
                 hidden = lines.len() - k;
@@ -1304,6 +1644,35 @@ impl Session {
                 L::Text(t) => {
                     for (j, l) in wrap(gfx, t, 19.0, iw).iter().enumerate() {
                         gfx.text(l, 19.0, false, x0, y + j as f32 * 27.0, rgba(255, 255, 255, 200), Align::Left);
+                    }
+                }
+                L::Pair(a, b, c) => {
+                    let rw = gfx.measure(b, rs - 2.0, true).0;
+                    let a = fit_text(gfx, a, rs, true, (iw - rw - 14.0).max(60.0));
+                    gfx.text(&a, rs, true, x0, y, WHITE, Align::Left);
+                    gfx.text(b, rs - 2.0, true, x0 + iw, y + 1.0, *c, Align::Right);
+                }
+                L::Types(ts) => {
+                    let mut cx = x0;
+                    for t in ts {
+                        let (r, g, bl) = bank_ui::TYPE_COLORS[*t as usize % 18];
+                        let n = bank_ui::TYPES[*t as usize % 18].to_uppercase();
+                        let w = gfx.measure(&n, 14.0, true).0 + 22.0;
+                        gfx.pill(cx, y, w, 24.0, rgba(r, g, bl, 255));
+                        let light = (r as u32 * 299 + g as u32 * 587 + bl as u32 * 114) / 1000 > 165;
+                        gfx.text(&n, 14.0, true, cx + w / 2.0, y + 4.0, if light { rgba(20, 22, 28, 255) } else { WHITE }, Align::Center);
+                        cx += w + 8.0;
+                    }
+                }
+                L::Bar(f) => {
+                    let f = f.clamp(0.0, 1.0);
+                    gfx.fill(x0, y + 2.0, iw, 7.0, rgba(255, 255, 255, 40));
+                    let c = if f > 0.5 { rgba(90, 210, 120, 255) } else if f > 0.2 { rgba(240, 200, 70, 255) } else { rgba(235, 80, 70, 255) };
+                    gfx.fill(x0, y + 2.0, iw * f, 7.0, c);
+                }
+                L::Note(t, c) => {
+                    for (j, l) in wrap(gfx, t, 16.0, iw).iter().enumerate() {
+                        gfx.text(l, 16.0, true, x0, y + j as f32 * 22.0, *c, Align::Left);
                     }
                 }
             }
@@ -1450,6 +1819,32 @@ fn ds_frame_is_stacked(frame: &[u8], w: u32, h: u32, is32: bool) -> Option<bool>
     Some(colourful && edgy as f32 / informative as f32 >= 0.7)
 }
 
+/// The panel's Nuzlocke line for the place you're in.
+fn nuz_place_line(run: &nuzlocke::Run, place: Option<&str>, name: &dyn Fn(u16) -> String) -> (String, Color) {
+    let lost = run.deaths();
+    let tail = if lost > 0 { format!(" · {lost} lost") } else { String::new() };
+    if run.wiped {
+        return (format!("NUZLOCKE · WIPED OUT{tail}"), rgba(235, 110, 100, 255));
+    }
+    if run.over {
+        return (format!("NUZLOCKE · ENDED{tail}"), rgba(255, 255, 255, 150));
+    }
+    let Some(p) = place else { return (format!("NUZLOCKE{tail}"), rgba(255, 255, 255, 170)) };
+    match run.place_state(p) {
+        nuzlocke::PlaceState::Open => (format!("NUZLOCKE · First encounter open{tail}"), rgba(120, 220, 140, 255)),
+        nuzlocke::PlaceState::Caught(m) => (format!("NUZLOCKE · Caught here: {}{tail}", name(m.species)), rgba(255, 255, 255, 190)),
+        nuzlocke::PlaceState::Missed(s) => (format!("NUZLOCKE · Used: met {}{tail}", name(s)), rgba(255, 255, 255, 150)),
+    }
+}
+
+fn on_off(b: bool) -> &'static str {
+    if b {
+        "on"
+    } else {
+        "off"
+    }
+}
+
 /// Which generation/engine a game is, for option descriptions.
 fn game_era(g: &Game) -> &'static str {
     match g.system.as_str() {
@@ -1481,6 +1876,7 @@ fn describe_option(item: &str, era: &str) -> String {
         "Load state" => format!("Jumps back to the snapshot you saved with Save state. For shiny hunting: Save state right before talking to the Pokémon, and Load state if it isn't shiny.{}", rng_note),
         "Speed" => "Runs the game faster: 2×, 3×, 4×, 8× or Max (as fast as this computer can), until you set it back to Normal. Sound is muted meanwhile. Holding Tab fast-forwards at the speed set in Settings.".into(),
         "Set as artwork" => "Saves what's on screen right now as this game's cover and background in the library. Works offline; title screens make great covers.".into(),
+        "Nuzlocke" => "Tracks a Nuzlocke run as you play: the first Pokémon you meet in each place is the only one you may catch, and a Pokémon that faints is gone for good. Lantern files your catches under their places, marks places whose encounter you've used, records who fainted, where and to what, and ends the run if your whole party faints. Dupes clause: a first encounter with a family you already caught doesn't count. Shiny clause: shinies can always be caught. The panel beside the game shows the run, and in battles (FireRed, LeafGreen, Emerald, Platinum, HeartGold, SoulSilver) whether you may catch what's in front of you. Kept per save profile.".into(),
         "Route guide" => "Every wild Pokémon in every place in this game: grass, caves, surfing, fishing, gifts and one-time encounters, with levels and how often each appears; it opens on where you are. The panel beside the game shows where you are, your party and what can appear there, and follows you as you walk in most GBA and DS games (and hacks built on them). Panel shortcut: H, or click the right stick (left stick on a Steam Deck). Works offline.".into(),
         "Screens" => "DS only: the two screens side by side (biggest on a wide monitor) or stacked like the console, and which one comes first. Swap shortcut: F3, or click the left stick.".into(),
         "Shiny hunt" => format!("Runs 2, 4, 6 or 9 copies of this game side by side, all following your buttons, so each soft reset checks several Pokémon at once. Each copy gets your input a few frames later than the one before, so it lands on a different random number and a different Pokémon. Best for soft-reset hunts (starters, legendaries, gifts): save in-game in front of the Pokémon, start the hunt, and Reset until one game shows a shiny. Then pick Keep game N here to carry that game into this one; save in-game to keep it. Only game 1 plays sound and writes your save. Copies can drift apart while walking around. Needs a fast computer for many DS games.{}", rng_note),
@@ -2526,6 +2922,8 @@ fn draw_pc_overlay(gfx: &mut Gfx, game: &Game, sel: usize, speed: u32, hooked: b
     gfx.canvas.set_draw_color(th.bg);
     gfx.canvas.clear();
     gfx.grad_v(0.0, 0.0, lw, 420.0, settings::with_alpha(th.accent, 255), 60, 0);
+    // Over a game the theme stays in the background: decorations much fainter.
+    deco::set_strength(0.35);
     deco::ambient(gfx);
     gfx.text(if hooked { "PAUSED" } else { "LANTERN" }, 22.0, true, MARGIN, 120.0, settings::with_alpha(th.accent, 255), Align::Left);
     let tw = gfx.text(&game.title, 52.0, true, MARGIN, 155.0, WHITE, Align::Left);
@@ -2662,6 +3060,9 @@ fn run() -> Result<(), String> {
     if let Some(a) = std::env::args().find(|a| a == "--check-update" || a == "--update") {
         println!("{}", update::check_blocking(a == "--update"));
         return Ok(());
+    }
+    if let Some(i) = std::env::args().position(|a| a == "--probe") {
+        return probe::run(&std::env::args().skip(i + 1).collect::<Vec<_>>());
     }
     let windowed = std::env::args().any(|a| a == "--windowed");
     // Older installs keep the old ~/Games layout until the player agrees to move into
@@ -3069,6 +3470,8 @@ fn run() -> Result<(), String> {
     let mut test_ext = std::env::var("LANTERN_TEST_EXT").ok();
 
     'main: loop {
+        // Theme decorations show fully unless a screen tones them down (in-game menus).
+        deco::set_strength(1.0);
         xbox = controls::by_letter(&app.lib.button_layout, controls::pad_family());
         if debug {
             fps_frames += 1;
@@ -3875,6 +4278,12 @@ fn run() -> Result<(), String> {
                     }
                 }
                 Mode::Playing(s) => {
+                    if s.nuz_view.is_some() {
+                        if let Some(n) = nav {
+                            s.nuz_nav(n);
+                        }
+                        continue;
+                    }
                     if s.browse.is_some() {
                         if let Some(n) = nav {
                             s.browse_nav(n);
@@ -3892,7 +4301,7 @@ fn run() -> Result<(), String> {
                                 s.menu_popup = None;
                                 let item = s.menu_items()[i];
                                 s.menu_choose(item, &choice);
-                                if s.browse.is_some() {
+                                if s.browse.is_some() || s.nuz_view.is_some() {
                                     s.menu = None;
                                 }
                             }
@@ -3914,7 +4323,7 @@ fn run() -> Result<(), String> {
                             if opts.len() == 1 {
                                 // Only one thing to do: do it.
                                 s.menu_choose(item, &opts[0]);
-                                if s.browse.is_some() {
+                                if s.browse.is_some() || s.nuz_view.is_some() {
                                     s.menu = None;
                                 }
                             } else if !opts.is_empty() {
@@ -4082,6 +4491,13 @@ fn run() -> Result<(), String> {
                         s.audio.pause();
                     }
                 }
+                // Test hook: LANTERN_TEST_STATE_AT=<seconds> loads the save state once.
+                if let Some(at) = std::env::var("LANTERN_TEST_STATE_AT").ok().and_then(|v| v.parse::<f32>().ok()) {
+                    if t0.elapsed().as_secs_f32() >= at {
+                        std::env::remove_var("LANTERN_TEST_STATE_AT");
+                        eprintln!("lantern: {}", s.load_state());
+                    }
+                }
                 // Test hooks: LANTERN_TEST_HUNT="games@seconds" starts a shiny hunt;
                 // LANTERN_TEST_HUNT_KEEP="game@seconds" keeps one of its games.
                 for (var, start) in [("LANTERN_TEST_HUNT", true), ("LANTERN_TEST_HUNT_KEEP", false)] {
@@ -4147,6 +4563,9 @@ fn run() -> Result<(), String> {
                         std::thread::sleep(Duration::from_millis(1));
                     }
                     s.guide.poll(&mut s.core);
+                    for m in s.poll_battle() {
+                        app.toast(m);
+                    }
                     for m in retro::with_host(|h| std::mem::take(&mut h.messages)).unwrap_or_default() {
                         app.toast(m);
                     }
