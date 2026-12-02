@@ -27,6 +27,9 @@ struct Entry {
     /// Profiles created empty (no save file yet).
     #[serde(default)]
     extra: Vec<String>,
+    /// Display names the player gave saves (profile → nickname). Files keep their names.
+    #[serde(default)]
+    nicknames: BTreeMap<String, String>,
 }
 
 fn store_path() -> PathBuf {
@@ -188,6 +191,29 @@ pub fn set_current(g: &Game, p: &str) -> Result<(), String> {
     save(&s)
 }
 
+/// The nickname the player gave this save, if any.
+pub fn nickname(g: &Game, p: &str) -> Option<String> {
+    load().games.get(&g.title).and_then(|e| e.nicknames.get(p).cloned())
+}
+
+/// What to call a save on screen: its nickname, else its profile name.
+pub fn label(g: &Game, p: &str) -> String {
+    nickname(g, p).unwrap_or_else(|| p.to_string())
+}
+
+/// Names a save; an empty nickname clears it.
+pub fn set_nickname(g: &Game, p: &str, nick: &str) -> Result<(), String> {
+    let mut s = load();
+    let e = s.games.entry(g.title.clone()).or_default();
+    let nick = nick.trim();
+    if nick.is_empty() || nick == p {
+        e.nicknames.remove(p);
+    } else {
+        e.nicknames.insert(p.to_string(), nick.to_string());
+    }
+    save(&s)
+}
+
 /// Last time a profile's save changed (None: never saved yet).
 pub fn modified(g: &Game, p: &str) -> Option<chrono::DateTime<chrono::Local>> {
     std::fs::metadata(sram_path(g, p)).and_then(|m| m.modified()).ok().map(chrono::DateTime::from)
@@ -248,6 +274,7 @@ pub fn delete(g: &Game, p: &str) -> Result<(), String> {
     let mut s = load();
     if let Some(e) = s.games.get_mut(&g.title) {
         e.extra.retain(|x| x != p);
+        e.nicknames.remove(p);
         if e.favorite.as_deref() == Some(p) {
             e.favorite = None;
         }

@@ -116,13 +116,105 @@ pub fn locations(version: &str) -> &'static [Location] {
 }
 
 /// Natural order for places; within each area, grass before water before one-offs.
+/// Every source of places (the built-in tables, a ROM hack's own) passes through here,
+/// so this is also where their names get tidied with `place_name`.
 pub fn sort_locations(locs: &mut [Location]) {
+    fn tidy(s: &'static str) -> &'static str {
+        let t = place_name(s);
+        if t == s { s } else { Box::leak(t.into_boxed_str()) }
+    }
+    for l in locs.iter_mut() {
+        l.name = tidy(l.name);
+        for a in &mut l.areas {
+            a.name = tidy(a.name);
+        }
+    }
     locs.sort_by_key(|l| natural_key(l.name));
     for l in locs.iter_mut() {
         for a in &mut l.areas {
             a.encs.sort_by_key(|e| method_rank(e.method)); // stable: keeps rate order within a method
         }
     }
+}
+
+/// A place or area name in Title Case, however its source wrote it: PokeAPI's
+/// slug-made names ("North Of Route 124", "Bills House", "1fsmall Room", "Game Freak Hq"),
+/// a ROM's shouting ("ROUTE 101") or plain lower case ("Soaring in the sky").
+pub fn place_name(s: &str) -> String {
+    const SMALL: [&str; 9] = ["of", "and", "the", "in", "to", "at", "on", "for", "or"];
+    const OWNED: [&str; 3] = ["House", "Den", "Chamber"];
+    // Shouting ROM text first, then split words PokeAPI glued together ("1fsmall").
+    let s = if s.chars().any(|c| c.is_lowercase()) { s.to_string() } else { title_words(&s.to_lowercase()) };
+    let mut words: Vec<String> = Vec::new();
+    for w in s.split_whitespace() {
+        match w.to_lowercase().strip_suffix("small") {
+            Some(head) if !head.is_empty() => {
+                words.push(head.to_string());
+                words.push("Small".into());
+            }
+            _ => words.push(w.to_string()),
+        }
+    }
+    let n = words.len();
+    let mut out: Vec<String> = Vec::with_capacity(n);
+    for i in 0..n {
+        let w = &words[i];
+        let low = w.to_lowercase();
+        let next = words.get(i + 1).map(String::as_str).unwrap_or("");
+        let is_floor = {
+            let d = low.strip_prefix('b').unwrap_or(&low);
+            d.len() > 1 && d.ends_with('f') && d[..d.len() - 1].chars().all(|c| c.is_ascii_digit())
+        };
+        let t = if is_floor {
+            w.to_uppercase()
+        } else if i > 0 && i + 1 < n && SMALL.contains(&low.as_str()) {
+            low
+        } else if low == "plus" && out.last().is_some_and(|p| p.chars().all(|c| c.is_ascii_digit())) {
+            // "26 Plus Different Unown Caught" → "26+ …"
+            if let Some(p) = out.last_mut() {
+                p.push('+');
+            }
+            continue;
+        } else if i == 1 && n > 2 && w.chars().all(|c| c.is_ascii_digit()) && out[0].chars().all(|c| c.is_ascii_digit()) {
+            // "0 9 Different Unown Caught" → "0–9 …"
+            out[0] = format!("{}–{w}", out[0]);
+            continue;
+        } else {
+            match low.as_str() {
+                "ss" if next.eq_ignore_ascii_case("anne") => "S.S.".into(),
+                "hq" | "pwt" | "se" | "sw" | "ne" | "nw" | "oras" => w.to_uppercase(),
+                "mt" => "Mt.".into(),
+                "co" if i > 0 => "Co.".into(),
+                "pokemon" => "Pokémon".into(),
+                "poke" => "Poké".into(),
+                "groundon" => "Groudon".into(),
+                "trainers" if next.eq_ignore_ascii_case("school") => "Trainers’".into(),
+                _ if OWNED.contains(&next) && w.len() > 3 && w.ends_with('s') && !w.ends_with("ss") && w != "Viapos" && w.chars().all(char::is_alphabetic) => {
+                    format!("{}’s", &w[..w.len() - 1])
+                }
+                _ => w.clone(),
+            }
+        };
+        out.push(t);
+    }
+    title_words(&out.join(" "))
+}
+
+/// Capitalises each all-lower-case word ("sky" → "Sky"), leaving the small words
+/// `place_name` lowered (not first) and every word that has a capital already.
+fn title_words(s: &str) -> String {
+    const SMALL: [&str; 9] = ["of", "and", "the", "in", "to", "at", "on", "for", "or"];
+    s.split(' ')
+        .enumerate()
+        .map(|(i, w)| {
+            let mut c = w.chars();
+            match c.next() {
+                Some(f) if f.is_lowercase() && (i == 0 || !SMALL.contains(&w)) => f.to_uppercase().chain(c).collect(),
+                _ => w.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The order methods are listed in: what you meet walking first, gifts and one-offs last.
@@ -141,37 +233,37 @@ fn method_rank(m: &str) -> usize {
 /// How each encounter method reads in the guide.
 pub fn method_label(m: &str) -> &str {
     match m {
-        "walk" => "Grass & caves",
-        "dark-grass" => "Dark grass",
-        "grass-spots" => "Shaking grass",
-        "cave-spots" => "Dust clouds",
-        "bridge-spots" => "Bridge shadows",
+        "walk" => "Grass & Caves",
+        "dark-grass" => "Dark Grass",
+        "grass-spots" => "Shaking Grass",
+        "cave-spots" => "Dust Clouds",
+        "bridge-spots" => "Bridge Shadows",
         "surf" => "Surfing",
-        "surf-spots" => "Rippling water (surfing)",
+        "surf-spots" => "Rippling Water (Surfing)",
         "old-rod" => "Old Rod",
         "good-rod" => "Good Rod",
         "super-rod" => "Super Rod",
-        "super-rod-spots" => "Rippling water (Super Rod)",
+        "super-rod-spots" => "Rippling Water (Super Rod)",
         "rock-smash" => "Rock Smash",
-        "headbutt" | "headbutt-low" | "headbutt-normal" | "headbutt-high" => "Headbutt trees",
+        "headbutt" | "headbutt-low" | "headbutt-normal" | "headbutt-high" => "Headbutt Trees",
         "gift" => "Gifts",
-        "gift-egg" => "Gift eggs",
-        "static" | "overworld-special" => "One-time encounters",
+        "gift-egg" => "Gift Eggs",
+        "static" | "overworld-special" => "One-Time Encounters",
         "roaming-grass" | "roaming-water" | "wanderer" | "wanderer-water" => "Roaming",
-        "honey-tree" => "Honey trees",
-        "sos" | "sos-from-bubbling-spot" => "SOS calls",
+        "honey-tree" => "Honey Trees",
+        "sos" | "sos-from-bubbling-spot" => "SOS Calls",
         "island-scan" => "Island Scan",
-        "bubbling-spots" => "Bubbling spots (fishing)",
-        "berry-trees" => "Berry trees",
-        "npc-trade" => "In-game trades",
-        "horde" => "Horde encounters",
-        "yellow-flowers" => "Yellow flowers",
-        "purple-flowers" => "Purple flowers",
-        "red-flowers" => "Red flowers",
-        "rough-terrain" => "Rough terrain",
-        "seaweed" => "Seaweed (diving)",
+        "bubbling-spots" => "Bubbling Spots (Fishing)",
+        "berry-trees" => "Berry Trees",
+        "npc-trade" => "In-Game Trades",
+        "horde" => "Horde Encounters",
+        "yellow-flowers" => "Yellow Flowers",
+        "purple-flowers" => "Purple Flowers",
+        "red-flowers" => "Red Flowers",
+        "rough-terrain" => "Rough Terrain",
+        "seaweed" => "Seaweed (Diving)",
         "devon-scope" => "Devon Scope",
-        "feebas-tile-fishing" => "Feebas tiles (fishing)",
+        "feebas-tile-fishing" => "Feebas Tiles (Fishing)",
         "squirt-bottle" => "Squirt Bottle",
         "wailmer-pail" => "Wailmer Pail",
         "pokeflute" => "Poké Flute",
@@ -237,7 +329,7 @@ pub fn version_for(game: &Game) -> Option<&'static str> {
 }
 
 /// The official game a ROM is (or, for a hack, is built on).
-fn base_version(game: &Game) -> Option<&'static str> {
+pub(crate) fn base_version(game: &Game) -> Option<&'static str> {
     match game.system.as_str() {
         "gba" => {
             let h = rom_head(&expand(&game.path));
@@ -302,6 +394,10 @@ pub struct PartyMon {
     pub max_hp: u16,
     pub shiny: bool,
     pub egg: bool,
+    /// Personality value: tells one Pokémon from another of its species.
+    pub pid: u32,
+    /// Move ids (0 = empty slot).
+    pub moves: [u16; 4],
 }
 
 #[derive(Clone, Copy)]
@@ -563,16 +659,21 @@ impl Tracker {
     }
 }
 
-fn read_gen3_party(core: &mut Core, party: u32, count: u32) -> Vec<PartyMon> {
+pub(crate) fn read_gen3_party(core: &mut Core, party: u32, count: u32) -> Vec<PartyMon> {
     let mut n = [0u8; 1];
     if !core.read_mem(count, &mut n) || n[0] == 0 || n[0] > 6 {
         return Vec::new();
     }
+    read_gen3_party_n(core, party, n[0])
+}
+
+/// The first `n` Pokémon of a Gen 3 party array (empty slots skipped).
+pub(crate) fn read_gen3_party_n(core: &mut Core, party: u32, n: u8) -> Vec<PartyMon> {
     let mut raw = vec![0u8; 600];
     if !core.read_mem(party, &mut raw) {
         return Vec::new();
     }
-    (0..n[0] as usize)
+    (0..n.min(6) as usize)
         .filter_map(|i| {
             let b = &raw[i * 100..i * 100 + 100];
             let m = crate::bank::gen3::read_mon(b, true, String::new(), crate::bank::Place::Party(0))?;
@@ -586,13 +687,15 @@ fn read_gen3_party(core: &mut Core, party: u32, count: u32) -> Vec<PartyMon> {
                 max_hp: u16::from_le_bytes([b[0x58], b[0x59]]),
                 shiny: m.shiny,
                 egg: m.egg,
+                pid: u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                moves: gen3_moves(b),
             })
         })
         .collect()
 }
 
 /// Gen 4 / Gen 5 Party { capacity, count, Pokémon[6] } (236 / 220 bytes each, encrypted).
-fn read_nds_party(core: &mut Core, addr: u32, size: usize, max_species: u16) -> Vec<PartyMon> {
+pub(crate) fn read_nds_party(core: &mut Core, addr: u32, size: usize, max_species: u16) -> Vec<PartyMon> {
     let n = core.read_u32(addr + 4).unwrap_or(0);
     if n == 0 || n > 6 {
         return Vec::new();
@@ -619,7 +722,7 @@ fn crypt(data: &mut [u8], seed: u32) {
 }
 
 /// One party Pokémon in the DS games' format (PK4 / PK5).
-fn decode_pk45(b: &[u8], max_species: u16) -> Option<PartyMon> {
+pub(crate) fn decode_pk45(b: &[u8], max_species: u16) -> Option<PartyMon> {
     if b.len() < 0x94 {
         return None;
     }
@@ -642,10 +745,9 @@ fn decode_pk45(b: &[u8], max_species: u16) -> Option<PartyMon> {
         return None;
     }
     let otid = u32::from_le_bytes([a[4], a[5], a[6], a[7]]);
-    let ivw = {
-        let bb = block(b'B');
-        u32::from_le_bytes([bb[0x10], bb[0x11], bb[0x12], bb[0x13]])
-    };
+    let bb = block(b'B');
+    let ivw = u32::from_le_bytes([bb[0x10], bb[0x11], bb[0x12], bb[0x13]]);
+    let moves = [0, 2, 4, 6].map(|o| u16::from_le_bytes([bb[o], bb[o + 1]]));
     let mut stats = b[0x88..b.len().min(0xEC)].to_vec();
     crypt(&mut stats, pid);
     let shiny = ((otid & 0xFFFF) ^ (otid >> 16) ^ (pid & 0xFFFF) ^ (pid >> 16)) < 8;
@@ -656,7 +758,19 @@ fn decode_pk45(b: &[u8], max_species: u16) -> Option<PartyMon> {
         max_hp: u16::from_le_bytes([stats[8], stats[9]]),
         shiny,
         egg: (ivw >> 30) & 1 == 1,
+        pid,
+        moves,
     })
+}
+
+/// A Gen 3 Pokémon's moves (the Attacks substructure, decrypted).
+fn gen3_moves(b: &[u8]) -> [u16; 4] {
+    let w = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+    let key = w(0) ^ w(4);
+    let i = crate::bank::gen3::ORDERS[(w(0) % 24) as usize].bytes().position(|c| c == b'A').unwrap_or(0);
+    let a0 = w(0x20 + i * 12) ^ key;
+    let a1 = w(0x20 + i * 12 + 4) ^ key;
+    [a0 as u16, (a0 >> 16) as u16, a1 as u16, (a1 >> 16) as u16]
 }
 
 pub fn species_name(n: u16) -> String {
@@ -733,5 +847,58 @@ pub fn offline(game: &Game) -> Result<&'static [Location], String> {
             Ok(g.guide(None))
         }
         _ => Err(NO_DATA.into()),
+    }
+}
+
+#[cfg(test)]
+mod place_name_tests {
+    use super::place_name;
+
+    #[test]
+    fn tidies_place_names() {
+        for (a, b) in [
+            ("North Of Route 124", "North of Route 124"),
+            ("Between Pillars 1 And 2", "Between Pillars 1 and 2"),
+            ("Bills House", "Bill’s House"),
+            ("Zygardes Chamber", "Zygarde’s Chamber"),
+            ("1fsmall Room", "1F Small Room"),
+            ("Backsmall Room", "Back Small Room"),
+            ("Game Freak Hq 1F", "Game Freak HQ 1F"),
+            ("Silph Co 7F", "Silph Co. 7F"),
+            ("Ss Anne Dock", "S.S. Anne Dock"),
+            ("Mt Moon Square", "Mt. Moon Square"),
+            ("Poke Mart", "Poké Mart"),
+            ("Pokemon Center", "Pokémon Center"),
+            ("Trainers School", "Trainers’ School"),
+            ("0 9 Different Unown Caught", "0–9 Different Unown Caught"),
+            ("26 Plus Different Unown Caught", "26+ Different Unown Caught"),
+            ("Soaring in the sky", "Soaring in the Sky"),
+            ("ROUTE 101", "Route 101"),
+            ("MT. PYRE", "Mt. Pyre"),
+            ("Pewter Museum Of Science", "Pewter Museum of Science"),
+            ("Mt. Coronet", "Mt. Coronet"),
+            ("Kala’e Bay", "Kala’e Bay"),
+            ("B1F", "B1F"),
+            ("Se", "SE"),
+            ("Glass House", "Glass House"),
+        ] {
+            assert_eq!(place_name(a), b, "{a}");
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore]
+fn print_place_name_changes() {
+    let mut seen = std::collections::BTreeSet::new();
+    for line in ENCOUNTERS.lines().skip(1) {
+        let f: Vec<&str> = line.split('\t').collect();
+        for n in [f[1], f[2]] {
+            let t = place_name(n);
+            if t != n && seen.insert(n.to_string()) {
+                println!("{n}  =>  {t}");
+            }
+        }
     }
 }

@@ -92,7 +92,8 @@ fn rom_dirs() -> Vec<PathBuf> {
             }
         }
     }
-    let mut v = vec![h.join("Games/ROMs"), h.join("Games/ROMs/GBA"), h.join("Games/ROMs/DS"), h.join("Games/ROMs/3DS")];
+    let g = crate::config::games_dir();
+    let mut v = vec![g.join("ROMs"), g.join("ROMs/GBA"), g.join("ROMs/NDS"), g.join("ROMs/3DS")];
     for r in roots {
         for sys in ["gba", "gb", "gbc", "nds", "n3ds", "3ds"] {
             let d = r.join(sys);
@@ -197,7 +198,7 @@ pub fn problems(lib: &Library) -> Vec<String> {
     out
 }
 
-/// Keeps every file the library uses inside ~/Games, so clearing Downloads (or removing
+/// Keeps every file the library uses inside ~/Games/Lantern, so clearing Downloads (or removing
 /// another program) can't lose a game: library files in ~/Downloads are moved there,
 /// files elsewhere are copied (another program may still use them). EmuDeck and SD
 /// card folders stay where they are. File names don't change, so saves and states keep
@@ -226,7 +227,7 @@ pub fn adopt(lib: &Library) -> Vec<String> {
                 let Ok(rel) = src.strip_prefix(&base) else { continue };
                 let top = rel.components().next().map(|c| base.join(c)).unwrap_or_default();
                 let rest = src.strip_prefix(&top).map(Path::to_path_buf).unwrap_or_default();
-                (top, rest, games.clone())
+                (top, rest, games.join("Fan Games"))
             } else {
                 let sub = match (key, g.system.as_str()) {
                     ("patch", _) => "Patches".to_string(),
@@ -253,7 +254,7 @@ pub fn adopt(lib: &Library) -> Vec<String> {
             };
             match done.and_then(|_| crate::config::edit_game(&g.title, &[(key, Some(crate::config::toml_str(&crate::addgame::tilde(&new_path))))])) {
                 Ok(()) => out.push(format!("{} {}: {} → {}", if moving { "Moved" } else { "Copied" }, g.title, from.display(), dest.display())),
-                Err(e) => out.push(format!("Couldn't keep {} in ~/Games: {e}", g.title)),
+                Err(e) => out.push(format!("Couldn't keep {} in {}: {e}", g.title, crate::config::games_dir_label())),
             }
         }
     }

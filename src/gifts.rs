@@ -1,10 +1,10 @@
 //! Event gifts (Mystery Gift / Wonder Cards) for the DS games: the official cards from
-//! PKHeX's event database (data/gifts, GPL-3.0) plus any card files in ~/Games/Gifts,
+//! PKHeX's event database (data/gifts, GPL-3.0) plus any card files in ~/Games/Lantern/Gifts,
 //! sent into a save so the game's deliveryman hands them over, exactly as the real
 //! distributions did. Every write is backed up and checked.
 
 use crate::bank::dex::dex;
-use crate::config::{expand, home, write_atomic, Game};
+use crate::config::{expand, write_atomic, Game};
 use std::path::{Path, PathBuf};
 
 static WC4: &[u8] = include_bytes!("../data/gifts/wc4.bin");
@@ -315,7 +315,7 @@ pub fn list(g: &Game) -> Vec<Gift> {
     let Some((gen, bit)) = target(g) else { return Vec::new() };
     let mut v = Vec::new();
     // The user's own card files.
-    let dir = home().join("Games/Gifts");
+    let dir = crate::config::games_dir().join("Gifts");
     for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
         let p = e.path();
         let Ok(b) = std::fs::read(&p) else { continue };
