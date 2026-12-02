@@ -758,45 +758,36 @@ impl SettingsView {
             }
             let mut x = m;
             for p in pieces(text) {
-                let (label, pad) = match &p {
-                    Piece::Word(s) => (s.clone(), None),
-                    Piece::Pad(b) => (crate::chip_face(b, xbox).0, Some(true)),
-                    Piece::Key(k) => (k.clone(), Some(false)),
-                };
-                let lead = label.len() - label.trim_start().len();
-                let trail = label.len() - label.trim_end().len();
-                let tw = match pad {
-                    None if label.trim().is_empty() => space * label.len() as f32,
-                    None => gfx.measure(label.trim(), size, false).0 + space * (lead + trail) as f32,
-                    Some(_) => (gfx.measure(&label, 13.0, true).0 + 12.0).max(22.0) + 3.0,
+                // Buttons and keys are drawn as the hints draw them: shaped like the
+                // control, keys as keycaps.
+                const PH: f32 = 26.0;
+                let (label, tw) = match &p {
+                    Piece::Word(s) => {
+                        let lead = s.len() - s.trim_start().len();
+                        let trail = s.len() - s.trim_end().len();
+                        let w = if s.trim().is_empty() { space * s.len() as f32 } else { gfx.measure(s.trim(), size, false).0 + space * (lead + trail) as f32 };
+                        (Some((s.trim().to_string(), lead)), w)
+                    }
+                    Piece::Pad(b) => (None, crate::button_w(gfx, b, PH, xbox) + 4.0),
+                    Piece::Key(k) => (None, crate::keycap_w(gfx, k, PH) + 4.0),
                 };
                 if x + tw > m + w && x > m {
                     x = m;
                     y += lh;
                 }
-                match pad {
-                    None => {
-                        if !label.trim().is_empty() {
-                            gfx.text(label.trim(), size, false, x + space * lead as f32, y, WHITE, Align::Left);
+                match (&p, label) {
+                    (_, Some((t, lead))) => {
+                        if !t.is_empty() {
+                            gfx.text(&t, size, false, x + space * lead as f32, y, WHITE, Align::Left);
                         }
                     }
-                    Some(is_pad) => {
-                        let bw = tw - 3.0;
-                        let (fill, ink) = if is_pad {
-                            let Piece::Pad(b) = &p else { unreachable!() };
-                            let (_, f, i) = crate::chip_face(b, xbox);
-                            (f, i)
-                        } else {
-                            (Color::RGBA(70, 74, 86, 255), WHITE)
-                        };
-                        // Small enough to sit in the line like a word.
-                        if is_pad {
-                            gfx.pill(x, y + 3.0, bw, 22.0, fill);
-                        } else {
-                            gfx.rounded(x, y + 3.0, bw, 22.0, 5.0, fill);
-                        }
-                        gfx.text_centered(&label, 13.0 * crate::glyph_scale(&label), true, x + bw / 2.0, y + 14.0, ink);
+                    (Piece::Pad(b), None) => {
+                        crate::draw_button(gfx, b, x, y + 1.0, PH, xbox);
                     }
+                    (Piece::Key(k), None) => {
+                        crate::draw_keycap(gfx, k, x, y + 1.0, PH);
+                    }
+                    _ => {}
                 }
                 x += tw;
             }

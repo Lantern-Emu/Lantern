@@ -185,7 +185,7 @@ Last updated: 2026-12-02
 | Lantern folder: older installs asked before anything moves | ✅ | Installs from before ~/Games/Lantern are asked once at startup: A moves, B keeps the old ~/Games layout (remembered, never asked again), Esc asks next launch. Also Settings → Lantern folder, `--move-to-lantern-folder`, `--keep-folders`. Moving only renames (never copies or deletes), merges into folders already there, leaves anything whose name is taken where it is (the library keeps pointing at it), backs up library.toml / art.toml as `*.before-lantern-folder`, and rewrites only paths that moved; only Game Art the library uses moves. On Linux, Steam shortcuts to moved fan games follow (app ids kept, so Proton saves stay linked; waits while Steam is open). Log: ~/.local/share/lantern/lantern-folder.log. Tested on a real install (176,796 files, 276 GB: none lost, same inodes, every library and Steam path resolves) and in the window on a fake older install (A, B, relaunch) |
 | Startup warning when games can't start (no core, no Wine) | ✅ | Also listed by `lantern --setup` |
 | Save backups: newest 5 per game as files, older ones in older-backups.zip | ✅ | Settings → Save backups kept (3–50); nothing is deleted |
-| Settings → Guide | ✅ | Controls for each screen (library, playing, Poké Bank, Pokédex) as button badges and key caps, Nuzlocke / Discord / shiny hunt, and where every file lives |
+| Settings → Guide | ✅ | Controls for each screen (library, playing, Poké Bank, Pokédex), drawn like the hints (shaped buttons, keycaps), Nuzlocke / Discord / shiny hunt, and where every file lives |
 | Japanese / Korean text | ✅ | Full Gen 4 character table; system CJK font loaded when needed |
 
 ## Your console files
