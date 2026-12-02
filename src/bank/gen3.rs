@@ -460,8 +460,8 @@ fn move_table(rom: &[u8]) -> Vec<Option<(String, Option<u16>)>> {
     let enc = |t: &str| -> Vec<u8> {
         t.bytes()
             .map(|c| match c {
-                b'A'..=b'Z' => 0xBB + c - b'A',
-                b'a'..=b'z' => 0xD5 + c - b'a',
+                b'A'..=b'Z' => 0xBB + (c - b'A'),
+                b'a'..=b'z' => 0xD5 + (c - b'a'),
                 _ => 0,
             })
             .chain([0xFF])

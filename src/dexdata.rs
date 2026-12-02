@@ -369,7 +369,7 @@ fn g3_text(rom: &[u8], o: usize) -> Option<String> {
             0x2D => '&',
             0x5C => '(',
             0x5D => ')',
-            0xA1..=0xAA => (b'0' + c - 0xA1) as char,
+            0xA1..=0xAA => (b'0' + (c - 0xA1)) as char,
             0xAB => '!',
             0xAC => '?',
             0xAD => '.',
@@ -383,8 +383,8 @@ fn g3_text(rom: &[u8], o: usize) -> Option<String> {
             0xB6 => '♀',
             0xB8 => ',',
             0xBA => '/',
-            0xBB..=0xD4 => (b'A' + c - 0xBB) as char,
-            0xD5..=0xEE => (b'a' + c - 0xD5) as char,
+            0xBB..=0xD4 => (b'A' + (c - 0xBB)) as char,
+            0xD5..=0xEE => (b'a' + (c - 0xD5)) as char,
             0xF0 => ':',
             _ => return None,
         };
@@ -514,7 +514,7 @@ fn g3_name(rom: &[u8], o: usize, w: usize) -> Option<String> {
             0x00 => ' ',
             0x1B => 'é',
             0x5A => 'Í',
-            0xA1..=0xAA => (b'0' + c - 0xA1) as char,
+            0xA1..=0xAA => (b'0' + (c - 0xA1)) as char,
             0xAB => '!',
             0xAC => '?',
             0xAD => '.',
@@ -524,8 +524,8 @@ fn g3_name(rom: &[u8], o: usize, w: usize) -> Option<String> {
             0xB6 => '♀',
             0xB8 => ',',
             0xBA => '/',
-            0xBB..=0xD4 => (b'A' + c - 0xBB) as char,
-            0xD5..=0xEE => (b'a' + c - 0xD5) as char,
+            0xBB..=0xD4 => (b'A' + (c - 0xBB)) as char,
+            0xD5..=0xEE => (b'a' + (c - 0xD5)) as char,
             0xF0 => ':',
             _ => return None,
         });
@@ -538,8 +538,8 @@ fn g3_name(rom: &[u8], o: usize, w: usize) -> Option<String> {
 fn g3_name_table(rom: &[u8], first: &str, second: &str) -> Option<(usize, usize)> {
     let enc = |t: &str| -> Vec<u8> {
         t.bytes().map(|c| match c {
-            b'A'..=b'Z' => 0xBB + c - b'A',
-            b'a'..=b'z' => 0xD5 + c - b'a',
+            b'A'..=b'Z' => 0xBB + (c - b'A'),
+            b'a'..=b'z' => 0xD5 + (c - b'a'),
             _ => 0,
         }).chain([0xFF]).collect()
     };
@@ -816,7 +816,7 @@ fn gba_classic(rom: &[u8]) -> Option<GameDex> {
 /// field sits are worked out from well-known species: their names repeat at the record
 /// size, and their stats (from the built-in table) mark where a record starts.
 fn gba_expansion(rom: &[u8]) -> Option<GameDex> {
-    let enc = |t: &str| -> Vec<u8> { t.bytes().map(|c| if c.is_ascii_uppercase() { 0xBB + c - b'A' } else { 0xD5 + c - b'a' }).chain([0xFF]).collect() };
+    let enc = |t: &str| -> Vec<u8> { t.bytes().map(|c| if c.is_ascii_uppercase() { 0xBB + (c - b'A') } else { 0xD5 + (c - b'a') }).chain([0xFF]).collect() };
     let named = |o: usize| g3_name(rom, o, 13).is_some_and(|n| n.len() >= 3 && n.chars().next().is_some_and(|c| c.is_uppercase()));
     let anchors: [(u16, &str); 10] = [(133, "Eevee"), (25, "Pikachu"), (129, "Magikarp"), (130, "Gyarados"), (152, "Chikorita"), (700, "Sylveon"), (6, "Charizard"), (448, "Lucario"), (1, "Bulbasaur"), (94, "Gengar")];
     let mut layout = None;

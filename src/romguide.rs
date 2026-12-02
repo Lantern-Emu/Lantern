@@ -507,7 +507,7 @@ pub fn g3_text(rom: &[u8], o: usize, max: usize) -> Option<String> {
         let ch = match c {
             0x00 => ' ',
             0x1B => 'é',
-            0xA1..=0xAA => (b'0' + c - 0xA1) as char,
+            0xA1..=0xAA => (b'0' + (c - 0xA1)) as char,
             0xAB => '!',
             0xAC => '?',
             0xAD => '.',
@@ -517,8 +517,8 @@ pub fn g3_text(rom: &[u8], o: usize, max: usize) -> Option<String> {
             0xB6 => '♀',
             0xB8 => ',',
             0xBA => '/',
-            0xBB..=0xD4 => (b'A' + c - 0xBB) as char,
-            0xD5..=0xEE => (b'a' + c - 0xD5) as char,
+            0xBB..=0xD4 => (b'A' + (c - 0xBB)) as char,
+            0xD5..=0xEE => (b'a' + (c - 0xD5)) as char,
             _ => return None,
         };
         s.push(ch);
@@ -743,7 +743,7 @@ fn find_wild(rom: &[u8]) -> Option<Vec<(u8, u8, [Option<usize>; 4])>> {
 /// gSpeciesNames: "BULBASAUR" (or "Bulbasaur") with "IVYSAUR" one entry later.
 pub fn find_species_names(rom: &[u8]) -> Option<(usize, usize)> {
     let enc = |t: &str| -> Vec<u8> {
-        t.bytes().map(|c| if c.is_ascii_uppercase() { 0xBB + c - b'A' } else { 0xD5 + c - b'a' }).chain([0xFF]).collect()
+        t.bytes().map(|c| if c.is_ascii_uppercase() { 0xBB + (c - b'A') } else { 0xD5 + (c - b'a') }).chain([0xFF]).collect()
     };
     for (a, b) in [("BULBASAUR", "IVYSAUR"), ("Bulbasaur", "Ivysaur")] {
         let (na, nb) = (enc(a), enc(b));
