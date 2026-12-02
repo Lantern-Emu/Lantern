@@ -1,7 +1,7 @@
 //! The Poké Bank's Pokédex.
 //!
-//! Two kinds: the main Pokédex (every real species; data from the official games plus
-//! any ROM hacks / fan games the player includes), and one per ROM hack / fan game with
+//! Two kinds: the main Pokédex (every real species; data and saves from the official
+//! games only, plus any ROM hacks, fan games or Lantern Bank storage the player includes), and one per ROM hack / fan game with
 //! that game's own species, entries, stats, moves and places. Everything shown comes
 //! from the games themselves (see dexdata.rs), so a newly added game fills in by itself.
 //!
@@ -146,7 +146,7 @@ impl Chip {
             Chip::Game => "Game",
             Chip::Caught => "Caught",
             Chip::Dex => "Pokédex",
-            Chip::Hacks => "Hacks in main dex",
+            Chip::Hacks => "Included",
             Chip::Clear => "Clear",
         }
     }
@@ -280,6 +280,16 @@ impl DexView {
         self.games.iter().filter(|g| g.kind != "official").collect()
     }
 
+    /// What can be included in the main Pokédex: ROM hacks and fan games with a Pokédex
+    /// Lantern can read, and Lantern Bank's storage.
+    fn include_options(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.hack_games().iter().map(|g| g.title.clone()).collect();
+        if self.saves.iter().any(|s| s.is_bank) {
+            v.push("Lantern Bank".into());
+        }
+        v
+    }
+
     /// The games this Pokédex draws on: official ones (+ included hacks), or the one.
     fn sources(&self) -> Vec<&Arc<GameDex>> {
         match &self.which {
@@ -292,11 +302,9 @@ impl DexView {
     fn save_counts(&self, s: &Save) -> bool {
         match &self.which {
             Some(t) => &s.title == t,
-            None => {
-                s.is_bank
-                    || self.include.contains(&s.title)
-                    || self.lib.games.iter().find(|g| g.title == s.title).map(crate::game_kind).is_none_or(|k| k == "official")
-            }
+            // The main Pokédex: official games only, plus whatever the player included
+            // (a hack, a fan game, Lantern Bank's storage).
+            None => self.include.contains(&s.title) || (!s.is_bank && self.lib.games.iter().find(|g| g.title == s.title).map(crate::game_kind) == Some("official")),
         }
     }
 
@@ -430,7 +438,7 @@ impl DexView {
             Chip::Game => std::iter::once("Any".to_string()).chain(self.game_options().into_iter().map(|(_, t)| t.replace("Pokémon ", ""))).collect(),
             Chip::Caught => vec!["Any".into(), "Caught".into(), "Not caught".into()],
             Chip::Dex => std::iter::once("Main Pokédex".to_string()).chain(self.hack_games().iter().map(|g| format!("{} Pokédex", g.title.replace("Pokémon ", "")))).collect(),
-            Chip::Hacks => self.hack_games().iter().map(|g| format!("{}  {}", if self.include.contains(&g.title) { "✓" } else { "  " }, g.title.replace("Pokémon ", ""))).collect(),
+            Chip::Hacks => self.include_options().iter().map(|t| format!("{}  {}", if self.include.contains(t) { "✓" } else { "  " }, t.replace("Pokémon ", ""))).collect(),
             _ => Vec::new(),
         }
     }
@@ -650,8 +658,8 @@ impl DexView {
             }
             Chip::Hacks => {
                 // Ticks stay open so several can be changed.
-                let hacks: Vec<String> = self.hack_games().iter().map(|g| g.title.clone()).collect();
-                if let Some(t) = hacks.get(k) {
+                let opts = self.include_options();
+                if let Some(t) = opts.get(k) {
                     match self.include.iter().position(|x| x == t) {
                         Some(i) => {
                             self.include.remove(i);
@@ -688,7 +696,7 @@ impl DexView {
                 self.focus = Focus::Bar(0);
                 self.refilter();
             }
-            Chip::Hacks if self.hack_games().is_empty() => self.toast = Some("No ROM hacks or fan games with a Pokédex Lantern can read yet".into()),
+            Chip::Hacks if self.include_options().is_empty() => self.toast = Some("No ROM hacks, fan games or Lantern Bank storage to include yet".into()),
             _ => {
                 let cur = match c {
                     Chip::Dex => self.which.as_ref().and_then(|t| self.hack_games().iter().position(|g| &g.title == t)).map(|i| i + 1).unwrap_or(0),
@@ -698,7 +706,7 @@ impl DexView {
                 let mut p = Popup::new(ci, self.options(c), cur);
                 p.w = 300.0;
                 if c == Chip::Hacks {
-                    p.title = Some("Included in the main Pokédex (A ticks / unticks)".into());
+                    p.title = Some("Also counted in the main Pokédex (A ticks / unticks)".into());
                 }
                 self.popup = Some(p);
             }
@@ -836,7 +844,7 @@ impl DexView {
                     Some(t) => format!("{} ▾", t.replace("Pokémon ", "")),
                     None => "Main Pokédex ▾".into(),
                 },
-                Chip::Hacks => format!("Hacks: {} ▾", self.include.len()),
+                Chip::Hacks => format!("Official + {} ▾", self.include.len()),
                 _ if self.picked(c) > 0 => self.options(c).get(self.picked(c)).cloned().unwrap_or_default(),
                 _ => format!("{} ▾", c.label()),
             };
