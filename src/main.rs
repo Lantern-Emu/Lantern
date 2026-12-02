@@ -2030,15 +2030,9 @@ fn hint_key(btn: &str) -> Option<Keycode> {
 /// click does). Returns the width drawn.
 #[allow(clippy::too_many_arguments)]
 pub fn button_chip(gfx: &mut Gfx, btn: &str, label: &str, x: f32, y: f32, size: f32, xbox: bool, hit: Option<Hit>) -> f32 {
-    let (shown, fill, ink) = chip_face(btn, xbox);
     let label = title_case(label);
-    let (bw, _) = gfx.measure(&shown, size * 0.8, true);
     let ph = size * 1.5;
-    let pw = (bw + size * 0.8).max(ph);
-    if !deco::chip(gfx, x, y, pw, ph, fill) {
-        gfx.pill(x, y, pw, ph, fill);
-    }
-    gfx.text_centered(&shown, size * 0.8 * glyph_scale(&shown), true, x + pw / 2.0, y + ph / 2.0 + deco::chip_bob(x), ink);
+    let pw = draw_button(gfx, btn, x, y, ph, xbox);
     let lw = if let Some(icon) = icons::for_label(&label) {
         // The picture in place of the words (Settings → Menu buttons).
         let isz = size * ICON_SCALE;
@@ -2061,8 +2055,7 @@ pub fn button_chip(gfx: &mut Gfx, btn: &str, label: &str, x: f32, y: f32, size: 
 
 /// The width `button_chip` would draw.
 pub fn button_chip_width(gfx: &mut Gfx, btn: &str, label: &str, size: f32, xbox: bool) -> f32 {
-    let (bw, _) = gfx.measure(&chip_face(btn, xbox).0, size * 0.8, true);
-    let pw = (bw + size * 0.8).max(size * 1.5);
+    let pw = button_w(gfx, btn, size * 1.5, xbox);
     let label = title_case(label);
     pw + if icons::for_label(&label).is_some() {
         size * (0.3 + ICON_SCALE)
@@ -2097,21 +2090,15 @@ fn hints(gfx: &mut Gfx, items: &[(&str, &str)], xbox: bool) {
     for (btn, label) in items.iter().rev() {
         // With a controller connected, name its own buttons (Circle, +, Home…).
         let orig: &str = btn;
-        let (shown, fill, ink) = chip_face(btn, xbox);
-        let btn = &shown.as_str();
         let label = &title_case(label);
         let w = gfx.text(label, 24.0, false, x, y, rgba(255, 255, 255, 210), Align::Right);
         x -= w + 14.0;
-        let (bw, _) = gfx.measure(btn, 18.0, true);
-        let pw = (bw + 20.0).max(36.0);
-        if !deco::chip(gfx, x - pw, y - 1.0, pw, 36.0, fill) {
-            gfx.pill(x - pw, y - 1.0, pw, 36.0, fill);
-        }
+        let pw = button_w(gfx, orig, 36.0, xbox);
+        draw_button(gfx, orig, x - pw, y - 1.0, 36.0, xbox);
         if let Some(k) = hint_key(orig) {
             let (lw2, _) = gfx.measure(label, 24.0, false);
             gfx.hit(x - pw - 6.0, y - 8.0, pw + lw2 + 26.0, 50.0, Hit::Key(k));
         }
-        gfx.text_centered(btn, 18.0 * glyph_scale(btn), true, x - pw / 2.0, y + 17.0 + deco::chip_bob(x - pw), ink);
         x -= pw + 40.0;
     }
 }
@@ -2732,6 +2719,10 @@ fn hint_pad(btn: &str, xbox: bool) -> Option<controls::PadB> {
         "Y" => PadB::North,
         "View" => PadB::Back,
         "Start" => PadB::Start,
+        "Guide" => PadB::Guide,
+        // Esc's job (quit, leave, back out) is the Guide button on a controller (or
+        // View + Menu); with only a keyboard it stays the Esc key.
+        "Esc" if controls::pad_name().is_some() => PadB::Guide,
         "LB" => PadB::LB,
         "RB" => PadB::RB,
         "LT" => PadB::LT,
@@ -2745,6 +2736,102 @@ fn hint_label(btn: &str, xbox: bool) -> String {
         return btn.to_string();
     }
     hint_pad(btn, xbox).map(|b| b.label(controls::pad_family()).to_string()).unwrap_or_else(|| btn.to_string())
+}
+
+/// What a hint's button is, for the shape of its chip (like the controls themselves).
+#[derive(Clone, Copy, PartialEq)]
+enum ButtonKind {
+    /// A, B, X, Y (or the PlayStation shapes): round.
+    Face,
+    /// LB / RB, L / R, L1 / R1: a rounded bar.
+    Bumper,
+    /// LT / RT, ZL / ZR, L2 / R2: rounded on top, flatter below.
+    Trigger,
+    /// A button shown as an icon: Menu, View, + / −, Share, Home, Guide, the d-pad.
+    Icon(deco::PadIcon),
+    /// A keyboard key (Esc, Enter…): a keycap.
+    Key,
+}
+
+fn button_kind(btn: &str, xbox: bool) -> ButtonKind {
+    use controls::{Family, PadB};
+    use deco::PadIcon;
+    let arrow = |c: char| match c {
+        '▲' => 1u8,
+        '▼' => 2,
+        '◀' => 4,
+        '▶' => 8,
+        _ => 0,
+    };
+    if !btn.is_empty() && btn.chars().all(|c| arrow(c) != 0 || c == ' ') {
+        return ButtonKind::Icon(PadIcon::Dpad(btn.chars().fold(0, |m, c| m | arrow(c))));
+    }
+    let fam = if controls::pad_name().is_some() { controls::pad_family() } else { Family::Xbox };
+    match hint_pad(btn, xbox) {
+        Some(PadB::South | PadB::East | PadB::West | PadB::North) => ButtonKind::Face,
+        Some(PadB::LB | PadB::RB) => ButtonKind::Bumper,
+        Some(PadB::LT | PadB::RT) => ButtonKind::Trigger,
+        Some(PadB::Back) => ButtonKind::Icon(match fam {
+            Family::Nintendo => PadIcon::Minus,
+            Family::PlayStation => PadIcon::Share,
+            _ => PadIcon::View,
+        }),
+        Some(PadB::Start) => ButtonKind::Icon(if fam == Family::Nintendo { PadIcon::Plus } else { PadIcon::Menu }),
+        Some(PadB::Guide) => match fam {
+            Family::Nintendo => ButtonKind::Icon(PadIcon::Home),
+            // "PS" in a round button.
+            Family::PlayStation => ButtonKind::Face,
+            // Steam keeps the Deck's own button: Lantern takes both stick clicks.
+            Family::SteamDeck => ButtonKind::Bumper,
+            Family::Xbox => ButtonKind::Icon(PadIcon::Guide),
+        },
+        _ => ButtonKind::Key,
+    }
+}
+
+/// A hint's button chip width at height `ph`.
+fn button_w(gfx: &mut Gfx, btn: &str, ph: f32, xbox: bool) -> f32 {
+    let text = || chip_face(btn, xbox).0;
+    match button_kind(btn, xbox) {
+        ButtonKind::Face | ButtonKind::Icon(_) => ph,
+        ButtonKind::Bumper | ButtonKind::Trigger => (gfx.measure(&text(), ph * 0.53, true).0 + ph * 0.75).max(ph * 1.45),
+        ButtonKind::Key => (gfx.measure(&text(), ph * 0.53, true).0 + ph * 0.6).max(ph),
+    }
+}
+
+/// Draws a hint's button at (x, y), `ph` tall, shaped like the control it names: face
+/// buttons round, bumpers as bars, triggers rounded on top, Menu / View / + / − /
+/// Share / Home as icons, arrows as a d-pad, keyboard keys as keycaps; a themed chip
+/// shape (leaves, flames…) replaces the outline. Returns its width.
+fn draw_button(gfx: &mut Gfx, btn: &str, x: f32, y: f32, ph: f32, xbox: bool) -> f32 {
+    let (shown, fill, ink) = chip_face(btn, xbox);
+    let kind = button_kind(btn, xbox);
+    let pw = button_w(gfx, btn, ph, xbox);
+    if !deco::chip(gfx, x, y, pw, ph, fill) {
+        match kind {
+            ButtonKind::Face | ButtonKind::Icon(_) => gfx.pill(x, y, pw, ph, fill),
+            ButtonKind::Bumper => gfx.rounded(x, y, pw, ph, ph * 0.3, fill),
+            ButtonKind::Trigger => {
+                // Rounded on top, nearly square below (chip fills are opaque, so the
+                // two shapes overlap without a seam).
+                gfx.rounded(x, y, pw, ph, ph * 0.46, fill);
+                gfx.rounded(x, y + ph * 0.5, pw, ph * 0.5, ph * 0.14, fill);
+            }
+            ButtonKind::Key => {
+                // A keycap: a darker lip below the face.
+                let lip = rgba((fill.r as f32 * 0.72) as u8, (fill.g as f32 * 0.72) as u8, (fill.b as f32 * 0.72) as u8, fill.a);
+                gfx.rounded(x, y + ph * 0.12, pw, ph * 0.88, ph * 0.22, lip);
+                gfx.rounded(x, y, pw, ph * 0.86, ph * 0.22, fill);
+            }
+        }
+    }
+    let (cx, cy) = (x + pw / 2.0, y + ph / 2.0 + deco::chip_bob(x));
+    let cy = if kind == ButtonKind::Key { cy - ph * 0.05 } else { cy };
+    match kind {
+        ButtonKind::Icon(icon) if deco::pad_icon(gfx, icon, cx, cy, ph * 0.6, ink) => {}
+        _ => gfx.text_centered(&shown, ph * 0.53 * glyph_scale(&shown), true, cx, cy, ink),
+    }
+    pw
 }
 
 /// PlayStation's symbols are small in the font; draw them larger.
@@ -2764,12 +2851,16 @@ pub fn chip_face(btn: &str, xbox: bool) -> (String, Color, Color) {
     let (plain_fill, plain_ink) = match style.as_str() {
         "dark" => (rgba(62, 66, 78, 255), rgba(255, 255, 255, 255)),
         "black" => (rgba(0, 0, 0, 255), rgba(255, 255, 255, 255)),
-        _ => (rgba(255, 255, 255, 235), rgba(12, 14, 20, 255)),
+        _ => (rgba(244, 245, 248, 255), rgba(12, 14, 20, 255)),
     };
     let plain = (hint_label(btn, xbox), plain_fill, plain_ink);
     let Some(b) = hint_pad(btn, xbox) else { return plain };
     // Without a controller the hints use Xbox letters, so use Xbox colours too.
     let fam = if controls::pad_name().is_some() { controls::pad_family() } else { Family::Xbox };
+    // The Deck's Guide job is both stick clicks (Steam keeps its own button).
+    if (fam, b) == (Family::SteamDeck, PadB::Guide) {
+        return ("L3+R3".into(), plain.1, plain.2);
+    }
     let Some((fill, ink)) = b.colors(fam) else { return plain };
     let (fill, ink) = match style.as_str() {
         "mono" | "dark" => (plain_fill, plain_ink),
