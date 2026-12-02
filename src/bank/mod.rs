@@ -253,6 +253,32 @@ fn save_file(lib: &Library, g: &Game) -> Option<PathBuf> {
 /// folder, and in folders named after it under the Wine prefix's AppData / Documents /
 /// Saved Games.
 fn pc_save_candidates(lib: &Library, g: &Game) -> Vec<PathBuf> {
+    // The walk below can stat thousands of files (a fan game's Graphics folders), and the
+    // Bank rescans every few seconds while the Pokédex is open: the files found are kept
+    // for a while, and only their sizes and times are checked again in between.
+    type Found = Vec<((String, String), std::time::Instant, Vec<PathBuf>)>;
+    static FOUND: std::sync::Mutex<Found> = std::sync::Mutex::new(Vec::new());
+    let key = (g.title.clone(), g.path.clone());
+    let kept = FOUND.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|f| f.0 == key && f.1.elapsed().as_secs() < 30).map(|f| f.2.clone());
+    if let Some(files) = kept {
+        let mut v: Vec<(std::time::SystemTime, PathBuf)> = files
+            .into_iter()
+            .filter_map(|p| {
+                let m = std::fs::metadata(&p).ok()?;
+                (m.is_file() && (1024..=32 << 20).contains(&m.len())).then(|| (m.modified().unwrap_or(std::time::UNIX_EPOCH), p))
+            })
+            .collect();
+        v.sort_by(|a, b| b.0.cmp(&a.0));
+        return v.into_iter().map(|f| f.1).collect();
+    }
+    let files = pc_save_candidates_walk(lib, g);
+    let mut c = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+    c.retain(|f| f.0 != key);
+    c.push((key, std::time::Instant::now(), files.clone()));
+    files
+}
+
+fn pc_save_candidates_walk(lib: &Library, g: &Game) -> Vec<PathBuf> {
     let exe = expand(&g.path);
     let Some(dir) = exe.parent() else { return Vec::new() };
     let mut keys: Vec<String> = [exe.file_stem(), dir.file_name()]
