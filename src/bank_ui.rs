@@ -64,6 +64,7 @@ pub(crate) const TYPE_COLORS: [(u8, u8, u8); 18] = [
 /// pictures (a fan game's own Pokémon) are brought to the same canvas height. Enlarged
 /// without smoothing first, so the pixels stay crisp; `grey` dims it to a silhouette.
 pub(crate) fn sprite_texture(gfx: &Gfx, path: &std::path::Path, size: f32, grey: bool) -> Option<(crate::gfx::Tex, f32, f32)> {
+    let _s = crate::diag::step("decoding a sprite");
     // Sprites cached before strips were cut to their first frame are cut here.
     let img = crate::sprites::first_frame(image::open(path).ok()?.to_rgba8());
     let (w, h) = img.dimensions();
@@ -235,6 +236,7 @@ pub const DEX_MAX: u16 = 1025;
 
 impl BankView {
     pub fn new(reports: Vec<GameReport>, lib: Library) -> Self {
+        let _s = crate::diag::step("opening the Bank");
         let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, query: String::new(), renaming: None, typing: false, sprite_tex: Default::default(), item_tex: Default::default(), dex: None, dex_scan: None, dex_scan_at: std::time::Instant::now(), list_bar: None, dragging: false, tile_cols: 1 };
         crate::sprites::warm(&v.lib, &v.reports);
         let saved = crate::settings::get().bank_closed;
@@ -1726,6 +1728,7 @@ impl BankView {
 impl BankView {
     /// Opens the Pokédex (RB / D), on the species the Bank has selected.
     pub fn open_dex(&mut self) {
+        let _s = crate::diag::step("opening the Pokédex");
         if self.menu.is_some() || self.confirm.is_some() || self.filter_sel.is_some() || self.typing {
             return;
         }
@@ -1739,6 +1742,7 @@ impl BankView {
         if let Some(rx) = &self.dex_scan {
             match rx.try_recv() {
                 Ok(reports) => {
+                    let _s = crate::diag::step("taking in re-read saves");
                     self.dex_scan = None;
                     self.dex_scan_at = std::time::Instant::now();
                     self.reports = reports;

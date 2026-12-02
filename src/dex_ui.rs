@@ -217,6 +217,7 @@ pub struct DexView {
 
 impl DexView {
     pub fn new(reports: &[GameReport], lib: &Library, start: Option<u16>) -> Self {
+        let _s = crate::diag::step("building the Pokédex");
         let saves = saves_of(reports);
         crate::sprites::warm_dex(lib);
         dexdata::warm(lib);
@@ -339,6 +340,7 @@ impl DexView {
 
     /// Works out what's caught and the species list again (another dex, new data).
     fn rebuild(&mut self) {
+        let _s = crate::diag::step("rebuilding the Pokédex list");
         let mut owned: HashMap<u32, Vec<(usize, usize, usize)>> = HashMap::new();
         for (si, s) in self.saves.iter().enumerate() {
             if !self.save_counts(s) {

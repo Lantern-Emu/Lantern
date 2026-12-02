@@ -34,6 +34,7 @@ pub struct RouteView {
 
 impl RouteView {
     pub fn new(game: &Game) -> Self {
+        let _s = crate::diag::step("opening the route guide");
         let (tx, rx) = channel();
         let g = game.clone();
         std::thread::spawn(move || {

@@ -4,6 +4,7 @@ mod art;
 mod balls;
 mod battle;
 mod deco;
+mod diag;
 mod discord;
 mod icons;
 mod sprites;
@@ -234,6 +235,7 @@ struct Art {
 }
 
 fn load_art(gfx: &Gfx, g: &Game) -> Art {
+    let _s = diag::step("loading game art");
     let open = |p: &Option<String>| p.as_ref().and_then(|p| gfx::open_image(&expand(p)));
     let cover = open(&g.cover);
     let hero = open(&g.hero);
@@ -2239,6 +2241,7 @@ impl App {
 
     /// Re-reads library.toml and art.toml (after Add Game / artwork changes).
     fn reload(&mut self, select: Option<&str>) {
+        let _s = diag::step("reloading the library");
         match Library::load() {
             Ok(mut lib) => {
                 let fetched = art::load_art_file();
@@ -2825,6 +2828,22 @@ fn fmt_ago(ts: i64) -> String {
     }
 }
 
+/// The screen, as logs name it.
+fn mode_name(mode: &Mode) -> &'static str {
+    match mode {
+        Mode::Library => "library",
+        Mode::Playing(_) => "playing",
+        Mode::External { .. } => "external",
+        Mode::Bank(v) if v.dex.is_some() => "pokedex",
+        Mode::Bank(_) => "bank",
+        Mode::Add(_) => "add",
+        Mode::Settings(_) => "settings",
+        Mode::Controls(_) => "controls",
+        Mode::Saves(_) => "saves",
+        Mode::Route(_) => "route",
+    }
+}
+
 fn main() {
     if let Err(e) = run() {
         eprintln!("lantern: {e}");
@@ -3128,6 +3147,17 @@ fn make_gfx(video: &sdl2::VideoSubsystem, windowed: bool) -> Result<Gfx, String>
 }
 
 fn run() -> Result<(), String> {
+    if std::env::args().any(|a| a == "--log") {
+        // Where Lantern's log is, and its end.
+        let p = diag::path();
+        println!("{}", p.display());
+        let text = std::fs::read_to_string(&p).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        for l in &lines[lines.len().saturating_sub(80)..] {
+            println!("{l}");
+        }
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--version") {
         println!("lantern {}", update::version());
         return Ok(());
@@ -3377,6 +3407,7 @@ fn run() -> Result<(), String> {
     // Report face buttons by position (bottom = A in SDL's terms) on every pad, including
     // Nintendo ones, so Lantern's layouts mean the same thing on any controller.
     sdl2::hint::set("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0");
+    diag::init();
     let sdl = sdl2::init()?;
     let video = sdl.video()?;
     let audio = sdl.audio()?;
@@ -3555,11 +3586,12 @@ fn run() -> Result<(), String> {
             if fps_t.elapsed() >= Duration::from_secs(1) {
                 eprint!("lantern: slowest frame {:.1} ms; ", worst_ms);
                 worst_ms = 0.0;
-                eprintln!("lantern: {} fps ({})", fps_frames, match mode { Mode::Library => "library", Mode::Playing(_) => "playing", Mode::External { .. } => "external", Mode::Bank(_) => "bank", Mode::Add(_) => "add", Mode::Settings(_) => "settings", Mode::Controls(_) => "controls", Mode::Saves(_) => "saves", Mode::Route(_) => "route" });
+                eprintln!("lantern: {} fps ({})", fps_frames, mode_name(&mode));
                 fps_frames = 0;
                 fps_t = Instant::now();
             }
         }
+        diag::frame(mode_name(&mode));
         if t0.elapsed() > Duration::from_secs(3) && matches!(mode, Mode::Library) {
             if let Some(cmd) = test_ext.take() {
                 if let Ok(child) = Command::new("sh").arg("-c").arg(&cmd).spawn() {
@@ -3954,6 +3986,7 @@ fn run() -> Result<(), String> {
             }
         }
         evs.extend(extra);
+        let input_step = diag::step("handling input");
         for ev in evs {
             match &ev {
                 Event::Quit { .. } => break 'main,
@@ -4520,6 +4553,28 @@ fn run() -> Result<(), String> {
             continue;
         }
 
+        drop(input_step);
+        let draw_step = diag::step(match mode {
+            Mode::Library => "drawing the library",
+            Mode::Playing(_) => "running the game",
+            Mode::External { .. } => "running a PC game",
+            Mode::Bank(ref v) if v.dex.is_some() => "drawing the Pokédex",
+            Mode::Bank(_) => "drawing the Bank",
+            Mode::Add(_) => "drawing Add game",
+            Mode::Settings(_) => "drawing Settings",
+            Mode::Controls(_) => "drawing Controls",
+            Mode::Saves(_) => "drawing Saves",
+            Mode::Route(_) => "drawing the route guide",
+        });
+        // Test hook: LANTERN_TEST_STALL="<at seconds>:<for seconds>" blocks the main
+        // thread once (inside a marked step), to check the log's freeze report.
+        if let Some((at, secs)) = std::env::var("LANTERN_TEST_STALL").ok().and_then(|v| v.split_once(':').and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?)))) {
+            if t0.elapsed().as_secs_f32() >= at {
+                std::env::remove_var("LANTERN_TEST_STALL");
+                let _s = diag::step("test stall");
+                std::thread::sleep(Duration::from_secs_f32(secs));
+            }
+        }
         app.gfx.hits.clear();
         app.gfx.field = None;
         match &mut mode {
@@ -4757,6 +4812,8 @@ fn run() -> Result<(), String> {
                 break 'main;
             }
         }
+        drop(draw_step);
+        let _present = diag::step("presenting the frame");
         app.gfx.canvas.present();
     }
 
