@@ -105,6 +105,7 @@ impl RouteView {
         gfx.canvas.set_draw_color(th.bg);
         gfx.canvas.clear();
         gfx.grad_v(0.0, 0.0, lw, 420.0, with_alpha(th.accent, 255), 70, 0);
+        crate::deco::ambient(gfx);
         let m = 100.0;
         gfx.text("ROUTE GUIDE", 20.0, true, m, 50.0, with_alpha(WHITE, 170), Align::Left);
         gfx.text(&self.title, 40.0, true, m, 84.0, WHITE, Align::Left);

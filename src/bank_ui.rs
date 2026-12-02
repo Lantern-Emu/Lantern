@@ -1082,6 +1082,7 @@ impl BankView {
         gfx.canvas.set_draw_color(th.bg);
         gfx.canvas.clear();
         gfx.grad_v(0.0, 0.0, lw, 420.0, th.accent, 70, 0);
+        crate::deco::ambient(gfx);
         if self.dex.is_some() {
             self.dex_refresh();
         }
@@ -1315,6 +1316,9 @@ impl BankView {
                 if let Some(item) = &mon.item {
                     draw_item(gfx, &mut self.item_tex, item, x + w - 26.0, y + h - 26.0, 22.0);
                 }
+                if sel {
+                    crate::deco::selection(gfx, x, y, w, h, 14.0);
+                }
             }
             gfx.canvas.set_clip_rect(None);
             if lines > visible {
@@ -1365,6 +1369,9 @@ impl BankView {
                     draw_item(gfx, &mut self.item_tex, item, lx + list_w - 150.0 - ww - 40.0, y - 2.0, 32.0);
                 }
                 gfx.text(&format!("Lv {}", mon.level), 21.0, true, lx + list_w - 40.0, y + 2.0, c, Align::Right);
+                if sel {
+                    crate::deco::selection(gfx, lx - 18.0, y - 7.0, list_w, 46.0, 23.0);
+                }
             }
             gfx.canvas.set_clip_rect(None);
             if rows.len() > visible {

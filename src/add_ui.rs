@@ -1316,6 +1316,7 @@ impl AddView {
             self.draw_glass(gfx);
         }
         gfx.grad_v(0.0, 0.0, lw, 420.0, th.accent, 70, 0);
+        crate::deco::ambient(gfx);
         if matches!(self.page, Page::Browse { .. }) {
             self.draw_explorer(gfx, dt, xbox);
             return;
