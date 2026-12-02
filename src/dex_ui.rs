@@ -408,11 +408,11 @@ impl DexView {
     }
 
     /// The game tabs for a species: (game, entry, learnset), games with either.
-    fn tabs(&self, k: u32) -> Vec<(String, Option<String>, Vec<(u8, String)>)> {
+    fn tabs(&self, k: u32) -> Vec<(&str, Option<&str>, &[(u8, String)])> {
         self.in_games(k)
             .into_iter()
             .filter(|(_, s)| s.entry.is_some() || !s.learnset.is_empty())
-            .map(|(g, s)| (g.title.clone(), s.entry.clone(), s.learnset.clone()))
+            .map(|(g, s)| (g.title.as_str(), s.entry.as_deref(), s.learnset.as_slice()))
             .collect()
     }
 
@@ -1021,10 +1021,10 @@ impl DexView {
 
     /// The level-up moves to show for a species: (game, moves), from the selected tab's
     /// game, else the first with a list.
-    fn moves_for(&self, k: u32) -> (String, Vec<(u8, String)>) {
+    fn moves_for(&self, k: u32) -> (&str, &[(u8, String)]) {
         let tabs = self.tabs(k);
         let pick = tabs.get(self.tab).filter(|t| !t.2.is_empty()).or_else(|| tabs.iter().find(|t| !t.2.is_empty()));
-        pick.map(|t| (t.0.clone(), t.2.clone())).unwrap_or_default()
+        pick.map(|t| (t.0, t.2)).unwrap_or_default()
     }
 
     fn move_data(&self, game: &str, name: &str) -> Option<dexdata::Move> {
