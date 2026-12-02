@@ -16,65 +16,50 @@
 
 ---
 
-Lantern is a native app (Rust + SDL2) that runs your games inside itself through
-libretro cores, so there's one place to play, one set of controls, and one place
-your saves live. It's built for the couch: a TV-style shelf of games you can drive
-entirely with a controller, a mouse, or a keyboard.
-
-It's also a Pokémon toolbox. Lantern knows where the games keep their data, so it
-can show you the wild Pokémon on your current route, read every Pokémon in your
-saves, and move them between games, from FireRed to Ultra Sun.
+Lantern is a native app (Rust + SDL2) that runs your games through libretro cores:
+one place to play, one set of controls, one home for your saves, driven by controller,
+mouse or keyboard from the couch. It's also a Pokémon toolbox: it reads the games'
+data to show the wild Pokémon where you stand, read every Pokémon in your saves, and
+move them between games from FireRed to Ultra Sun.
 
 ## Highlights
 
-**🎮 Play everything in one place**
-- GBA, DS and 3DS games run inside Lantern (mGBA, melonDS and Azahar libretro cores).
-- PC fan games (RPG Maker / Pokémon Essentials) launch natively or through Wine, with Lantern's menu and a 2×–8× speed-up laid over the game.
-- Save states, fast-forward (2×, 3×, 4×, 8×, Max), soft reset, and several save profiles per game (★ marks the one you play). Start a new save from the game menu and give each save a nickname.
-- Shiny hunt: run 2–9 copies of a GBA or DS game side by side (Pause → Shiny hunt), each a few frames behind the last, and keep the one that hits.
-- DS screens side by side or stacked, swappable on the fly.
+**🎮 Play**
+- GBA, DS and 3DS games inside Lantern (mGBA, melonDS, Azahar); PC fan games (RPG Maker / Essentials) natively or through Wine, with Lantern's menu and a 2×–8× speed-up over them.
+- Save states, fast-forward (2×–8×, Max), soft reset, DS screens side by side or stacked.
+- Several saves per game (★ the one you play): start a new one from the game menu and nickname each.
+- Shiny hunt: 2–9 copies of a GBA or DS game side by side, each a few frames apart; keep the one that hits.
 
 **🗺️ Route guide**
-- Every wild Pokémon in every official game from FireRed to Ultra Sun: grass, water, fishing and gifts. Built in and offline.
-- A side panel follows where you are and your party live as you play (FireRed, HeartGold, Black and more).
-- Reads ROM hacks' own data too: Blaze Black, Heartfelt Gold, Unbound.
-- Browse it from the library without starting the game.
+- Every wild Pokémon in every official game, FireRed to Ultra Sun, offline; browsable from the library.
+- A side panel follows your place and party live (FireRed, HeartGold, Black and more), and reads hacks' own data (Blaze Black, Heartfelt Gold, Unbound).
 
-**⚔️ Nuzlocke, battle panel and Discord status**
-- Pause → Nuzlocke tracks a run as you play: first encounters per place, catches, deaths (where, and to what), wipes, with dupes and shiny clauses.
-- In battle the panel beside the game shows the opponent's types and weaknesses, how your moves land and how its moves land on you, and whether your Nuzlocke lets you catch it (FireRed, LeafGreen, Emerald, Platinum, HeartGold, SoulSilver).
-- Discord status: your game, place, battles, Nuzlocke deaths and team on your Discord profile, like Minecraft mods do (off by default; talks only to the Discord app on your computer).
-- Guides: [docs/NUZLOCKE.md](docs/NUZLOCKE.md) and [docs/DISCORD.md](docs/DISCORD.md).
+**⚔️ Nuzlocke, battles, Discord** ([Nuzlocke guide](docs/NUZLOCKE.md), [Discord guide](docs/DISCORD.md))
+- Pause → Nuzlocke tracks first encounters, catches, deaths (where, to what) and wipes, with dupes and shiny clauses.
+- In battle the panel shows the foe's types and weaknesses, how moves land both ways, and whether your Nuzlocke lets you catch it (Gen 3 FRLGE, Platinum, HGSS).
+- Optional Discord status with your game, place, battles and team (off by default; local Discord app only).
 
-**📦 Poké Bank**
-- Reads every Pokémon in every save: official games, ROM hacks, and Essentials fan games.
-- Copy or move Pokémon between FireRed, HeartGold, Black, Platinum, X/Y, Alpha Sapphire, Sun/Moon and Ultra Sun, converted the way the real transfer tools do it.
-- Gen 7 saves are re-signed (MemeCrypto), so the games accept them.
-- Checks compatibility before writing, and backs up every save before it touches it.
-- Works out saves it has never seen (new hacks, moved layouts): `lantern --analyze-save`.
-- Search by name, filter by game, type, IVs, EVs, level, nature or shiny, and rename Pokémon (written into the save).
-- Shows each Pokémon's sprite (read from your own games, or your imported PokéSprite icons), held item, types, form (Alolan and others) and where else it can go. List or tile view.
-- A Pokédex of all 1025 species (RB / D in the Bank), coloured in as you catch them: stats, type matchups, Pokédex entries and level-up moves read from your own games, and a separate Pokédex for each ROM hack or fan game.
-- Japanese and Korean text drawn with your system's CJK font.
+**📦 Poké Bank and Pokédex**
+- Reads every Pokémon in every save (official, ROM hacks, Essentials) and copies or moves them between FireRed, HeartGold, Black, Platinum, X/Y, Alpha Sapphire, Sun/Moon and Ultra Sun, converted like the official tools; Gen 7 saves re-signed.
+- Checks compatibility first and backs up every save it touches; works out unknown saves (`lantern --analyze-save`).
+- Search, filter (type, IVs, EVs, level, nature, shiny), rename into the save; list or tiles; sprites, forms, held items.
+- A Pokédex of all 1025 species, coloured in as you catch them, with stats, matchups, entries and moves read from your games, plus one per hack or fan game.
 
 **🎁 Event gifts**
-- PKHeX's official event database is built in (Gen 4–7 Wonder Cards), filtered to what each game can receive.
-- Special-event keys: Secret Key, Member Card and Oak's Letter for Platinum; Liberty Pass for Black.
-- Cute Charm shinies: set up Gen 4's Cute Charm glitch (Diamond to SoulSilver) from Misc., so about 1 in 5 wild Pokémon of the natures you pick are shiny.
+- PKHeX's Gen 4–7 Wonder Card database built in, filtered per game; Secret Key, Member Card, Oak's Letter (Platinum) and Liberty Pass (Black).
+- Cute Charm shinies for Gen 4 (game menu → Misc.): about 1 in 5 wild Pokémon of the natures you pick are shiny.
 
-**🎨 Themes**
-- Settings → Theme… dresses Lantern after a Pokémon type (Grass, Fire, Water, Electric, Ice, Ghost, Steel, Fairy, Dragon), with drawn, animated decorations, or mix the parts your own way.
-- Button hints sit beside what they do, shaped like the real controls (round face buttons, bumpers, triggers, Menu / View / Home icons, a d-pad, keycaps) in your controller's own names and colours (Xbox, PlayStation, Nintendo, Steam Deck).
-- Games with no cover get a Poké Ball styled from their title.
+**🎨 Look**
+- Themes after Pokémon types (Grass, Fire, Water, Electric, Ice, Ghost, Steel, Fairy, Dragon) with animated decorations, or your own mix.
+- Button hints beside what they do, shaped like the real controls, in your pad's names and colours (Xbox, PlayStation, Nintendo, Steam Deck).
+- Games without a cover get a Poké Ball styled from their title.
 
 **🧰 Library that sets itself up**
-- Drop in a ROM, patch, zip/7z or 3DS package and Lantern recognises it, decrypts 3DS games with your own keys, unscrambles raw DS dumps, and tells you what's ready.
-- Patches IPS, BPS and xdelta, including 3DS patch sets such as Pokémon Y Legacy (done natively, no external tools).
-- Cover art, backgrounds and logos from libretro-thumbnails, SteamGridDB, TheGamesDB and the Bulbagarden Archives, or offline from the ROM's own icon.
-- Keeps every game, patch and import in its own folder, `~/Games/Lantern`, so clearing Downloads loses nothing and nothing mixes with your other games (`lantern --tidy`).
-- Warns at startup when a game can't start (no core, no Wine), and Settings → Guide explains the controls and where everything is.
-- Keeps a log and notices freezes (`lantern --log` shows where it is and its last lines, for bug reports).
-- Continues saves you already have in RetroArch, DeSmuME or mGBA the first time you start a game.
+- Drop in a ROM, patch, zip/7z or 3DS package: Lantern recognises it, decrypts 3DS games with your keys, unscrambles raw DS dumps and says what's ready.
+- Native IPS, BPS and xdelta patching, including 3DS patch sets like Y Legacy.
+- Art from libretro-thumbnails, SteamGridDB, TheGamesDB and the Bulbagarden Archives, or the ROM's own icon.
+- Everything lives in `~/Games/Lantern` (`lantern --tidy`); saves from RetroArch, DeSmuME or mGBA are picked up on first play.
+- Startup warnings when a game can't start, Settings → Guide for controls, and a log with freeze detection (`lantern --log`).
 
 See **[FEATURES.md](FEATURES.md)** for the full list and how tested each piece is.
 
@@ -111,13 +96,11 @@ cargo build --release
 
 ### Emulator cores
 
-Lantern uses libretro cores. The release builds (AppImage, Windows installer, macOS
-app) come with the four it's tested with, so they play games with nothing else
-installed; their licenses and source links are in the `cores` folder (`NOTICE.txt`).
-Building from source, run `python3 tools/fetch_cores.py linux/x86_64` (or
-`windows/x86_64`, `apple/osx/arm64`) to get them, or install them through RetroArch
-(or your distro's `libretro-*` packages). Cores you install yourself are used when
-the bundled ones aren't there:
+Release builds (AppImage, Windows installer, macOS app) include the four tested
+libretro cores (licenses in `cores/NOTICE.txt`). From source, run
+`python3 tools/fetch_cores.py linux/x86_64` (or `windows/x86_64`, `apple/osx/arm64`), or
+install them through RetroArch or your distro's `libretro-*` packages; those are used
+when bundled ones aren't there:
 
 | System | Core |
 |---|---|
@@ -126,13 +109,13 @@ the bundled ones aren't there:
 | DS | melonDS |
 | 3DS | Azahar (Citra works as a fallback) |
 
-On first launch Lantern finds installed cores and ROM folders (including RetroArch's
-Flatpak and EmuDeck's folders) and writes `library.toml` for you.
+On first launch Lantern finds installed cores and ROM folders (RetroArch's Flatpak and
+EmuDeck's included) and writes `library.toml`.
 
 ### Add games
 
-Use **Add Game** in the library, or put files in `~/Games/Lantern/ROMs`. Lantern also scans
-the folders listed in `rom_dirs` in `library.toml`.
+**Add Game** in the library, or put files in `~/Games/Lantern/ROMs` (or any folder in
+`rom_dirs` in `library.toml`).
 
 ### Console files
 
@@ -143,24 +126,21 @@ dumps need `bios7.bin`. Import them once with **Settings → Import console file
 lantern --import-console-files "System Files.zip"
 ```
 
-Lantern keeps copies in its config folder and in `~/Games/Lantern/System Files/`, ready for
-any emulator. Key values are never shown. Don't share these files: posted files end up a simple Google
-search away for anyone.
+Copies go to Lantern's config folder and `~/Games/Lantern/System Files/` for any
+emulator. Key values are never shown. Don't share these files.
 
 ### Poké Bank sprites
 
-The Poké Bank and Pokédex show each Pokémon's sprite, read from your own games when the
-Bank scans (GBA, DS and Pokémon Essentials fan games). For one consistent set of icons
-(every species and form, all at one scale, plus held-item icons), add your own copy of
-[PokéSprite](https://github.com/msikma/pokesprite): download its ZIP, then pick it in
-**Settings → Import console files…**, or:
+Sprites are read from your own GBA, DS and Essentials games. For one matching set of
+icons (every species and form, plus items), import your own copy of
+[PokéSprite](https://github.com/msikma/pokesprite)'s ZIP with **Settings → Import
+console files…**, or:
 
 ```sh
 lantern --import-pokesprite ~/Downloads/pokesprite-master.zip
 ```
 
-Lantern doesn't include any Pokémon images. See **[SPRITES.md](SPRITES.md)** for where
-pictures come from and step-by-step instructions.
+Lantern includes no Pokémon images; see **[SPRITES.md](SPRITES.md)**.
 
 ## Controls
 
@@ -189,14 +169,11 @@ buttons.
 
 ## Steam Deck
 
-Lantern runs in Game Mode as a non-Steam game:
-
-- The Steam button belongs to Steam in Game Mode, so on a Deck the pause menu is
-  **both stick clicks together** (also over PC games).
-- It finds RetroArch's Flatpak cores and EmuDeck's ROM folders on the SD card by itself.
-- Steam library art (cover, wide cover, banner and logo) is in [`assets/steam/`](assets/steam).
-- Build on an older distro (or use the release AppImage) so the binary runs on
-  SteamOS's glibc.
+Lantern runs in Game Mode as a non-Steam game. Steam keeps the Steam button, so the
+pause menu is **both stick clicks** (over PC games too). It finds RetroArch's Flatpak
+cores and EmuDeck's SD-card ROM folders itself; Steam art is in
+[`assets/steam/`](assets/steam). Use the release AppImage (or build on an older distro)
+to match SteamOS's glibc.
 
 ## Command line
 
@@ -232,21 +209,19 @@ lantern --version
 | Your games (ROMs, Fan Games), patches, gifts, art, console files, imports | `~/Games/Lantern` | `%USERPROFILE%\Games\Lantern` | `~/Games/Lantern` |
 | Save backups (newest 5 per game, older ones in `older-backups.zip`) | `~/.local/share/lantern/bank/backups` | `%LOCALAPPDATA%\lantern\bank\backups` | `~/Library/Application Support/lantern/bank/backups` |
 
-Coming from a version that kept these loose in `~/Games`? Lantern asks once at startup
-whether to move them into `~/Games/Lantern`. Say no and nothing changes: it keeps using
-`~/Games` exactly as before. Say yes (then or later from **Settings → Lantern folder**,
-or `lantern --move-to-lantern-folder`) and the folders are renamed, never copied or
-deleted; `library.toml` and `art.toml` are backed up as `*.before-lantern-folder`, Steam
-shortcuts to moved fan games are updated on Linux (once Steam is closed), and what moved is
-listed in `~/.local/share/lantern/lantern-folder.log`. Art and folders Lantern doesn't
-use stay put. `lantern --keep-folders` answers no without opening the window.
+**Older installs** that kept these loose in `~/Games` are asked once whether to move
+them into `~/Games/Lantern`. No keeps everything as it was (`--keep-folders` answers no
+without the window). Yes (now, or later from **Settings → Lantern folder** /
+`--move-to-lantern-folder`) only renames folders, never copies or deletes; it backs up
+`library.toml` and `art.toml` as `*.before-lantern-folder`, updates Steam shortcuts to
+moved fan games on Linux (once Steam is closed), and logs moves in
+`~/.local/share/lantern/lantern-folder.log`.
 
 ## Updates
 
-Lantern never updates by itself. Release builds have a **Settings → Check for
-updates** button: if there's a newer version it becomes **Update now**, and updates
-are installed only when they're signed with Lantern's release key. See
-[RELEASING.md](RELEASING.md) for how releases are built and signed.
+Never automatic: **Settings → Check for updates** becomes **Update now** when there's a
+newer release, installed only if signed with Lantern's release key
+([RELEASING.md](RELEASING.md)).
 
 ## Guides
 
