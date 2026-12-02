@@ -4193,6 +4193,10 @@ fn run() -> Result<(), String> {
                     }
                     let act = match nav {
                         Some(Nav::Accept) => v.accept(&app.lib),
+                        Some(n @ (Nav::Left | Nav::Right)) => {
+                            v.popup_side(n == Nav::Right);
+                            settings_ui::Act::None
+                        }
                         Some(n) => v.nav(n == Nav::Up, n == Nav::Down, matches!(n, Nav::Back | Nav::Menu | Nav::Settings), &app.lib),
                         None => settings_ui::Act::None,
                     };
@@ -4224,6 +4228,10 @@ fn run() -> Result<(), String> {
                         }
                         Some(Nav::Alt) => {
                             v.use_default();
+                            controls_ui::Act::None
+                        }
+                        Some(n @ (Nav::Left | Nav::Right)) => {
+                            v.popup_side(n == Nav::Right);
                             controls_ui::Act::None
                         }
                         Some(n) => v.nav(n == Nav::Up, n == Nav::Down, matches!(n, Nav::Back | Nav::Menu | Nav::Settings)),
@@ -4387,6 +4395,7 @@ fn run() -> Result<(), String> {
                         match nav {
                             Some(Nav::Up) => p.nav(true, false),
                             Some(Nav::Down) => p.nav(false, true),
+                            Some(n @ (Nav::Left | Nav::Right)) => p.side(n == Nav::Right),
                             Some(Nav::Back | Nav::Menu) => s.menu_popup = None,
                             Some(Nav::Accept) => {
                                 let choice = p.options.get(p.sel).cloned().unwrap_or_default();
