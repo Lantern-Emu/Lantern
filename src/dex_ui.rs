@@ -538,6 +538,8 @@ impl DexView {
             match i {
                 In::Up => p.nav(true, false),
                 In::Down => p.nav(false, true),
+                In::Left => p.side(false),
+                In::Right => p.side(true),
                 In::Accept => {
                     let (ci, k) = (p.owner, p.sel);
                     self.choose(ci, k);

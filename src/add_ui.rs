@@ -769,6 +769,9 @@ impl AddView {
                 self.popup = None;
             } else {
                 p.nav(up, down);
+                if left || right {
+                    p.side(right);
+                }
             }
             return Act::None;
         }
