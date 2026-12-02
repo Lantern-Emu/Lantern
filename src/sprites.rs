@@ -120,7 +120,7 @@ pub fn find(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
     }
     let own = cached(title, w);
     let icon = w.national.map(|n| pokesprite_dir().join(if w.shiny { "shiny" } else { "regular" }).join(format!("{n:04}.png")));
-    let order = if crate::settings::get().pokesprite_first { [icon, Some(own)] } else { [Some(own), icon] };
+    let order = if pokesprite_first() { [icon, Some(own)] } else { [Some(own), icon] };
     if let Some(p) = order.into_iter().flatten().find(|p| p.exists()) {
         return Some(p);
     }
@@ -129,6 +129,16 @@ pub fn find(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
 }
 
 // ---- PokéSprite (the player's own copy) -------------------------------------
+
+/// Do PokéSprite's (gen 8) icons come before the games' own sprites? The player's
+/// choice in Settings; until they make one, yes once PokéSprite is imported.
+pub fn pokesprite_first() -> bool {
+    match crate::settings::get().sprite_source.as_deref() {
+        Some("pokesprite") => true,
+        Some("games") => false,
+        _ => pokesprite_dir().join("regular").is_dir(),
+    }
+}
 
 fn pokesprite_dir() -> PathBuf {
     data_dir().join("pokesprite")
@@ -199,7 +209,11 @@ pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
             let _ = std::fs::copy(zip, keep.join(name));
         }
     }
-    let mut msg = format!("✓ PokéSprite: {regular} Pokémon icons and {shiny} shiny ones imported");
+    // Its icons are the pictures to use from now on (Settings can change it back).
+    let mut s = crate::settings::get();
+    s.sprite_source = None;
+    crate::settings::save(&s);
+    let mut msg = format!("✓ PokéSprite: {regular} Pokémon icons and {shiny} shiny ones imported; the Bank and Pokédex use them first");
     if bad > 0 {
         msg += &format!(" ({bad} files skipped: not readable images)");
     }
@@ -274,8 +288,13 @@ pub fn warm_wants(lib: &Library, wants: Vec<(String, Want)>) -> Option<std::thre
     }
     // (game title, sprites it should provide)
     let mut jobs: HashMap<String, HashSet<Want>> = HashMap::new();
+    let icons_first = pokesprite_first();
     for (title, w) in wants {
         let w = Want { form: 0, ..w };
+        // PokéSprite's icon is used first: no need to decode the game's.
+        if icons_first && w.national.is_some_and(|n| pokesprite_dir().join(if w.shiny { "shiny" } else { "regular" }).join(format!("{n:04}.png")).exists()) {
+            continue;
+        }
         if lib.games.iter().any(|g| g.title == title && source(g).is_some()) {
             jobs.entry(title.clone()).or_default().insert(w.clone());
         }
