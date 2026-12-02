@@ -423,6 +423,16 @@ pub(crate) enum Shape {
     Rock,
     Ring,
     Crack,
+    // Controller button icons for the hints (drawn in the hint's ink).
+    IconMenu,
+    IconView,
+    IconPlus,
+    IconMinus,
+    IconHome,
+    IconShare,
+    IconGuide,
+    /// A d-pad with these arms lit: bit 0 up, 1 down, 2 left, 3 right.
+    Dpad(u8),
     // Chip shapes, made at the chip's own size.
     LeafChip,
     FlameChip,
@@ -436,6 +446,11 @@ pub(crate) enum Shape {
 }
 
 impl Shape {
+    /// Interface pieces (button icons): never dimmed with the decorations.
+    fn is_ui(self) -> bool {
+        self.is_chip() || matches!(self, Shape::IconMenu | Shape::IconView | Shape::IconPlus | Shape::IconMinus | Shape::IconHome | Shape::IconShare | Shape::IconGuide | Shape::Dpad(_))
+    }
+
     fn is_chip(self) -> bool {
         matches!(self, Shape::LeafChip | Shape::FlameChip | Shape::BubbleChip | Shape::BoltChip | Shape::CrystalChip | Shape::GhostChip | Shape::PlateChip | Shape::LaceChip | Shape::ScaleChip)
     }
@@ -693,6 +708,67 @@ fn pixel(s: Shape, x: f32, y: f32, aa: f32, asp: f32) -> [f32; 4] {
             // The crushed centre: a dark chip of glass.
             d = d.min(r - 0.05);
             grey(1.0, smooth(d, aa * 1.2) * smooth(r - 0.98, 0.05))
+        }
+        Shape::IconMenu => {
+            // ≡: three bars with round ends.
+            let d = [-0.42f32, 0.0, 0.42].iter().map(|&by| seg(x, y, -0.6, by, 0.6, by) - 0.1).fold(f32::MAX, f32::min);
+            grey(1.0, smooth(d, aa * 1.5))
+        }
+        Shape::IconView => {
+            // Two overlapping windows: the back one an outline, the front one filled.
+            let back = rbox(x + 0.18, y + 0.18, 0.5, 0.42, 0.1);
+            let front = rbox(x - 0.16, y - 0.16, 0.5, 0.42, 0.1);
+            let ring = back.abs() - 0.07;
+            let d = ring.max(-(front - 0.12)).min(front);
+            grey(1.0, smooth(d, aa * 1.5))
+        }
+        Shape::IconPlus => {
+            let d = (seg(x, y, -0.62, 0.0, 0.62, 0.0) - 0.13).min(seg(x, y, 0.0, -0.62, 0.0, 0.62) - 0.13);
+            grey(1.0, smooth(d, aa * 1.5))
+        }
+        Shape::IconMinus => grey(1.0, smooth(seg(x, y, -0.62, 0.0, 0.62, 0.0) - 0.13, aa * 1.5)),
+        Shape::IconHome => {
+            // A house: a roof, walls, a door.
+            let roof = poly(x, y, &[(0.0, -0.78), (0.78, -0.06), (-0.78, -0.06)]);
+            let walls = rbox(x, y - 0.32, 0.5, 0.4, 0.05);
+            let door = rbox(x, y - 0.5, 0.14, 0.24, 0.03);
+            let d = roof.min(walls).max(-door);
+            grey(1.0, smooth(d, aa * 1.5))
+        }
+        Shape::IconShare => {
+            // An arrow up out of an open tray.
+            let tray = (seg(x, y, -0.6, 0.05, -0.6, 0.65) - 0.1).min(seg(x, y, -0.6, 0.65, 0.6, 0.65) - 0.1).min(seg(x, y, 0.6, 0.65, 0.6, 0.05) - 0.1);
+            let shaft = seg(x, y, 0.0, -0.25, 0.0, 0.35) - 0.1;
+            let head = poly(x, y, &[(0.0, -0.78), (0.36, -0.3), (-0.36, -0.3)]);
+            grey(1.0, smooth(tray.min(shaft).min(head), aa * 1.5))
+        }
+        Shape::IconGuide => {
+            // A tapered X: two strokes, thickest where they cross, narrowing to fine
+            // points at the tips.
+            let stroke = |ax: f32, ay: f32, bx: f32, by: f32| {
+                let (dx, dy) = (bx - ax, by - ay);
+                let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                let d = ((x - ax - t * dx).powi(2) + (y - ay - t * dy).powi(2)).sqrt();
+                d - 0.17 * (1.0 - (2.0 * t - 1.0).abs()).powf(0.7).max(0.12)
+            };
+            let d = stroke(-0.72, -0.72, 0.72, 0.72).min(stroke(-0.72, 0.72, 0.72, -0.72));
+            grey(1.0, smooth(d, aa * 1.5))
+        }
+        Shape::Dpad(lit) => {
+            // A cross; lit arms solid with an arrow cut in, the rest faint.
+            let cross = rbox(x, y, 0.32, 0.95, 0.1).min(rbox(x, y, 0.95, 0.32, 0.1));
+            let a = smooth(cross, aa * 1.5);
+            let arm = if y < -0.32 { Some(0) } else if y > 0.32 { Some(1) } else if x < -0.32 { Some(2) } else if x > 0.32 { Some(3) } else { None };
+            let on = arm.is_some_and(|k| lit & (1 << k) != 0);
+            let arrow = match arm {
+                Some(0) => poly(x, y, &[(0.0, -0.8), (0.18, -0.52), (-0.18, -0.52)]),
+                Some(1) => poly(x, y, &[(0.0, 0.8), (-0.18, 0.52), (0.18, 0.52)]),
+                Some(2) => poly(x, y, &[(-0.8, 0.0), (-0.52, -0.18), (-0.52, 0.18)]),
+                Some(3) => poly(x, y, &[(0.8, 0.0), (0.52, 0.18), (0.52, -0.18)]),
+                _ => f32::MAX,
+            };
+            let cut = if on { smooth(arrow, aa * 1.5) } else { 0.0 };
+            grey(1.0, a * if on { 1.0 - cut * 0.85 } else { 0.32 })
         }
         Shape::Ring => {
             // A shock ring: a bright thin edge fading inward.
@@ -981,7 +1057,7 @@ fn sprite_dims(s: Shape, side: u32) -> (u32, u32) {
 /// False if it isn't built yet (it's been asked for).
 #[allow(clippy::too_many_arguments)]
 fn sprite(gfx: &mut Gfx, s: Shape, cx: f32, cy: f32, w: f32, h: f32, deg: f32, c: Color) -> bool {
-    let c = if s.is_chip() { c } else { fade(c, strength()) };
+    let c = if s.is_ui() { c } else { fade(c, strength()) };
     if w < 0.6 || h < 0.6 || c.a == 0 {
         return true;
     }
@@ -2067,6 +2143,39 @@ pub fn chip(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, fill: Color) -> bool 
     drawn
 }
 
+/// A controller button icon in a hint, centred at (cx, cy), `size` across, in `c`.
+/// False until it's built (the caller shows the button's name meanwhile).
+pub fn pad_icon(gfx: &mut Gfx, icon: PadIcon, cx: f32, cy: f32, size: f32, c: Color) -> bool {
+    let s = match icon {
+        PadIcon::Menu => Shape::IconMenu,
+        PadIcon::View => Shape::IconView,
+        PadIcon::Plus => Shape::IconPlus,
+        PadIcon::Minus => Shape::IconMinus,
+        PadIcon::Home => Shape::IconHome,
+        PadIcon::Share => Shape::IconShare,
+        PadIcon::Guide => Shape::IconGuide,
+        PadIcon::Dpad(lit) => Shape::Dpad(lit),
+    };
+    sprite(gfx, s, cx, cy, size, size, 0.0, c)
+}
+
+/// Icons for controller buttons that aren't letters.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum PadIcon {
+    /// ≡ (Xbox / Steam Deck Menu, PlayStation Options).
+    Menu,
+    /// Two windows (Xbox / Steam Deck View).
+    View,
+    Plus,
+    Minus,
+    Home,
+    /// PlayStation Share / Create.
+    Share,
+    Guide,
+    /// D-pad with arms lit: bit 0 up, 1 down, 2 left, 3 right.
+    Dpad(u8),
+}
+
 /// How far a chip's letters move with it this frame (ghost chips bob).
 pub fn chip_bob(x: f32) -> f32 {
     if look().chip == Chip::Ghost { (now() * 2.2 + x * 0.04).sin() * 2.0 } else { 0.0 }
@@ -2320,6 +2429,19 @@ mod sheet {
             }
         }
         cr.save(out.replace(".png", "-crack.png")).unwrap();
+        let icons = [Shape::IconMenu, Shape::IconView, Shape::IconPlus, Shape::IconMinus, Shape::IconHome, Shape::IconShare, Shape::IconGuide, Shape::Dpad(4), Shape::Dpad(3)];
+        let mut ic = RgbaImage::from_pixel(icons.len() as u32 * 80, 80, Rgba([240, 240, 240, 255]));
+        for (i, sh) in icons.iter().enumerate() {
+            let img = build(*sh, 64, 64);
+            for (x, y, p) in img.enumerate_pixels() {
+                let a = p.0[3] as f32 / 255.0;
+                let q = ic.get_pixel_mut(i as u32 * 80 + 8 + x, 8 + y);
+                for k in 0..3 {
+                    q.0[k] = (q.0[k] as f32 * (1.0 - a) + 20.0 * a * p.0[k] as f32 / 255.0) as u8;
+                }
+            }
+        }
+        ic.save(out.replace(".png", "-icons.png")).unwrap();
         sc.save(out.replace(".png", "-scale.png")).unwrap();
     }
 }
