@@ -88,7 +88,7 @@ static DONE: AtomicBool = AtomicBool::new(false);
 
 /// Every game read so far, in library order.
 pub fn games() -> Vec<Arc<GameDex>> {
-    store().lock().unwrap().clone()
+    store().lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Still reading games?
@@ -148,8 +148,8 @@ pub fn warm(lib: &Library) {
         // Games no longer in the library go.
         {
             let titles: Vec<&str> = games.iter().map(|g| g.title.as_str()).collect();
-            store().lock().unwrap().retain(|d| titles.contains(&d.title.as_str()));
-            seen().lock().unwrap().retain(|t, _| titles.contains(&t.as_str()));
+            store().lock().unwrap_or_else(|e| e.into_inner()).retain(|d| titles.contains(&d.title.as_str()));
+            seen().lock().unwrap_or_else(|e| e.into_inner()).retain(|t, _| titles.contains(&t.as_str()));
         }
         for g in &games {
             let files = source_files(g);
@@ -157,7 +157,7 @@ pub fn warm(lib: &Library) {
                 continue;
             }
             let st = stamp(&files);
-            if seen().lock().unwrap().get(&g.title) == Some(&st) {
+            if seen().lock().unwrap_or_else(|e| e.into_inner()).get(&g.title) == Some(&st) {
                 continue;
             }
             DONE.store(false, Ordering::SeqCst);
@@ -165,7 +165,9 @@ pub fn warm(lib: &Library) {
             let mut dex = match cached {
                 Some(c) => c.dex,
                 None => {
-                    let d = read_game(g, &files).unwrap_or_default();
+                    // A ROM hack the readers trip over mustn't stop the rest (or leave
+                    // the Pokédex "reading" for good): it reads as empty.
+                    let d = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_game(g, &files))).ok().flatten().unwrap_or_default();
                     if let Ok(b) = serde_json::to_vec(&Cached { stamp: st.clone(), dex: d.clone() }) {
                         let p = cache_path(&g.title);
                         let _ = std::fs::create_dir_all(p.parent().unwrap());
@@ -183,7 +185,7 @@ pub fn warm(lib: &Library) {
             }
             dex.species.retain(|_, s| !["egg", "badegg", "missingno"].contains(&ident(&s.name).as_str()));
             {
-                let mut store = store().lock().unwrap();
+                let mut store = store().lock().unwrap_or_else(|e| e.into_inner());
                 store.retain(|d| d.title != g.title);
                 if !dex.species.is_empty() {
                     store.push(Arc::new(dex));
@@ -191,7 +193,7 @@ pub fn warm(lib: &Library) {
                 // Library order.
                 store.sort_by_key(|d| games.iter().position(|x| x.title == d.title).unwrap_or(usize::MAX));
             }
-            seen().lock().unwrap().insert(g.title.clone(), st);
+            seen().lock().unwrap_or_else(|e| e.into_inner()).insert(g.title.clone(), st);
         }
         DONE.store(true, Ordering::SeqCst);
         RUNNING.store(false, Ordering::SeqCst);
