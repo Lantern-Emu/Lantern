@@ -1,6 +1,6 @@
 # Lantern — features and how complete they are
 
-Last updated: 2026-11-30
+Last updated: 2026-12-02
 
 ✅ done and tested · 🟡 built, not yet tested in real use · 🟠 partly done · ❌ not started
 
@@ -20,6 +20,7 @@ Last updated: 2026-11-30
 | Option descriptions with shiny-hunting notes | ✅ | |
 | Shiny hunt: 2, 4, 6 or 9 copies of the game at once (Pause → Shiny hunt) | 🟡 | Each copy runs its own copy of the core on its own thread and gets your buttons 7 frames later than the one before, so resets land on different random numbers. Copies start from a snapshot, never write your save and play no sound; "Keep game N" carries a copy into the real game. DS shows top screens only (toggle). Not for 3DS. Tested: 9 HeartGold copies run and keeping game 3 works; not yet tried on a real shiny hunt |
 | Save profiles (several saves per game, ★ favorite) | ✅ | |
+| Start a new save from the game menu (Save ▸ → ＋ Start a new save…), and save nicknames (Saves → Nickname…) | 🟡 | A new save starts the game fresh in its own profile and asks you to name it; nicknames are kept in profiles.toml and shown in place of the profile's name. Built; not yet played through |
 | Long messages shown in a box until dismissed | ✅ | |
 | Controller hold-to-repeat in menus | 🟡 | Not tried with a real controller yet |
 
@@ -172,6 +173,7 @@ Last updated: 2026-11-30
 | TheGamesDB artwork (optional free API key: Settings → TheGamesDB key) | ✅ | Box art (front), fan art and clear logos for GB / GBC / GBA / DS / 3DS games, searched by title on that console; used after SteamGridDB and before libretro-thumbnails, in Fetch Art and Add Game's online search. Exact title match only (ignoring accents and "Version"), so similarly named ROM hacks never win; titles ending in a number are also searched as "… Version N". Tried live: FireRed, Platinum, HeartGold, Black, Black 2, X, Ultra Sun and Unbound all matched; `cargo test tgdb_live -- --ignored` repeats it with your key |
 | Bulbagarden Archives box art in Search the internet (no key) | ✅ | Official games only: files named "<game> <region> boxart" (English first, then other regions), so LeafGreen never shows for FireRed. Live: FireRed, Platinum, Black 2 and Ultra Sun found; Unbound correctly nothing |
 | Settings (themes, SteamGridDB key, speeds, panel) with dropdowns | ✅ | 8 rows instead of 10; Add Game's Shelf and Copy / Move are dropdowns too |
+| Long dropdowns in columns | ✅ | Every dropdown with 6 or more entries fills columns top to bottom, about five rows each, never wider or taller than the screen. Up / Down walk every entry; Left / Right jump a column in Settings, Controls, Add Game, the Pokédex and the pause menu |
 | Settings → Import console files…: pick a zip, 7z, folder or single file | ✅ | Finds aes_keys.txt, seeddb.bin, boot9 / boot11 (3DS), bios7, bios9, firmware (DS) and gba_bios (GBA) by name, checks each by its contents (size / layout), and copies it into Lantern's folder and ~/Games/Lantern/System Files (SHA1SUMS refreshed). A different file already there is kept as `.old-<date>`; other files in the zip are left alone; key values are never shown. Tested with a zip of copies of your files: checksums match, and importing it again changes nothing |
 | Pause menu tidy-up | 🟠 | Speed is a dropdown (Normal, 2×–8×, Max); Route guide and its panel are one row; DS Screens has Side by side / Stacked / Swap. Builds, not yet seen with a game running. "Controls for this game" still to do (needs Controls to open over a running game) |
 | Save export / import (zip) | ✅ | |
@@ -182,7 +184,7 @@ Last updated: 2026-11-30
 | Lantern folder: older installs asked before anything moves | ✅ | Installs from before ~/Games/Lantern are asked once at startup: A moves, B keeps the old ~/Games layout (remembered, never asked again), Esc asks next launch. Also Settings → Lantern folder, `--move-to-lantern-folder`, `--keep-folders`. Moving only renames (never copies or deletes), merges into folders already there, leaves anything whose name is taken where it is (the library keeps pointing at it), backs up library.toml / art.toml as `*.before-lantern-folder`, and rewrites only paths that moved; only Game Art the library uses moves. On Linux, Steam shortcuts to moved fan games follow (app ids kept, so Proton saves stay linked; waits while Steam is open). Log: ~/.local/share/lantern/lantern-folder.log. Tested on a real install (176,796 files, 276 GB: none lost, same inodes, every library and Steam path resolves) and in the window on a fake older install (A, B, relaunch) |
 | Startup warning when games can't start (no core, no Wine) | ✅ | Also listed by `lantern --setup` |
 | Save backups: newest 5 per game as files, older ones in older-backups.zip | ✅ | Settings → Save backups kept (3–50); nothing is deleted |
-| Settings → Guide | ✅ | Controls (as button badges and key caps) and where every file lives |
+| Settings → Guide | ✅ | Controls for each screen (library, playing, Poké Bank, Pokédex) as button badges and key caps, Nuzlocke / Discord / shiny hunt, and where every file lives |
 | Japanese / Korean text | ✅ | Full Gen 4 character table; system CJK font loaded when needed |
 
 ## Your console files
