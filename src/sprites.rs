@@ -46,6 +46,19 @@ fn game_dir(title: &str) -> PathBuf {
     data_dir().join("sprites").join(ident(title))
 }
 
+/// The biggest picture of a species already read from any of the player's games
+/// (plain colours), if one has been.
+pub fn largest_cached(national: u16) -> Option<PathBuf> {
+    let name = format!("{national:04}.png");
+    std::fs::read_dir(data_dir().join("sprites"))
+        .ok()?
+        .flatten()
+        .map(|e| e.path().join(&name))
+        .filter_map(|p| image::image_dimensions(&p).ok().map(|(w, h)| (w * h, p)))
+        .max_by_key(|(area, _)| *area)
+        .map(|(_, p)| p)
+}
+
 fn cached(title: &str, w: &Want) -> PathBuf {
     game_dir(title).join(format!("{}.png", w.key()))
 }

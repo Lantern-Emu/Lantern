@@ -784,10 +784,16 @@ impl Session {
         }
         if let Some(sel) = self.menu {
             let lw = gfx.lw();
-            gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 190));
-            gfx.grad_h(0.0, 0.0, 900.0, 1080.0, rgba(5, 6, 10, 255), 240, 0);
-            gfx.text("PAUSED", 22.0, true, MARGIN, 210.0, rgba(255, 255, 255, 140), Align::Left);
+            // The palette over the game: its background, a glow of its accent, and the
+            // theme's drifting background, title flourish and selection.
+            let th = settings::theme();
+            gfx.fill(0.0, 0.0, lw, 1080.0, settings::with_alpha(th.bg, 200));
+            gfx.grad_h(0.0, 0.0, 900.0, 1080.0, settings::with_alpha(th.shade, 255), 240, 0);
+            gfx.grad_v(0.0, 0.0, lw, 420.0, settings::with_alpha(th.accent, 255), 55, 0);
+            deco::ambient(gfx);
+            gfx.text("PAUSED", 22.0, true, MARGIN, 210.0, settings::with_alpha(th.accent, 255), Align::Left);
             let tw = gfx.text(title, 52.0, true, MARGIN, 245.0, WHITE, Align::Left);
+            deco::underline(gfx, MARGIN, 312.0, tw);
             if self.profile != profiles::MAIN {
                 gfx.text(&format!("Save: {}", self.profile), 22.0, true, MARGIN + tw + 24.0, 268.0, rgba(255, 255, 255, 170), Align::Left);
             }
@@ -815,6 +821,9 @@ impl Session {
                     }
                     gfx.pill(MARGIN - 28.0, y - 8.0, tw + 56.0, step - 6.0, WHITE);
                     gfx.text(&label, fs, true, MARGIN, y, rgba(12, 14, 20, 255), Align::Left);
+                    if self.menu_popup.is_none() {
+                        deco::selection(gfx, MARGIN - 28.0, y - 8.0, tw + 56.0, step - 6.0, (step - 6.0) / 2.0);
+                    }
                 } else {
                     gfx.text(&label, fs, false, MARGIN, y, rgba(255, 255, 255, 200), Align::Left);
                 }
@@ -1417,6 +1426,8 @@ pub fn button_row_right(gfx: &mut Gfx, items: &[(&str, &str, Option<Hit>)], righ
 }
 
 fn hints(gfx: &mut Gfx, items: &[(&str, &str)], xbox: bool) {
+    // The theme's foreground (Garchomp's flight) goes on top of the screen, under the hints.
+    deco::overlay(gfx);
     let mut x = gfx.lw() - MARGIN;
     let y = 1000.0;
     for (btn, label) in items.iter().rev() {
@@ -2290,8 +2301,10 @@ fn draw_pc_overlay(gfx: &mut Gfx, game: &Game, sel: usize, speed: u32, hooked: b
     gfx.canvas.set_draw_color(th.bg);
     gfx.canvas.clear();
     gfx.grad_v(0.0, 0.0, lw, 420.0, settings::with_alpha(th.accent, 255), 60, 0);
-    gfx.text(if hooked { "PAUSED" } else { "LANTERN" }, 22.0, true, MARGIN, 120.0, rgba(255, 255, 255, 150), Align::Left);
-    gfx.text(&game.title, 52.0, true, MARGIN, 155.0, WHITE, Align::Left);
+    deco::ambient(gfx);
+    gfx.text(if hooked { "PAUSED" } else { "LANTERN" }, 22.0, true, MARGIN, 120.0, settings::with_alpha(th.accent, 255), Align::Left);
+    let tw = gfx.text(&game.title, 52.0, true, MARGIN, 155.0, WHITE, Align::Left);
+    deco::underline(gfx, MARGIN, 222.0, tw);
     for (i, item) in pc_menu_items(hooked).iter().enumerate() {
         let y = 290.0 + i as f32 * 62.0;
         let label = match *item {
@@ -2302,6 +2315,7 @@ fn draw_pc_overlay(gfx: &mut Gfx, game: &Game, sel: usize, speed: u32, hooked: b
             let (tw, _) = gfx.measure(&label, 30.0, true);
             gfx.pill(MARGIN - 28.0, y - 8.0, tw + 56.0, 54.0, WHITE);
             gfx.text(&label, 30.0, true, MARGIN, y, rgba(12, 14, 20, 255), Align::Left);
+            deco::selection(gfx, MARGIN - 28.0, y - 8.0, tw + 56.0, 54.0, 27.0);
         } else {
             gfx.text(&label, 30.0, false, MARGIN, y, rgba(255, 255, 255, 200), Align::Left);
         }
@@ -3297,6 +3311,10 @@ fn run() -> Result<(), String> {
                             app.game_menu = None;
                             next = Some(Mode::Saves(Box::new(saves_ui::SavesView::gifts_for(app.lib.clone(), game))));
                         }
+                        Pick::CuteCharm => {
+                            app.game_menu = None;
+                            next = Some(Mode::Saves(Box::new(saves_ui::SavesView::cutecharm_for(app.lib.clone(), game))));
+                        }
                         Pick::Bank => {
                             app.game_menu = None;
                             let mut view = bank_ui::BankView::new(bank::scan(&app.lib), app.lib.clone());
@@ -3310,10 +3328,6 @@ fn run() -> Result<(), String> {
                         Pick::Controls => {
                             app.game_menu = None;
                             next = Some(Mode::Controls(Box::new(controls_ui::ControlsView::new(app.lib.clone(), Some(game.title.clone())))));
-                        }
-                        Pick::CuteCharm => {
-                            app.game_menu = None;
-                            next = Some(Mode::Saves(Box::new(saves_ui::SavesView::cutecharm_for(app.lib.clone(), game))));
                         }
                         Pick::Art => {
                             app.game_menu = None;

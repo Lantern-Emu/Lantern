@@ -145,7 +145,7 @@ pub struct Theme {
 
 const NO_INK: Color = Color::RGB(255, 255, 255);
 
-pub const PALETTES: [Theme; 11] = [
+pub const PALETTES: [Theme; 12] = [
     Theme { name: "Midnight", bg: Color::RGB(9, 11, 16), shade: Color::RGB(6, 8, 12), accent: Color::RGB(70, 120, 255), panel: Color::RGB(28, 31, 41), light: false, ink: NO_INK },
     Theme { name: "Ember", bg: Color::RGB(16, 9, 9), shade: Color::RGB(12, 6, 6), accent: Color::RGB(235, 90, 60), panel: Color::RGB(40, 26, 26), light: false, ink: NO_INK },
     Theme { name: "Ocean", bg: Color::RGB(6, 13, 18), shade: Color::RGB(4, 9, 13), accent: Color::RGB(40, 180, 210), panel: Color::RGB(20, 34, 42), light: false, ink: NO_INK },
@@ -159,6 +159,8 @@ pub const PALETTES: [Theme; 11] = [
     Theme { name: "Blossom", bg: Color::RGB(255, 240, 245), shade: Color::RGB(252, 228, 238), accent: Color::RGB(244, 114, 168), panel: Color::RGB(250, 218, 232), light: true, ink: Color::RGB(104, 46, 82) },
     // Brushed steel: cool blue-greys (the Steel theme's).
     Theme { name: "Steel", bg: Color::RGB(15, 17, 21), shade: Color::RGB(10, 11, 14), accent: Color::RGB(150, 172, 196), panel: Color::RGB(38, 42, 50), light: false, ink: NO_INK },
+    // Deep indigo and violet (the Dragon theme's).
+    Theme { name: "Dragon", bg: Color::RGB(11, 10, 26), shade: Color::RGB(7, 7, 18), accent: Color::RGB(118, 96, 240), panel: Color::RGB(32, 28, 62), light: false, ink: NO_INK },
     Theme { name: "Graphite", bg: Color::RGB(14, 14, 15), shade: Color::RGB(9, 9, 10), accent: Color::RGB(200, 200, 205), panel: Color::RGB(34, 34, 37), light: false, ink: NO_INK },
 ];
 

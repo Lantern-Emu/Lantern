@@ -70,6 +70,7 @@ fn kind_name(k: Kind) -> &'static str {
         Kind::Ice => "ice",
         Kind::Ghost => "ghost",
         Kind::Steel => "steel",
+        Kind::Dragon => "dragon",
         Kind::Fairy => "fairy",
     }
 }
@@ -181,6 +182,7 @@ fn emblem(k: Kind) -> Option<(Shape, C)> {
         Kind::Ice => (Shape::Flake, [110, 190, 235]),
         Kind::Ghost => (Shape::GhostChip, [150, 110, 220]),
         Kind::Steel => (Shape::Nut, [150, 166, 186]),
+        Kind::Dragon => (Shape::Scale, [96, 88, 220]),
         Kind::Fairy => (Shape::Heart, [244, 104, 160]),
     })
 }
@@ -405,7 +407,7 @@ mod sheet {
         use super::*;
         use crate::settings::PALETTES;
         let Ok(out) = std::env::var("LANTERN_ICON_OUT") else { return };
-        let kinds = [Kind::Classic, Kind::Grass, Kind::Fire, Kind::Water, Kind::Electric, Kind::Ice, Kind::Ghost, Kind::Steel, Kind::Fairy];
+        let kinds = [Kind::Classic, Kind::Grass, Kind::Fire, Kind::Water, Kind::Electric, Kind::Ice, Kind::Ghost, Kind::Steel, Kind::Fairy, Kind::Dragon];
         let (cell, sz) = (140u32, 120u32);
         let mut img = RgbaImage::from_pixel(kinds.len() as u32 * 2 * cell, PALETTES.len() as u32 * cell, Rgba([0, 0, 0, 255]));
         for (r, th) in PALETTES.iter().enumerate() {
