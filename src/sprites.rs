@@ -565,12 +565,16 @@ pub fn warm_wants(lib: &Library, wants: Vec<(String, Want)>) -> Option<std::thre
             }
             let Some(src) = games.iter().find(|g| g.title == title).and_then(source) else { continue };
             let _ = std::fs::create_dir_all(game_dir(&title));
-            let made = match &src {
+            // A game the decoders trip over mustn't stop the run (RUNNING would stay set
+            // and no sprite would be decoded again until restart); its sprites are marked
+            // missing so it isn't decoded again on every rescan.
+            let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &src {
                 Source::Gba(p) => std::fs::read(p).ok().map(|rom| gba_sprites(&rom, &todo)),
                 Source::Gen4(p) => gen4_sprites(p, &todo),
                 Source::Gen5(p) => gen5_sprites(p, &todo),
                 Source::Essentials(d) => Some(todo.iter().map(|w| (w.clone(), essentials_sprite(d, w))).collect()),
-            };
+            }))
+            .unwrap_or_else(|_| Some(todo.iter().map(|w| (w.clone(), None)).collect()));
             for (w, img) in made.unwrap_or_default() {
                 match img {
                     Some(img) => {
