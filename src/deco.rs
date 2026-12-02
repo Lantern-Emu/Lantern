@@ -421,6 +421,7 @@ pub(crate) enum Shape {
     Petal,
     Scale,
     Rock,
+    Ring,
     // Chip shapes, made at the chip's own size.
     LeafChip,
     FlameChip,
@@ -649,6 +650,13 @@ fn pixel(s: Shape, x: f32, y: f32, aa: f32, asp: f32) -> [f32; 4] {
             let t = 0.2 + (lit - 0.2) * outline;
             grey((t + (body - t) * rim).clamp(0.0, 1.0), smooth(d, aa * 1.5))
         }
+        Shape::Ring => {
+            // A shock ring: a bright thin edge fading inward.
+            let r = (x * x + y * y).sqrt();
+            let edge = (1.0 - ((r - 0.9).abs() / 0.1)).clamp(0.0, 1.0);
+            let inner = ((r - 0.45) / 0.45).clamp(0.0, 1.0).powi(2) * 0.25 * (r < 0.9) as u8 as f32;
+            grey(1.0, (edge.powf(1.5) + inner).min(1.0))
+        }
         Shape::Rock => {
             // A meteor's rock: lumpy, cratered, glowing hot on its leading side.
             let th = y.atan2(x);
@@ -762,7 +770,7 @@ pub(crate) fn shade(s: Shape, u: f32, v: f32, w: f32, h: f32) -> (f32, f32) {
 
 /// Shapes drawn as added light on dark palettes.
 fn glows(s: Shape) -> bool {
-    matches!(s, Shape::Glow | Shape::Flame | Shape::Spark | Shape::Wisp)
+    matches!(s, Shape::Glow | Shape::Flame | Shape::Spark | Shape::Wisp | Shape::Ring)
 }
 
 fn build(s: Shape, w: u32, h: u32) -> RgbaImage {
@@ -878,55 +886,12 @@ fn silhouette_img() -> Option<RgbaImage> {
     }))
 }
 
-/// Garchomp gliding, side on, facing left, in a 200 × 100 box: drawn by hand from
-/// polygons (a long torpedo body, the hammer head, the tall swept dorsal fin, arm
-/// blades trailing back, legs tucked behind, the tail fin).
-fn flying_sdf(x: f32, y: f32) -> f32 {
-    let ell = |cx: f32, cy: f32, rx: f32, ry: f32| (((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2)).sqrt() * rx.min(ry) - rx.min(ry);
-    let cap = |ax: f32, ay: f32, bx: f32, by: f32, r: f32| seg(x, y, ax, ay, bx, by) - r;
-    let mut d = f32::MAX;
-    let mut add = |e: f32, k: f32| d = smin(d, e, k);
-    // Head: a long rounded snout, the skull, and the two round lobes on top sweeping
-    // back (the near one longer).
-    add(ell(22.0, 42.0, 21.0, 10.0), 1.0);
-    add(ell(36.0, 38.0, 12.0, 10.0), 4.0);
-    add(cap(30.0, 30.0, 50.0, 22.0, 6.0), 3.0);
-    add(cap(26.0, 31.0, 42.0, 26.0, 4.5), 2.0);
-    // Neck into a deep chest, the body, and the tail narrowing to its fin.
-    add(ell(50.0, 46.0, 12.0, 9.0), 6.0);
-    add(ell(78.0, 52.0, 24.0, 14.0), 8.0);
-    add(ell(118.0, 54.0, 28.0, 12.0), 10.0);
-    add(cap(140.0, 54.0, 182.0, 54.0, 5.5), 8.0);
-    add(poly(x, y, &[(150.0, 49.0), (184.0, 52.0), (184.0, 57.0), (150.0, 60.0)]), 4.0);
-    // Tail fin: a crescent, taller above than below.
-    add(poly(x, y, &[(176.0, 52.0), (190.0, 34.0), (196.0, 30.0), (194.0, 44.0), (189.0, 54.0), (195.0, 70.0), (192.0, 74.0), (178.0, 58.0)]), 2.0);
-    // Dorsal fin: big, swept back, its trailing edge curving in.
-    add(poly(x, y, &[(70.0, 42.0), (94.0, 14.0), (108.0, 2.0), (106.0, 14.0), (100.0, 30.0), (98.0, 44.0)]), 3.0);
-    // Arm fins hanging down from the shoulders, the near one bigger; claws at the
-    // elbows.
-    add(poly(x, y, &[(56.0, 54.0), (94.0, 58.0), (82.0, 80.0), (74.0, 99.0), (68.0, 96.0), (60.0, 70.0)]), 3.0);
-    add(poly(x, y, &[(46.0, 50.0), (68.0, 53.0), (58.0, 70.0), (48.0, 84.0), (46.0, 70.0)]), 2.0);
-    add(poly(x, y, &[(58.0, 58.0), (40.0, 64.0), (56.0, 64.0)]), 1.0);
-    // Legs tucked under the body: a thick thigh, a shin hanging down, claws.
-    add(ell(130.0, 63.0, 15.0, 12.0), 6.0);
-    add(cap(134.0, 68.0, 146.0, 84.0, 7.0), 4.0);
-    add(poly(x, y, &[(142.0, 88.0), (150.0, 97.0), (152.0, 86.0)]), 1.0);
-    add(poly(x, y, &[(136.0, 89.0), (138.0, 98.0), (144.0, 90.0)]), 1.0);
-    // The mouth, open a little.
-    let mouth = poly(x, y, &[(1.0, 45.0), (24.0, 45.5), (4.0, 48.5)]);
-    d.max(-mouth)
-}
+/// Garchomp in flight, side on, facing left and climbing a little: a white mask on
+/// transparent, cut from the silhouette the player chose (assets/garchomp-flying.png).
+static FLYING_PNG: &[u8] = include_bytes!("../assets/garchomp-flying.png");
 
-fn flying_img(w: u32) -> RgbaImage {
-    let h = w / 2;
-    let k = 200.0 / w as f32;
-    RgbaImage::from_fn(w, h, |px, py| {
-        let mut a = 0.0;
-        for (ox, oy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
-            a += smooth(flying_sdf((px as f32 + ox) * k, (py as f32 + oy) * k), k * 1.2) * 0.25;
-        }
-        Rgba([255, 255, 255, (a * 255.0) as u8])
-    })
+fn flying_img() -> Option<RgbaImage> {
+    image::load_from_memory(FLYING_PNG).ok().map(|i| i.to_rgba8())
 }
 
 /// Draws a silhouette (0 standing, 1 flying) with its bottom centre at (cx, bottom):
@@ -940,7 +905,7 @@ fn silhouette(gfx: &mut Gfx, which: usize, cx: f32, bottom: f32, size: f32, ws: 
     SILHOUETTES.with(|m| {
         let mut m = m.borrow_mut();
         if m[which].is_none() {
-            let img = if which == 0 { silhouette_img() } else { Some(flying_img(800)) };
+            let img = if which == 0 { silhouette_img() } else { flying_img() };
             m[which] = Some(img.and_then(|i| crate::gfx::texture_from_rgba(&gfx.tc, &i)));
         }
         let Some(Some(t)) = m[which].as_mut() else { return false };
@@ -951,6 +916,8 @@ fn silhouette(gfx: &mut Gfx, which: usize, cx: f32, bottom: f32, size: f32, ws: 
         t.set_blend_mode(BlendMode::Blend);
         t.set_color_mod(c.r, c.g, c.b);
         t.set_alpha_mod(c.a);
+        // The flying picture climbs nose-up; level it most of the way.
+        let deg = if which == 1 { deg + if flip { 15.0 } else { -15.0 } } else { deg };
         let _ = gfx.canvas.copy_ex(t, None, gfx.r(cx - w / 2.0, bottom - h, w, h), deg as f64, None, flip, false);
         true
     })
@@ -984,7 +951,7 @@ fn perches(t: f32) -> Vec<(f32, f32)> {
 /// flying are drawn at the same scale.
 fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
     const PERIOD: f32 = 40.0;
-    const HOP: f32 = 0.9; // seconds in the air between perches
+    const HOP: f32 = 0.55; // seconds in the air between perches
     const STAY: f32 = 3.6; // seconds on a perch
     // The first flight starts a few seconds after Lantern opens.
     let tt = t - 7.3 + PERIOD - 4.0;
@@ -1009,17 +976,57 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
     let tint = if crate::settings::light().is_some() { rgba(40, 36, 80, 200) } else { rgba(deep(th.bg.r, th.accent.r), deep(th.bg.g, th.accent.g), deep(th.bg.b, th.accent.b), 240) };
     let glow = Color::RGBA(th.accent.r, th.accent.g, th.accent.b, 150);
     const TALL: f32 = 84.0; // standing height
-    const LONG: f32 = 104.0; // length in flight: the same Garchomp, side on
+    const LONG: f32 = 124.0; // length in flight: the same Garchomp, side on
     let draw = |gfx: &mut Gfx, which: usize, x: f32, b: f32, ws: f32, hs: f32, deg: f32, flip: bool| {
         let size = if which == 0 { TALL } else { LONG };
-        silhouette(gfx, which, x, b + 2.0, size * 1.06, ws, hs, deg, glow, flip);
+        // An even rim: the shape in the palette's colour, nudged out each way.
+        for (ox, oy) in [(-1.6, 0.0), (1.6, 0.0), (0.0, -1.6), (0.0, 1.6)] {
+            silhouette(gfx, which, x + ox, b + oy, size, ws, hs, deg, fade(glow, 0.6), flip);
+        }
         silhouette(gfx, which, x, b, size, ws, hs, deg, tint, flip);
     };
+    // Take-off from each perch: a dust cloud from its feet and a sonic boom.
+    {
+        let mut at = 0.0;
+        for leg in 0..route.len() - 1 {
+            let fly = if leg == 0 || leg == route.len() - 2 { 0.85 } else { HOP };
+            if leg > 0 {
+                let since = p - at;
+                if (0.0..0.8).contains(&since) {
+                    let (fx, fy) = route[leg];
+                    let e = since / 0.8;
+                    let fadeout = (1.0 - e).powi(2);
+                    // Dust: puffs thrown out sideways along the perch, rising and spreading.
+                    for j in 0..12u32 {
+                        let side = if j % 2 == 0 { 1.0 } else { -1.0 };
+                        let reach = (20.0 + rnd(j, 71) * 50.0) * (1.0 - (1.0 - e).powi(3));
+                        let px = fx + side * reach;
+                        let py = fy - 4.0 - e * (8.0 + rnd(j, 72) * 18.0);
+                        let sz = (14.0 + rnd(j, 73) * 16.0) * (0.5 + e);
+                        let dust = if crate::settings::light().is_some() { rgba(150, 140, 130, 255) } else { rgba(200, 190, 210, 255) };
+                        sprite(gfx, Shape::Glow, px, py, sz * 1.3, sz, 0.0, fade(dust, fadeout * 0.9));
+                    }
+                    // The boom: a flattened ring blasting out, a fainter one behind it.
+                    for (lag, a) in [(0.0, 0.9), (0.12, 0.5)] {
+                        let k = ((since - lag) / 0.5).clamp(0.0, 1.0);
+                        if since > lag && k < 1.0 {
+                            let w = 30.0 + 220.0 * (1.0 - (1.0 - k).powi(2));
+                            sprite(gfx, Shape::Ring, fx, fy - 30.0, w, w * 0.42, 0.0, fade(rgba(235, 240, 255, 255), (1.0 - k) * a));
+                        }
+                    }
+                }
+            }
+            at += fly;
+            if leg < route.len() - 2 {
+                at += STAY;
+            }
+        }
+    }
     // Where we are in the route: legs of (fly HOP, then STAY), the first leg longer.
     let mut clock = p;
     for leg in 0..route.len() - 1 {
         let (a, b) = (route[leg], route[leg + 1]);
-        let fly = if leg == 0 || leg == route.len() - 2 { 1.4 } else { HOP };
+        let fly = if leg == 0 || leg == route.len() - 2 { 0.85 } else { HOP };
         let right = b.0 > a.0;
         if clock < fly {
             // In the air: a quick arc, nose along the way it's going, streaks behind.
@@ -1843,7 +1850,7 @@ mod sheet {
             image::imageops::overlay(&mut img, &build(*s, 130, 50), (i * 150) as i64, 352);
         }
         img.save(&out).unwrap();
-        flying_img(800).save(out.replace(".png", "-fly.png")).unwrap();
+        flying_img().unwrap().save(out.replace(".png", "-fly.png")).unwrap();
         let mut sc = RgbaImage::from_pixel(560, 200, Rgba([34, 36, 44, 255]));
         image::imageops::overlay(&mut sc, &build(Shape::Scale, 128, 160), 10, 20);
         image::imageops::overlay(&mut sc, &build(Shape::ScaleChip, 260, 100), 180, 50);
