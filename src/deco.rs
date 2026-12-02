@@ -923,60 +923,81 @@ fn silhouette(gfx: &mut Gfx, which: usize, cx: f32, bottom: f32, size: f32, ws: 
     })
 }
 
-/// Where Garchomp can perch now, as (x, bottom): on the title's flourish, on top of
-/// the selected game (or Pokémon, or row), on one of the button hints.
-fn perches(t: f32) -> Vec<(f32, f32)> {
-    let mut v = Vec::new();
-    if let Some((x, y, w, at)) = LAST_TITLE.with(|l| *l.borrow()) {
-        if t - at < 0.5 {
-            v.push((x + w * 0.8, y - 2.0));
-        }
-    }
-    if let Some((x, y, w, _, at)) = LAST_SEL.with(|l| *l.borrow()) {
-        if t - at < 0.5 {
-            v.push((x + w / 2.0, y + 6.0));
-        }
-    }
-    let chips = CHIPS_LAST.with(|c| c.borrow().clone());
-    if !chips.is_empty() {
-        let (x, y, w) = chips[(rnd((t / 40.0) as u32, 77) * chips.len() as f32) as usize % chips.len()];
-        v.push((x + w / 2.0, y + 2.0));
-    }
-    v
+/// Somewhere Garchomp can perch.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Perch {
+    /// On the selected game's title flourish.
+    Title,
+    /// On top of whatever is selected (a game card, a Pokémon, a row).
+    Sel,
+    /// On button hint n (counted from the last drawn).
+    Chip(usize),
+    /// Off the left or right edge of the screen.
+    Off(bool),
 }
 
-/// Garchomp, every 40 s: it streaks in from one side and lands on a perch, breathes,
-/// turns to face the next one, crouches and launches there in a fast arc with speed
-/// streaks behind it, three perches in turn, then off the other way. Standing and
-/// flying are drawn at the same scale.
+/// Where a perch is now, as (x, bottom), if it's on screen.
+fn perch_at(p: Perch, t: f32, lw: f32) -> Option<(f32, f32)> {
+    match p {
+        Perch::Title => LAST_TITLE.with(|l| *l.borrow()).filter(|l| t - l.3 < 0.5).map(|(x, y, w, _)| (x + w * 0.8, y - 2.0)),
+        Perch::Sel => LAST_SEL.with(|l| *l.borrow()).filter(|l| t - l.4 < 0.5).map(|(x, y, w, _, _)| (x + w / 2.0, y + 6.0)),
+        Perch::Chip(n) => CHIPS_LAST.with(|c| {
+            let c = c.borrow();
+            (!c.is_empty()).then(|| {
+                let (x, y, w) = c[n % c.len()];
+                (x + w / 2.0, y + 2.0)
+            })
+        }),
+        Perch::Off(left) => Some((if left { -200.0 } else { lw + 200.0 }, 250.0)),
+    }
+}
+
+/// What Garchomp is doing.
+#[derive(Clone, Copy)]
+enum Doing {
+    /// Away until this time.
+    Away(f32),
+    /// In the air: from a point, to a perch, since a time, taking this long.
+    Flying { from: (f32, f32), to: Perch, since: f32, dur: f32 },
+    /// On a perch since a time: where it landed (to tell if the perch moves) and
+    /// which way it faced.
+    Perched { on: Perch, since: f32, landed: (f32, f32), right: bool },
+}
+
+struct Chomp {
+    doing: Doing,
+    /// Perches still to visit this pass.
+    plan: Vec<Perch>,
+    /// Which way it'll leave, and how many passes it has flown.
+    exit_left: bool,
+    passes: u32,
+    /// Take-offs, for their dust and sonic boom: (x, bottom, when).
+    booms: Vec<(f32, f32, f32)>,
+}
+
+thread_local! {
+    static CHOMP: RefCell<Option<Chomp>> = const { RefCell::new(None) };
+}
+
+/// Garchomp, every 25 s or so: streaks in from one side and visits the title, the
+/// selected game and a button hint in turn. On each it lands with a dip, breathes,
+/// turns to face the next, crouches and launches in a fast arc with speed streaks, a
+/// dust cloud and a sonic boom; then it flies off the far side. It remembers where it
+/// is, so picking another game doesn't reset it: if its perch moves (the selection or
+/// the title changes) it hops straight to where that perch is now, and it steers
+/// toward a perch that moves while it's flying there. Standing and flying are drawn at
+/// the same scale.
 fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
-    const PERIOD: f32 = 40.0;
     const HOP: f32 = 0.55; // seconds in the air between perches
+    const EDGE: f32 = 0.85; // flying in or out
     const STAY: f32 = 3.6; // seconds on a perch
-    // The first flight starts a few seconds after Lantern opens.
-    let tt = t - 7.3 + PERIOD - 4.0;
-    let pass = (tt / PERIOD).floor() as i64;
-    let p = tt - pass as f32 * PERIOD;
-    let spots = perches(t);
-    if spots.is_empty() {
-        return;
-    }
-    // This pass's route: off-screen, the perches in a shuffled order, off-screen.
-    let n = spots.len();
-    let start = (rnd(pass as u32, 5) * n as f32) as usize % n;
-    let from_left = pass % 2 == 0;
-    let (off_a, off_b) = if from_left { (-200.0, lw + 200.0) } else { (lw + 200.0, -200.0) };
-    let mut route: Vec<(f32, f32)> = vec![(off_a, 260.0)];
-    for k in 0..n {
-        route.push(spots[(start + k) % n]);
-    }
-    route.push((off_b, 240.0));
+    const GAP: f32 = 22.0; // seconds away between passes
+    const TALL: f32 = 84.0; // standing height
+    const LONG: f32 = 124.0; // length in flight: the same Garchomp, side on
     let th = crate::settings::theme();
     let deep = |a: u8, b: u8| ((a as f32) * 0.72 + (b as f32) * 0.28) as u8;
     let tint = if crate::settings::light().is_some() { rgba(40, 36, 80, 200) } else { rgba(deep(th.bg.r, th.accent.r), deep(th.bg.g, th.accent.g), deep(th.bg.b, th.accent.b), 240) };
     let glow = Color::RGBA(th.accent.r, th.accent.g, th.accent.b, 150);
-    const TALL: f32 = 84.0; // standing height
-    const LONG: f32 = 124.0; // length in flight: the same Garchomp, side on
     let draw = |gfx: &mut Gfx, which: usize, x: f32, b: f32, ws: f32, hs: f32, deg: f32, flip: bool| {
         let size = if which == 0 { TALL } else { LONG };
         // An even rim: the shape in the palette's colour, nudged out each way.
@@ -985,93 +1006,164 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
         }
         silhouette(gfx, which, x, b, size, ws, hs, deg, tint, flip);
     };
-    // Take-off from each perch: a dust cloud from its feet and a sonic boom.
-    {
-        let mut at = 0.0;
-        for leg in 0..route.len() - 1 {
-            let fly = if leg == 0 || leg == route.len() - 2 { 0.85 } else { HOP };
-            if leg > 0 {
-                let since = p - at;
-                if (0.0..0.8).contains(&since) {
-                    let (fx, fy) = route[leg];
-                    let e = since / 0.8;
-                    let fadeout = (1.0 - e).powi(2);
-                    // Dust: puffs thrown out sideways along the perch, rising and spreading.
-                    for j in 0..12u32 {
-                        let side = if j % 2 == 0 { 1.0 } else { -1.0 };
-                        let reach = (20.0 + rnd(j, 71) * 50.0) * (1.0 - (1.0 - e).powi(3));
-                        let px = fx + side * reach;
-                        let py = fy - 4.0 - e * (8.0 + rnd(j, 72) * 18.0);
-                        let sz = (14.0 + rnd(j, 73) * 16.0) * (0.5 + e);
-                        let dust = if crate::settings::light().is_some() { rgba(150, 140, 130, 255) } else { rgba(200, 190, 210, 255) };
-                        sprite(gfx, Shape::Glow, px, py, sz * 1.3, sz, 0.0, fade(dust, fadeout * 0.9));
+    CHOMP.with(|c| {
+        let mut c = c.borrow_mut();
+        // First seen: away for a few seconds.
+        let ch = c.get_or_insert_with(|| Chomp { doing: Doing::Away(t + 4.0), plan: Vec::new(), exit_left: false, passes: 0, booms: Vec::new() });
+        // Time can jump back if Motion changes; start over then.
+        if let Doing::Away(until) = ch.doing {
+            if until - t > GAP + 5.0 {
+                ch.doing = Doing::Away(t + 2.0);
+            }
+        }
+        // Launch from `from` to the next perch in the plan (or off the far edge).
+        let launch = |ch: &mut Chomp, from: (f32, f32), t: f32, boom: bool| {
+            let to = loop {
+                match ch.plan.first().copied() {
+                    Some(p) if perch_at(p, t, lw).is_some() => {
+                        ch.plan.remove(0);
+                        break p;
                     }
-                    // The boom: a flattened ring blasting out, a fainter one behind it.
-                    for (lag, a) in [(0.0, 0.9), (0.12, 0.5)] {
-                        let k = ((since - lag) / 0.5).clamp(0.0, 1.0);
-                        if since > lag && k < 1.0 {
-                            let w = 30.0 + 220.0 * (1.0 - (1.0 - k).powi(2));
-                            sprite(gfx, Shape::Ring, fx, fy - 30.0, w, w * 0.42, 0.0, fade(rgba(235, 240, 255, 255), (1.0 - k) * a));
+                    Some(_) => {
+                        ch.plan.remove(0);
+                    }
+                    None => break Perch::Off(ch.exit_left),
+                }
+            };
+            if boom {
+                ch.booms.push((from.0, from.1, t));
+            }
+            let dur = if matches!(to, Perch::Off(_)) { EDGE } else { HOP };
+            ch.doing = Doing::Flying { from, to, since: t, dur };
+        };
+        match ch.doing {
+            Doing::Away(until) => {
+                if t >= until {
+                    // A new pass: in from one side, the perches in a new order.
+                    ch.passes += 1;
+                    let from_left = ch.passes % 2 == 1;
+                    ch.exit_left = !from_left;
+                    let chips = CHIPS_LAST.with(|c| c.borrow().len()).max(1);
+                    let chip = Perch::Chip((rnd(ch.passes, 77) * chips as f32) as usize);
+                    let mut plan = vec![Perch::Title, Perch::Sel, chip];
+                    let r = (rnd(ch.passes, 5) * 3.0) as usize % 3;
+                    plan.rotate_left(r);
+                    ch.plan = plan;
+                    let start = perch_at(Perch::Off(from_left), t, lw).unwrap_or((-200.0, 250.0));
+                    launch(ch, start, t, false);
+                    if let Doing::Flying { dur, .. } = &mut ch.doing {
+                        *dur = EDGE;
+                    }
+                }
+            }
+            Doing::Flying { to, since, dur, .. } => {
+                if t - since >= dur {
+                    match perch_at(to, t, lw) {
+                        _ if matches!(to, Perch::Off(_)) => ch.doing = Doing::Away(t + GAP),
+                        Some(at) => {
+                            let from = match ch.doing {
+                                Doing::Flying { from, .. } => from,
+                                _ => at,
+                            };
+                            ch.doing = Doing::Perched { on: to, since: t, landed: at, right: at.0 > from.0 };
+                        }
+                        // Its perch went away mid-flight: on to the next.
+                        None => {
+                            let from = match ch.doing {
+                                Doing::Flying { from, .. } => from,
+                                _ => (lw / 2.0, 250.0),
+                            };
+                            launch(ch, from, t, false);
                         }
                     }
                 }
             }
-            at += fly;
-            if leg < route.len() - 2 {
-                at += STAY;
+            Doing::Perched { on, since, landed, .. } => {
+                match perch_at(on, t, lw) {
+                    // Its perch moved a lot (another game picked, another title): hop
+                    // straight to where it is now.
+                    Some(now_at) if (now_at.0 - landed.0).abs() + (now_at.1 - landed.1).abs() > 30.0 => {
+                        ch.plan.insert(0, on);
+                        launch(ch, landed, t, true);
+                    }
+                    // Gone (another screen), or time to move on.
+                    None => launch(ch, landed, t, true),
+                    Some(_) if t - since >= STAY => launch(ch, landed, t, true),
+                    Some(_) => {}
+                }
             }
         }
-    }
-    // Where we are in the route: legs of (fly HOP, then STAY), the first leg longer.
-    let mut clock = p;
-    for leg in 0..route.len() - 1 {
-        let (a, b) = (route[leg], route[leg + 1]);
-        let fly = if leg == 0 || leg == route.len() - 2 { 0.85 } else { HOP };
-        let right = b.0 > a.0;
-        if clock < fly {
-            // In the air: a quick arc, nose along the way it's going, streaks behind.
-            let k = clock / fly;
-            let e = k * k * (3.0 - 2.0 * k);
-            let dist = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
-            let lift = (40.0 + dist * 0.12).min(130.0) * (k * PI).sin();
-            let x = a.0 + (b.0 - a.0) * e;
-            let y = a.1 + (b.1 - a.1) * e - lift;
-            // Heading, from the next instant.
-            let k2 = (k + 0.02).min(1.0);
-            let e2 = k2 * k2 * (3.0 - 2.0 * k2);
-            let (x2, y2) = (a.0 + (b.0 - a.0) * e2, a.1 + (b.1 - a.1) * e2 - (40.0 + dist * 0.12).min(130.0) * (k2 * PI).sin());
-            let ang = (y2 - y).atan2((x2 - x).abs().max(0.01)).to_degrees().clamp(-35.0, 35.0);
-            let deg = if right { ang } else { -ang };
-            let speed = (k * PI).sin();
-            for st in 0..7u32 {
-                let off = (rnd(st, (t * 8.0) as u32) - 0.5) * 30.0;
-                let len = 40.0 + rnd(st + 9, (t * 8.0) as u32) * 70.0;
-                let back = if right { -1.0 } else { 1.0 };
-                let (hx, hy) = (x + back * (LONG * 0.45 + len * 0.5), y - 18.0 + off);
-                sprite(gfx, Shape::Glow, hx, hy, len, 2.4, deg, fade(rgba(230, 236, 255, 255), speed * 0.75));
+        ch.booms.retain(|b| t - b.2 < 0.8);
+        // Draw: the take-off effects, then Garchomp.
+        for &(fx, fy, at) in &ch.booms {
+            let since = t - at;
+            let e = since / 0.8;
+            let fadeout = (1.0 - e).powi(2);
+            // Dust: puffs thrown out sideways along the perch, rising and spreading.
+            for j in 0..12u32 {
+                let side = if j % 2 == 0 { 1.0 } else { -1.0 };
+                let reach = (20.0 + rnd(j, 71) * 50.0) * (1.0 - (1.0 - e).powi(3));
+                let px = fx + side * reach;
+                let py = fy - 4.0 - e * (8.0 + rnd(j, 72) * 18.0);
+                let sz = (14.0 + rnd(j, 73) * 16.0) * (0.5 + e);
+                let dust = if crate::settings::light().is_some() { rgba(150, 140, 130, 255) } else { rgba(200, 190, 210, 255) };
+                sprite(gfx, Shape::Glow, px, py, sz * 1.3, sz, 0.0, fade(dust, fadeout * 0.9));
             }
-            draw(gfx, 1, x, y + 12.0, 1.0, 1.0, deg, right);
-            return;
+            // The boom: a flattened ring blasting out, a fainter one behind it.
+            for (lag, a) in [(0.0, 0.9), (0.12, 0.5)] {
+                let k = ((since - lag) / 0.5).clamp(0.0, 1.0);
+                if since > lag && k < 1.0 {
+                    let w = 30.0 + 220.0 * (1.0 - (1.0 - k).powi(2));
+                    sprite(gfx, Shape::Ring, fx, fy - 30.0, w, w * 0.42, 0.0, fade(rgba(235, 240, 255, 255), (1.0 - k) * a));
+                }
+            }
         }
-        clock -= fly;
-        if leg == route.len() - 2 {
-            return; // gone
+        match ch.doing {
+            Doing::Away(_) => {}
+            Doing::Flying { from, to, since, dur } => {
+                // A quick arc to wherever the perch is now, nose along the way it's
+                // going, speed streaks behind.
+                let Some(b) = perch_at(to, t, lw) else { return };
+                let a = from;
+                let k = ((t - since) / dur).clamp(0.0, 1.0);
+                let pos = |k: f32| {
+                    let e = k * k * (3.0 - 2.0 * k);
+                    let dist = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+                    let lift = (40.0 + dist * 0.12).min(130.0) * (k * PI).sin();
+                    (a.0 + (b.0 - a.0) * e, a.1 + (b.1 - a.1) * e - lift)
+                };
+                let (x, y) = pos(k);
+                let (x2, y2) = pos((k + 0.02).min(1.0));
+                let right = b.0 > a.0;
+                let ang = (y2 - y).atan2((x2 - x).abs().max(0.01)).to_degrees().clamp(-35.0, 35.0);
+                let deg = if right { ang } else { -ang };
+                let speed = (k * PI).sin();
+                for st in 0..7u32 {
+                    let off = (rnd(st, (t * 8.0) as u32) - 0.5) * 30.0;
+                    let len = 40.0 + rnd(st + 9, (t * 8.0) as u32) * 70.0;
+                    let back = if right { -1.0 } else { 1.0 };
+                    let (hx, hy) = (x + back * (LONG * 0.45 + len * 0.5), y - 18.0 + off);
+                    sprite(gfx, Shape::Glow, hx, hy, len, 2.4, deg, fade(rgba(230, 236, 255, 255), speed * 0.75));
+                }
+                draw(gfx, 1, x, y + 12.0, 1.0, 1.0, deg, right);
+            }
+            Doing::Perched { on, since, landed, right } => {
+                // Rides along with small moves of its perch.
+                let (x, b) = perch_at(on, t, lw).unwrap_or(landed);
+                let clock = t - since;
+                // Turns to face the next perch (squashing partway, never vanishing).
+                let next = ch.plan.iter().find_map(|p| perch_at(*p, t, lw)).or_else(|| perch_at(Perch::Off(ch.exit_left), t, lw));
+                let next_right = next.map(|n| n.0 > x).unwrap_or(right);
+                let land = (1.0 - (clock / 0.25).min(1.0)) * 0.12;
+                let crouch = ((clock - (STAY - 0.3)) / 0.3).clamp(0.0, 1.0) * 0.12;
+                let breathe = (clock * 2.6).sin() * 0.025;
+                let turn = ((clock - 1.6) / 0.5).clamp(0.0, 1.0);
+                let facing = if right == next_right || turn < 0.5 { right } else { next_right };
+                let ws = if right == next_right { 1.0 } else { 0.45 + 0.55 * (turn * PI).cos().abs() };
+                draw(gfx, 0, x, b, ws, 1.0 + breathe - land - crouch, 0.0, facing);
+            }
         }
-        if clock < STAY {
-            // On the perch: lands with a dip, breathes, turns to face the next perch
-            // (squashing only partway, never vanishing), crouches and springs off.
-            let next_right = route[leg + 2].0 > b.0;
-            let land = (1.0 - (clock / 0.25).min(1.0)) * 0.12;
-            let crouch = ((clock - (STAY - 0.3)) / 0.3).clamp(0.0, 1.0) * 0.12;
-            let breathe = (clock * 2.6).sin() * 0.025;
-            let turn = ((clock - 1.6) / 0.5).clamp(0.0, 1.0);
-            let facing = if right == next_right { right } else if turn < 0.5 { right } else { next_right };
-            let ws = if right == next_right { 1.0 } else { 0.45 + 0.55 * ((turn * PI).cos().abs()) };
-            draw(gfx, 0, b.0, b.1, ws, 1.0 + breathe - land - crouch, 0.0, facing);
-            return;
-        }
-        clock -= STAY;
-    }
+    });
 }
 
 // ---- paths -------------------------------------------------------------------------
