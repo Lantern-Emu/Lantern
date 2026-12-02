@@ -1,7 +1,9 @@
 //! Minimal libretro host: loads a core, feeds it input, collects video and audio.
 //!
-//! libretro callbacks carry no user pointer, so the host state lives in one global
-//! (`HOST`). Only one core runs at a time.
+//! libretro callbacks carry no user pointer, so the host state lives in globals: one
+//! slot per running core (`HOSTS`), picked by the calling thread (`set_slot`). The
+//! game itself is slot 0 on the main thread; shiny-hunt copies (see hunt.rs) each run
+//! on their own thread, from their own copy of the core library, in slots 1 and up.
 
 use libloading::Library;
 use std::collections::HashMap;
@@ -167,10 +169,29 @@ struct RawMemMap {
     num: c_uint,
 }
 
-pub static HOST: Mutex<Option<Host>> = Mutex::new(None);
+/// How many cores can run at once (the game and its shiny-hunt copies).
+pub const SLOTS: usize = 10;
+#[allow(clippy::declare_interior_mutable_const)]
+const NO_HOST: Mutex<Option<Host>> = Mutex::new(None);
+static HOSTS: [Mutex<Option<Host>>; SLOTS] = [NO_HOST; SLOTS];
+
+thread_local! {
+    /// The slot this thread's core uses. Threads a core starts itself (Azahar's) see 0,
+    /// which is right: only the game in slot 0 is ever a 3DS one.
+    static SLOT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Makes this thread's cores use host slot `k` (0 = the game on the main thread).
+pub fn set_slot(k: usize) {
+    SLOT.with(|s| s.set(k.min(SLOTS - 1)));
+}
+
+fn host_slot() -> &'static Mutex<Option<Host>> {
+    &HOSTS[SLOT.with(|s| s.get())]
+}
 
 pub fn with_host<R>(f: impl FnOnce(&mut Host) -> R) -> Option<R> {
-    let mut guard = HOST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = host_slot().lock().unwrap_or_else(|e| e.into_inner());
     guard.as_mut().map(f)
 }
 
@@ -493,7 +514,7 @@ impl Core {
         save_dir: &Path,
         overrides: HashMap<String, String>,
     ) -> Result<Core, String> {
-        *HOST.lock().unwrap_or_else(|e| e.into_inner()) = Some(Host {
+        *host_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(Host {
             fmt: PixFmt::Rgb1555,
             frame: Vec::new(),
             frame_w: 0,
@@ -705,6 +726,6 @@ impl Drop for Core {
             (self.unload_game)();
             (self.deinit)();
         }
-        *HOST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *host_slot().lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
