@@ -217,7 +217,7 @@ whether to move them into `~/Games/Lantern`. Say no and nothing changes: it keep
 `~/Games` exactly as before. Say yes (then or later from **Settings → Lantern folder**,
 or `lantern --move-to-lantern-folder`) and the folders are renamed, never copied or
 deleted; `library.toml` and `art.toml` are backed up as `*.before-lantern-folder`, Steam
-shortcuts to moved fan games are updated (once Steam is closed), and what moved is
+shortcuts to moved fan games are updated on Linux (once Steam is closed), and what moved is
 listed in `~/.local/share/lantern/lantern-folder.log`. Art and folders Lantern doesn't
 use stay put. `lantern --keep-folders` answers no without opening the window.
 
