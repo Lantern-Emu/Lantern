@@ -207,8 +207,10 @@ impl Tracker {
         let _ = std::fs::remove_file(&self.path);
     }
 
-    /// Takes in the latest reading. Returns messages worth a toast.
-    pub fn update(&mut self, place: Option<&str>, party: &[PartyMon], battle: Option<&Battle>, name: &dyn Fn(u16) -> String) -> Vec<String> {
+    /// Takes in the latest reading. Returns messages worth a toast. `battles` says
+    /// whether Lantern can read battles in this game; without them every new Pokémon
+    /// counts as caught where you're standing.
+    pub fn update(&mut self, place: Option<&str>, party: &[PartyMon], battle: Option<&Battle>, battles: bool, name: &dyn Fn(u16) -> String) -> Vec<String> {
         let mut out = Vec::new();
         if !self.run.active() || party.is_empty() {
             return out;
@@ -257,7 +259,7 @@ impl Tracker {
             if self.run.mon(m.pid).is_some() {
                 continue;
             }
-            let caught = self.wild.as_ref().filter(|w| w.1.pid == m.pid).cloned();
+            let caught = self.wild.as_ref().filter(|w| w.1.pid == m.pid).cloned().or_else(|| (!battles).then(|| (place.map(str::to_string), m.clone())));
             let at = caught.as_ref().and_then(|w| w.0.clone()).or(place.map(str::to_string)).unwrap_or_else(|| "Unknown place".into());
             let mut extra = false;
             if let Some((_, foe)) = &caught {
@@ -327,6 +329,21 @@ mod tests {
         Battle { wild: true, foes: vec![foe], mine: None, foe: None }
     }
 
+    impl Tracker {
+        fn update_t(&mut self, place: Option<&str>, party: &[PartyMon], battle: Option<&Battle>, name: &dyn Fn(u16) -> String) -> Vec<String> {
+            self.update(place, party, battle, true, name)
+        }
+    }
+
+    #[test]
+    fn without_battle_reading() {
+        let n = |s: u16| s.to_string();
+        let mut t = tracker();
+        t.update(Some("Route 1"), &[pm(155, 1, 20), pm(16, 2, 20)], None, false, &n);
+        assert_eq!(t.run.area("Route 1").unwrap().outcome, Outcome::Caught(2));
+        assert!(!t.run.mon(2).unwrap().gift);
+    }
+
     fn tracker() -> Tracker {
         let dir = std::env::temp_dir().join(format!("lantern-nuz-{}", std::process::id()));
         let mut t = Tracker::with(Run::default(), dir.join("t.json"));
@@ -340,17 +357,17 @@ mod tests {
         let mut t = tracker();
         let me = pm(155, 1, 20);
         // Wild Pidgey on Route 29, caught.
-        t.update(Some("Route 29"), &[me.clone()], Some(&wild(pm(16, 2, 20))), &n);
-        let msgs = t.update(Some("Route 29"), &[me.clone(), pm(16, 2, 20)], None, &n);
+        t.update_t(Some("Route 29"), &[me.clone()], Some(&wild(pm(16, 2, 20))), &n);
+        let msgs = t.update_t(Some("Route 29"), &[me.clone(), pm(16, 2, 20)], None, &n);
         assert!(msgs[0].contains("caught 16 in Route 29"), "{msgs:?}");
         assert_eq!(t.run.area("Route 29").unwrap().outcome, Outcome::Caught(2));
         // Wild Rattata on Route 30, ran away: the place is used.
-        t.update(Some("Route 30"), &[me.clone()], Some(&wild(pm(19, 3, 20))), &n);
-        t.update(Some("Route 30"), &[me.clone()], None, &n);
+        t.update_t(Some("Route 30"), &[me.clone()], Some(&wild(pm(19, 3, 20))), &n);
+        t.update_t(Some("Route 30"), &[me.clone()], None, &n);
         assert_eq!(t.run.area("Route 30").unwrap().outcome, Outcome::Missed(19));
         // Pidgeotto on Route 31: you have Pidgey's family, so it doesn't use the place.
-        t.update(Some("Route 31"), &[me.clone()], Some(&wild(pm(17, 4, 20))), &n);
-        t.update(Some("Route 31"), &[me.clone()], None, &n);
+        t.update_t(Some("Route 31"), &[me.clone()], Some(&wild(pm(17, 4, 20))), &n);
+        t.update_t(Some("Route 31"), &[me.clone()], None, &n);
         assert!(t.run.area("Route 31").is_none());
     }
 
@@ -358,9 +375,9 @@ mod tests {
     fn death_and_wipe() {
         let n = |s: u16| s.to_string();
         let mut t = tracker();
-        t.update(Some("Route 29"), &[pm(155, 1, 0)], Some(&wild(pm(16, 2, 20))), &n);
+        t.update_t(Some("Route 29"), &[pm(155, 1, 0)], Some(&wild(pm(16, 2, 20))), &n);
         std::thread::sleep(Duration::from_millis(750));
-        let msgs = t.update(Some("Route 29"), &[pm(155, 1, 0)], Some(&wild(pm(16, 2, 20))), &n);
+        let msgs = t.update_t(Some("Route 29"), &[pm(155, 1, 0)], Some(&wild(pm(16, 2, 20))), &n);
         let d = t.run.mon(1).unwrap().dead.clone().unwrap();
         assert_eq!(d.killer, Some(16));
         assert!(t.run.wiped, "{msgs:?}");

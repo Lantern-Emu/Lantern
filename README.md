@@ -39,9 +39,11 @@ saves, and move them between games, from FireRed to Ultra Sun.
 - Reads ROM hacks' own data too: Blaze Black, Heartfelt Gold, Unbound.
 - Browse it from the library without starting the game.
 
-**⚔️ Nuzlocke and battle panel**
+**⚔️ Nuzlocke, battle panel and Discord status**
 - Pause → Nuzlocke tracks a run as you play: first encounters per place, catches, deaths (where, and to what), wipes, with dupes and shiny clauses.
 - In battle the panel beside the game shows the opponent's types and weaknesses, how your moves land and how its moves land on you, and whether your Nuzlocke lets you catch it (FireRed, LeafGreen, Emerald, Platinum, HeartGold, SoulSilver).
+- Discord status: your game, place, battles, Nuzlocke deaths and team on your Discord profile, like Minecraft mods do (off by default; talks only to the Discord app on your computer).
+- Guides: [docs/NUZLOCKE.md](docs/NUZLOCKE.md) and [docs/DISCORD.md](docs/DISCORD.md).
 
 **📦 Poké Bank**
 - Reads every Pokémon in every save: official games, ROM hacks, and Essentials fan games.
