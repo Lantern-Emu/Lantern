@@ -63,7 +63,7 @@ pub(crate) const TYPE_COLORS: [(u8, u8, u8); 18] = [
 /// same scale for every species: a Charmander stays smaller than a Charizard. Other
 /// pictures (a fan game's own Pokémon) are brought to the same canvas height. Enlarged
 /// without smoothing first, so the pixels stay crisp; `grey` dims it to a silhouette.
-pub(crate) fn sprite_texture(gfx: &Gfx, path: &std::path::Path, size: f32, grey: bool) -> Option<(sdl2::render::Texture, f32, f32)> {
+pub(crate) fn sprite_texture(gfx: &Gfx, path: &std::path::Path, size: f32, grey: bool) -> Option<(crate::gfx::Tex, f32, f32)> {
     let img = image::open(path).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
     // The canvas is drawn wider than the box: icons have wide margins all round.
@@ -83,13 +83,13 @@ pub(crate) fn sprite_texture(gfx: &Gfx, path: &std::path::Path, size: f32, grey:
 
 /// Draws a sprite from `sprite_texture` standing on the bottom of the `size` box at
 /// (x, y), centred across it: every Pokémon on the same ground line.
-pub(crate) fn draw_sprite_at(gfx: &mut Gfx, t: &mut sdl2::render::Texture, w: f32, h: f32, x: f32, y: f32, size: f32, alpha: u8) {
+pub(crate) fn draw_sprite_at(gfx: &mut Gfx, t: &mut crate::gfx::Tex, w: f32, h: f32, x: f32, y: f32, size: f32, alpha: u8) {
     t.set_alpha_mod(alpha);
     let _ = gfx.canvas.copy(t, None, gfx.r(x + (size - w) / 2.0, y + size - h, w, h));
 }
 
 /// An item icon (PokéSprite's 32×32 pictures) at a whole-number scale, crisp.
-pub(crate) fn item_texture(gfx: &Gfx, path: &std::path::Path, size: f32) -> Option<sdl2::render::Texture> {
+pub(crate) fn item_texture(gfx: &Gfx, path: &std::path::Path, size: f32) -> Option<crate::gfx::Tex> {
     let img = image::open(path).ok()?.to_rgba8();
     let k = ((size / img.height().max(1) as f32).round() as u32).max(1);
     let big = image::imageops::resize(&img, img.width() * k, img.height() * k, image::imageops::FilterType::Nearest);
@@ -98,7 +98,7 @@ pub(crate) fn item_texture(gfx: &Gfx, path: &std::path::Path, size: f32) -> Opti
 
 /// Draws the icon of item `name` (when PokéSprite has one) in a `size` square at (x, y).
 /// Returns whether it drew.
-pub(crate) fn draw_item(gfx: &mut Gfx, cache: &mut std::collections::HashMap<(std::path::PathBuf, u32), Option<sdl2::render::Texture>>, name: &str, x: f32, y: f32, size: f32) -> bool {
+pub(crate) fn draw_item(gfx: &mut Gfx, cache: &mut std::collections::HashMap<(std::path::PathBuf, u32), Option<crate::gfx::Tex>>, name: &str, x: f32, y: f32, size: f32) -> bool {
     let Some(path) = crate::sprites::item_icon(name) else { return false };
     let t = cache.entry((path.clone(), size as u32)).or_insert_with(|| item_texture(gfx, &path, size));
     match t {
@@ -212,9 +212,9 @@ pub struct BankView {
     renaming: Option<(usize, usize, String)>,
     pub typing: bool,
     /// Sprites loaded for the detail panel (None = the file couldn't be read).
-    sprite_tex: std::collections::HashMap<(std::path::PathBuf, u32), Option<(sdl2::render::Texture, f32, f32)>>,
+    sprite_tex: std::collections::HashMap<(std::path::PathBuf, u32), Option<(crate::gfx::Tex, f32, f32)>>,
     /// Item icons, by (file, size).
-    item_tex: std::collections::HashMap<(std::path::PathBuf, u32), Option<sdl2::render::Texture>>,
+    item_tex: std::collections::HashMap<(std::path::PathBuf, u32), Option<crate::gfx::Tex>>,
     /// The Pokédex screen, while it's open.
     pub dex: Option<Box<crate::dex_ui::DexView>>,
     /// Saves being read again in the background while the Pokédex is open, and when

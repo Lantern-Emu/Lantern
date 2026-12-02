@@ -53,8 +53,8 @@ pub struct SavesView {
     /// Opened on one page from the library's game menu: leaving it closes the screen.
     direct: bool,
     /// Gift sprites loaded for the details panel (None = the file couldn't be read).
-    sprite_tex: std::collections::HashMap<(PathBuf, u32), Option<(sdl2::render::Texture, f32, f32)>>,
-    item_tex: std::collections::HashMap<(PathBuf, u32), Option<sdl2::render::Texture>>,
+    sprite_tex: std::collections::HashMap<(PathBuf, u32), Option<(crate::gfx::Tex, f32, f32)>>,
+    item_tex: std::collections::HashMap<(PathBuf, u32), Option<crate::gfx::Tex>>,
 }
 
 fn ext(p: &Path) -> String {
