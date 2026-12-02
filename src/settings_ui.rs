@@ -413,14 +413,14 @@ impl SettingsView {
             }
             match &it.value {
                 Some(v) => {
-                    let bx = ui::dropdown_row(gfx, it.label, v, m, y + 2.0, w, on, true);
+                    let bx = ui::dropdown_row(gfx, &crate::title_case(it.label), &crate::title_case(v), m, y + 2.0, w, on, true);
                     if self.popup.as_ref().map(|p| p.owner == i).unwrap_or(false) {
                         popup_at = Some((bx, y + 46.0));
                     }
                 }
                 None => {
                     let c = if on { Color::RGBA(12, 14, 20, 255) } else { WHITE };
-                    gfx.text(it.label, 22.0, on, m, y + 2.0, c, Align::Left);
+                    gfx.text(&crate::title_case(it.label), 22.0, on, m, y + 2.0, c, Align::Left);
                 }
             }
         }

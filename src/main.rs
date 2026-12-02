@@ -785,6 +785,7 @@ impl Session {
                     ),
                     _ => item.to_string(),
                 };
+                let label = title_case(&label);
                 if i == sel {
                     let (tw, _) = gfx.measure(&label, fs, true);
                     if let Some(p) = &mut self.menu_popup {
@@ -1267,6 +1268,119 @@ fn describe_option(item: &str, era: &str) -> String {
 }
 
 /// Button hints in the bottom-right corner.
+/// Button labels in Title Case: "Load state" -> "Load State". Short joining words stay
+/// lower case after the first word; words that already have capitals, digits or
+/// symbols are left alone.
+pub fn title_case(s: &str) -> String {
+    const SMALL: [&str; 14] = ["a", "an", "the", "and", "or", "but", "nor", "for", "of", "to", "in", "on", "at", "by"];
+    let mut out = String::with_capacity(s.len());
+    let mut first = true;
+    for (i, word) in s.split(' ').enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        // The word without leading / trailing punctuation ("files…", "(changed)").
+        let start = word.find(|c: char| c.is_alphanumeric()).unwrap_or(word.len());
+        let end = word.rfind(|c: char| c.is_alphanumeric()).map(|e| e + word[e..].chars().next().map_or(1, |c| c.len_utf8())).unwrap_or(start);
+        let core = &word[start..end.max(start)];
+        let plain = !core.is_empty() && core.chars().all(|c| c.is_lowercase() || c == '-' || c == '\'' || c == '’');
+        if plain && (first || !SMALL.contains(&core)) {
+            out.push_str(&word[..start]);
+            let mut up = true;
+            for c in core.chars() {
+                if up {
+                    out.extend(c.to_uppercase());
+                } else {
+                    out.push(c);
+                }
+                up = c == '-';
+            }
+            out.push_str(&word[end.max(start)..]);
+        } else if core.contains('-') && core.split('-').all(|p| p.chars().all(char::is_alphabetic)) {
+            // "Fast-forward": each lower-case part.
+            out.push_str(&word[..start]);
+            let parts: Vec<String> = core
+                .split('-')
+                .map(|p| if !p.is_empty() && p.chars().all(char::is_lowercase) { p[..1].to_uppercase() + &p[1..] } else { p.to_string() })
+                .collect();
+            out.push_str(&parts.join("-"));
+            out.push_str(&word[end.max(start)..]);
+        } else {
+            out.push_str(word);
+        }
+        if !word.is_empty() {
+            // After a colon or dash, a new phrase starts.
+            first = word.ends_with(':') || word == "·" || word == "—";
+        }
+    }
+    out
+}
+
+/// The key a button hint stands for, so clicking the hint does what the button does.
+fn hint_key(btn: &str) -> Option<Keycode> {
+    match btn {
+        "A" => Some(Keycode::Return),
+        "B" => Some(Keycode::Backspace),
+        "Y" => Some(Keycode::P),
+        "X" => Some(Keycode::N),
+        "Esc" | "Menu" => Some(Keycode::Escape),
+        "Start" => Some(Keycode::F1),
+        "View" => Some(Keycode::V),
+        "LB" => Some(Keycode::F),
+        "LT" => Some(Keycode::PageUp),
+        "RT" => Some(Keycode::PageDown),
+        _ => None,
+    }
+}
+
+/// One button hint placed on the screen beside what it does: the button's glyph, then
+/// its label, from (x, y). Clicking it acts like the button (`hit` overrides what a
+/// click does). Returns the width drawn.
+#[allow(clippy::too_many_arguments)]
+pub fn button_chip(gfx: &mut Gfx, btn: &str, label: &str, x: f32, y: f32, size: f32, xbox: bool, hit: Option<Hit>) -> f32 {
+    let shown = hint_label(btn, xbox);
+    let label = title_case(label);
+    let (bw, _) = gfx.measure(&shown, size * 0.8, true);
+    let ph = size * 1.5;
+    let pw = (bw + size * 0.8).max(ph);
+    gfx.pill(x, y, pw, ph, rgba(255, 255, 255, 235));
+    gfx.text(&shown, size * 0.8, true, x + pw / 2.0, y + size * 0.22, rgba(12, 14, 20, 255), Align::Center);
+    let lw = if label.is_empty() {
+        0.0
+    } else {
+        // A soft shadow keeps the label readable over artwork.
+        let (lx, ly) = (x + pw + size * 0.5, y + size * 0.12);
+        gfx.text(&label, size, false, lx + 2.0, ly + 2.0, rgba(0, 0, 0, 170), Align::Left);
+        gfx.text(&label, size, false, lx, ly, rgba(255, 255, 255, 230), Align::Left) + size * 0.5
+    };
+    let w = pw + lw;
+    if let Some(h) = hit.or_else(|| hint_key(btn).map(Hit::Key)) {
+        gfx.hit(x - 4.0, y - 4.0, w + 8.0, ph + 8.0, h);
+    }
+    w
+}
+
+/// The width `button_chip` would draw.
+pub fn button_chip_width(gfx: &mut Gfx, btn: &str, label: &str, size: f32, xbox: bool) -> f32 {
+    let (bw, _) = gfx.measure(&hint_label(btn, xbox), size * 0.8, true);
+    let pw = (bw + size * 0.8).max(size * 1.5);
+    let label = title_case(label);
+    pw + if label.is_empty() { 0.0 } else { gfx.measure(&label, size, false).0 + size * 0.5 }
+}
+
+/// Button chips in a row ending at `right` (logical x), right to left. Returns the x the
+/// row starts at.
+pub fn button_row_right(gfx: &mut Gfx, items: &[(&str, &str, Option<Hit>)], right: f32, y: f32, size: f32, xbox: bool) -> f32 {
+    let mut x = right;
+    for (btn, label, hit) in items.iter().rev() {
+        let w = button_chip_width(gfx, btn, label, size, xbox);
+        x -= w;
+        button_chip(gfx, btn, label, x, y, size, xbox, hit.clone());
+        x -= size * 1.4;
+    }
+    x + size * 1.4
+}
+
 fn hints(gfx: &mut Gfx, items: &[(&str, &str)], xbox: bool) {
     let mut x = gfx.lw() - MARGIN;
     let y = 1000.0;
@@ -1275,23 +1389,13 @@ fn hints(gfx: &mut Gfx, items: &[(&str, &str)], xbox: bool) {
         let orig: &str = btn;
         let shown = hint_label(btn, xbox);
         let btn = &shown.as_str();
+        let label = &title_case(label);
         let w = gfx.text(label, 24.0, false, x, y, rgba(255, 255, 255, 210), Align::Right);
         x -= w + 14.0;
         let (bw, _) = gfx.measure(btn, 18.0, true);
         let pw = (bw + 20.0).max(36.0);
         gfx.pill(x - pw, y - 1.0, pw, 36.0, rgba(255, 255, 255, 235));
-        let key = match orig {
-            "A" => Some(Keycode::Return),
-            "B" => Some(Keycode::Backspace),
-            "Y" => Some(Keycode::P),
-            "X" => Some(Keycode::N),
-            "Esc" | "Menu" => Some(Keycode::Escape),
-            "Start" => Some(Keycode::F1),
-            "View" => Some(Keycode::V),
-            "LB" => Some(Keycode::F),
-            _ => None,
-        };
-        if let Some(k) = key {
+        if let Some(k) = hint_key(orig) {
             let (lw2, _) = gfx.measure(label, 24.0, false);
             gfx.hit(x - pw - 6.0, y - 8.0, pw + lw2 + 26.0, 50.0, Hit::Key(k));
         }
@@ -1589,6 +1693,17 @@ impl App {
             gfx.pill(x, 52.0, bw + 36.0, 34.0, settings::with_alpha(settings::theme().accent, 230));
             gfx.text(&badge, 17.0, true, x + 18.0, 57.0, WHITE, Align::Left);
         }
+        // Beside the clock: the Poké Bank and Settings.
+        {
+            let (cw, _) = gfx.measure(&clock, 24.0, true);
+            let badge_w = update::badge().map(|b| gfx.measure(&b, 17.0, true).0 + 64.0).unwrap_or(0.0);
+            let xb = controls::by_letter(&self.lib.button_layout, controls::pad_family());
+            let right = lw - MARGIN - cw - 44.0 - badge_w;
+            let items = [("Y", "Poké Bank", None), ("Start", "Settings", None)];
+            let w: f32 = items.iter().map(|(b, l, _)| button_chip_width(gfx, b, l, 20.0, xb)).sum::<f32>() + 28.0 * (items.len() - 1) as f32;
+            gfx.pill(right - w - 18.0, 42.0, w + 36.0, 46.0, rgba(0, 0, 0, 130));
+            button_row_right(gfx, &items, right, 50.0, 20.0, xb);
+        }
 
         if n == 0 {
             gfx.text("No games yet", 60.0, true, MARGIN, 300.0, WHITE, Align::Left);
@@ -1722,7 +1837,7 @@ impl App {
         } else if self.quit_confirm {
             hints(gfx, &[("A", "Quit Lantern"), ("B", "Stay")], xbox);
         } else {
-            hints(gfx, &[("A", "Options"), ("X", "Add game"), ("Y", "Poké Bank"), ("View", "Saves"), ("Start", "Settings"), ("Esc", "Quit")], xbox);
+            hints(gfx, &[("A", "Options"), ("X", "Add game"), ("View", "Saves"), ("Esc", "Quit")], xbox);
         }
     }
 
@@ -2070,7 +2185,7 @@ fn draw_pc_overlay(gfx: &mut Gfx, game: &Game, sel: usize, speed: u32, hooked: b
         let y = 290.0 + i as f32 * 62.0;
         let label = match *item {
             "Speed" => format!("Speed: {}", if speed <= 1 { "Normal".to_string() } else { format!("{speed}×") }),
-            other => other.to_string(),
+            other => title_case(other),
         };
         if i == sel {
             let (tw, _) = gfx.measure(&label, 30.0, true);
@@ -3693,4 +3808,21 @@ fn run() -> Result<(), String> {
     }
     drop(mode);
     Ok(())
+}
+
+#[cfg(test)]
+mod title_case_tests {
+    use super::title_case;
+
+    #[test]
+    fn buttons_read_as_titles() {
+        assert_eq!(title_case("Load state"), "Load State");
+        assert_eq!(title_case("Quit to library"), "Quit to Library");
+        assert_eq!(title_case("Import Console files…"), "Import Console Files…");
+        assert_eq!(title_case("Fast-forward speed"), "Fast-Forward Speed");
+        assert_eq!(title_case("Speed: 3×"), "Speed: 3×");
+        assert_eq!(title_case("PokéSprite gen 8"), "PokéSprite Gen 8");
+        assert_eq!(title_case("✓  FireRed"), "✓  FireRed");
+        assert_eq!(title_case("Route guide: panel shown"), "Route Guide: Panel Shown");
+    }
 }
