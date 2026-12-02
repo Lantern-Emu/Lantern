@@ -19,6 +19,7 @@ mod dexdata;
 mod dex_ui;
 mod ctr3ds;
 mod gfx;
+mod cutecharm;
 mod gifts;
 mod ndscrypt;
 mod patch;
@@ -3309,6 +3310,10 @@ fn run() -> Result<(), String> {
                         Pick::Controls => {
                             app.game_menu = None;
                             next = Some(Mode::Controls(Box::new(controls_ui::ControlsView::new(app.lib.clone(), Some(game.title.clone())))));
+                        }
+                        Pick::CuteCharm => {
+                            app.game_menu = None;
+                            next = Some(Mode::Saves(Box::new(saves_ui::SavesView::cutecharm_for(app.lib.clone(), game))));
                         }
                         Pick::Art => {
                             app.game_menu = None;

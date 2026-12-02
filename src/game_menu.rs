@@ -14,6 +14,7 @@ pub enum Pick {
     Profile(String),
     ProfilesScreen,
     Gifts,
+    CuteCharm,
     Bank,
     Route,
     Controls,
@@ -45,6 +46,7 @@ enum Key {
     Profile(String),
     Profiles,
     Gifts,
+    CuteCharm,
     Bank,
     Route,
     Controls,
@@ -105,6 +107,9 @@ impl GameMenu {
             Level::Misc => {
                 if crate::gifts::target(g).is_some() {
                     v.push(("Event gifts…".into(), Key::Gifts));
+                }
+                if crate::cutecharm::supported(g) {
+                    v.push(("Cute Charm shinies…".into(), Key::CuteCharm));
                 }
                 v.push(("Poké Bank".into(), Key::Bank));
                 v.push(("Route guide".into(), Key::Route));
@@ -188,6 +193,7 @@ impl GameMenu {
             }
             Key::Profiles => Pick::ProfilesScreen,
             Key::Gifts => Pick::Gifts,
+            Key::CuteCharm => Pick::CuteCharm,
             Key::Bank => Pick::Bank,
             Key::Route => Pick::Route,
             Key::Controls => Pick::Controls,

@@ -497,3 +497,217 @@ pub fn waiting_cards(save: &[u8], dppt: Option<&[u8]>) -> Vec<u16> {
     let cards = g + mystery + 0x100 + if sentinels { 44 } else { 0 };
     (0..3).map(|j| cards + 8 * PGT_SIZE + j * PCD_SIZE).filter(|&o| save[o] != 0).map(|o| u16le(save, o + 0x150)).collect()
 }
+
+// ---- Trainer IDs (for the Cute Charm screen) -----------------------------------------
+//
+// The trainer block sits in the general block: name (8 chars), then TID and SID (u16
+// each) at +0x10 / +0x12. Platinum 0x68, Diamond / Pearl and HGSS 0x64 (PKHeX).
+
+/// Where a Gen 4 save keeps its trainer, party and boxes (the newest intact copies).
+struct Places {
+    general: usize,
+    general_size: usize,
+    general_covered: usize,
+    trainer: usize,
+    /// Offset of the party count; the Pokémon follow at +4.
+    party: usize,
+    /// (storage offset, size, bytes the CRC covers)
+    storage: Option<(usize, usize, usize)>,
+    hgss: bool,
+}
+
+fn places(save: &[u8], dppt: Option<&[u8]>) -> Result<Places, String> {
+    match dppt {
+        Some(code) => {
+            let l = dppt_layout(save, code).ok_or("no intact copy of the save (checksums don't match)")?;
+            let (g, covered) = dppt_newest(save, l.general).ok_or("no intact copy of the save")?;
+            let storage = dppt_newest(save, l.storage).map(|(s, c)| (s, l.storage.1, c));
+            Ok(Places { general: g, general_size: l.general.1, general_covered: covered, trainer: l.trainer, party: l.party, storage, hgss: false })
+        }
+        None => {
+            let l = layout(save).ok_or("not a HeartGold / SoulSilver save")?;
+            let g = newest(save, l[0]).ok_or("no intact copy of the save (checksums don't match)")?;
+            let storage = newest(save, l[1]).map(|s| (s, l[1].1, l[1].1 - 0x10));
+            Ok(Places { general: g, general_size: l[0].1, general_covered: l[0].1 - 0x10, trainer: 0x64, party: 0x94, storage, hgss: true })
+        }
+    }
+}
+
+impl Places {
+    /// Offsets of every party and box Pokémon slot (first 136 bytes are the box format).
+    fn slots(&self, save: &[u8]) -> Vec<usize> {
+        let g = self.general;
+        let count = (u32le(save, g + self.party) as usize).min(6);
+        let mut v: Vec<usize> = (0..count).map(|i| g + self.party + 4 + i * 236).collect();
+        if let Some((s, size, _)) = self.storage {
+            if self.hgss {
+                for bx in 0..size / 0x1000 {
+                    v.extend((0..30).map(|sl| s + bx * 0x1000 + sl * 136));
+                }
+            } else {
+                v.extend((0..18 * 30).map(|i| s + 4 + i * 136));
+            }
+        }
+        v
+    }
+}
+
+/// The player's name, Trainer ID and Secret ID.
+pub fn trainer_ids(save: &[u8], dppt: Option<&[u8]>) -> Result<(String, u16, u16), String> {
+    let p = places(save, dppt)?;
+    let t = p.general + p.trainer;
+    Ok((text(save, t, 8), u16le(save, t + 0x10), u16le(save, t + 0x12)))
+}
+
+/// The first Pokémon in the party, as far as Cute Charm cares.
+pub struct Lead {
+    pub national: u16,
+    pub species: String,
+    pub nickname: String,
+    /// None = genderless
+    pub female: Option<bool>,
+    pub cute_charm: bool,
+    pub egg: bool,
+}
+
+pub const CUTE_CHARM: u8 = 56;
+
+pub fn party_lead(save: &[u8], dppt: Option<&[u8]>) -> Option<Lead> {
+    let p = places(save, dppt).ok()?;
+    if u32le(save, p.general + p.party) == 0 {
+        return None;
+    }
+    let o = p.general + p.party + 4;
+    let u = super::convert::pk4_plain(&save[o..o + 136])?;
+    let national = u16le(&u, 0x08);
+    if national == 0 {
+        return None;
+    }
+    let flags = u[0x40];
+    Some(Lead {
+        national,
+        species: dex().name(national),
+        nickname: text(&u, 0x48, 11),
+        female: if flags & 4 != 0 { None } else { Some(flags & 2 != 0) },
+        cute_charm: u[0x15] == CUTE_CHARM,
+        egg: u32le(&u, 0x38) & (1 << 30) != 0,
+    })
+}
+
+/// What changing the Secret ID did to the player's own Pokémon.
+#[derive(Debug, Default, PartialEq)]
+pub struct Reowned {
+    /// Pokémon with the player as their trainer, moved to the new ID (they still obey).
+    pub moved: usize,
+    /// The player's Pokémon left on the old ID because the new one would change whether
+    /// they're shiny; the game now treats these as traded.
+    pub kept: usize,
+}
+
+/// Sets the save's Secret ID. The player's own Pokémon (same trainer name, Trainer ID and
+/// old Secret ID) are moved to the new ID so they keep obeying, except any whose
+/// shininess would change. Fixes the checksums of the blocks it touched.
+pub fn set_secret_id(save: &mut [u8], dppt: Option<&[u8]>, sid: u16) -> Result<Reowned, String> {
+    let p = places(save, dppt)?;
+    let t = p.general + p.trainer;
+    let tid = u16le(save, t + 0x10);
+    let old = u16le(save, t + 0x12);
+    let name = save[t..t + 16].to_vec();
+    let same_name = |ot: &[u8]| {
+        for k in 0..8 {
+            let (a, b) = (u16le(&name, 2 * k), u16le(ot, 2 * k));
+            if a != b {
+                return false;
+            }
+            if a == 0xFFFF {
+                break;
+            }
+        }
+        true
+    };
+    let mut r = Reowned::default();
+    let mut storage_touched = false;
+    if old != sid {
+        for o in p.slots(save) {
+            let Some(mut u) = super::convert::pk4_plain(&save[o..o + 136]) else { continue };
+            if u16le(&u, 0x08) == 0 || u16le(&u, 0x0C) != tid || u16le(&u, 0x0E) != old || !same_name(&u[0x68..0x78]) {
+                continue;
+            }
+            let pid = u32le(&u, 0);
+            let psv = ((pid >> 16) ^ (pid & 0xFFFF)) as u16;
+            if ((tid ^ old ^ psv) < 8) != ((tid ^ sid ^ psv) < 8) {
+                r.kept += 1;
+                continue;
+            }
+            u[0x0E..0x10].copy_from_slice(&sid.to_le_bytes());
+            save[o..o + 136].copy_from_slice(&super::convert::pk4_encode(&u));
+            r.moved += 1;
+            storage_touched |= o < p.general || o >= p.general + p.general_size;
+        }
+    }
+    save[t + 0x12..t + 0x14].copy_from_slice(&sid.to_le_bytes());
+    let g = p.general;
+    let c = crc16(&save[g..g + p.general_covered]);
+    save[g + p.general_size - 2..g + p.general_size].copy_from_slice(&c.to_le_bytes());
+    if let (true, Some((s, size, covered))) = (storage_touched, p.storage) {
+        let c = crc16(&save[s..s + covered]);
+        save[s + size - 2..s + size].copy_from_slice(&c.to_le_bytes());
+    }
+    Ok(r)
+}
+
+#[cfg(test)]
+mod sid_tests {
+    use super::*;
+
+    fn mon(pid: u32, tid: u16, sid: u16, name: &[u8]) -> Vec<u8> {
+        let mut u = vec![0u8; 136];
+        u[0..4].copy_from_slice(&pid.to_le_bytes());
+        u[8..10].copy_from_slice(&35u16.to_le_bytes()); // Clefairy
+        u[0x0C..0x0E].copy_from_slice(&tid.to_le_bytes());
+        u[0x0E..0x10].copy_from_slice(&sid.to_le_bytes());
+        u[0x15] = CUTE_CHARM;
+        u[0x40] = 2; // female
+        u[0x68..0x68 + name.len()].copy_from_slice(name);
+        super::super::convert::pk4_encode(&u)
+    }
+
+    /// A Platinum save: the SID changes, the player's Pokémon follow it unless their
+    /// shininess would flip, and both checksums stay valid.
+    #[test]
+    fn platinum_secret_id() {
+        let mut save = vec![0u8; 0x80000];
+        let l = PLATINUM;
+        let name = [0x2Bu8, 0x01, 0xFF, 0xFF]; // one character, then the terminator
+        let t = l.general.0 + l.trainer;
+        save[t..t + 4].copy_from_slice(&name);
+        save[t + 0x10..t + 0x12].copy_from_slice(&12345u16.to_le_bytes());
+        save[t + 0x12..t + 0x14].copy_from_slice(&54321u16.to_le_bytes());
+        // Party: one female Cute Charm Clefairy.
+        save[l.party..l.party + 4].copy_from_slice(&1u32.to_le_bytes());
+        let lead = mon(0x1234_5678, 12345, 54321, &name);
+        save[l.party + 4..l.party + 4 + 136].copy_from_slice(&lead);
+        // Box 1: an ordinary one of ours, a shiny one of ours (PID chosen to be shiny with
+        // the old ID), and someone else's.
+        let s = l.storage.0 + 4;
+        let shiny_pid = ((12345u32 ^ 54321) << 16) | 0;
+        for (i, m) in [mon(0x0BAD_F00D, 12345, 54321, &name), mon(shiny_pid, 12345, 54321, &name), mon(0x0BAD_F00D, 1, 2, &name)].iter().enumerate() {
+            save[s + i * 136..s + (i + 1) * 136].copy_from_slice(m);
+        }
+        for (st, n) in [l.general, l.storage] {
+            let c = crc16(&save[st..st + n - 0x14]);
+            save[st + n - 0x10..st + n - 0x0C].copy_from_slice(&1u32.to_le_bytes());
+            save[st + n - 2..st + n].copy_from_slice(&c.to_le_bytes());
+        }
+        let lead = party_lead(&save, Some(b"CPU")).unwrap();
+        assert!(lead.cute_charm && lead.female == Some(true) && lead.national == 35);
+        let r = set_secret_id(&mut save, Some(b"CPU"), 12345 ^ 0x0008).unwrap();
+        assert_eq!(r, Reowned { moved: 2, kept: 1 });
+        let (_, tid, sid) = trainer_ids(&save, Some(b"CPU")).unwrap();
+        assert_eq!((tid, sid), (12345, 12345 ^ 8));
+        let (_, mons) = read_dppt(&save, b"CPU").unwrap();
+        assert_eq!(mons.len(), 4);
+        assert!(mons.iter().all(|m| m.problem.is_none()));
+        assert!(mons.iter().any(|m| m.shiny), "the shiny one stays shiny");
+    }
+}
