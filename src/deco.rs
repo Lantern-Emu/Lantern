@@ -845,6 +845,8 @@ thread_local! {
     static LAST_TITLE: RefCell<Option<(f32, f32, f32, f32)>> = const { RefCell::new(None) };
     static CHIPS_NOW: RefCell<Vec<(f32, f32, f32)>> = const { RefCell::new(Vec::new()) };
     static CHIPS_LAST: RefCell<Vec<(f32, f32, f32)>> = const { RefCell::new(Vec::new()) };
+    /// Every library card as last drawn: game index → (x, y, w, h, when).
+    static CARDS: RefCell<HashMap<usize, (f32, f32, f32, f32, f32)>> = RefCell::new(HashMap::new());
 }
 
 /// Garchomp's silhouette, made from the biggest picture of it the player has (a
@@ -923,6 +925,36 @@ fn silhouette(gfx: &mut Gfx, which: usize, cx: f32, bottom: f32, size: f32, ws: 
     })
 }
 
+/// The library tells where each game card is drawn, so Garchomp can ride one.
+pub fn card(i: usize, x: f32, y: f32, w: f32, h: f32) {
+    let t = now();
+    CARDS.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() > 400 {
+            c.retain(|_, v| t - v.4 < 1.0);
+        }
+        c.insert(i, (x, y, w, h, t));
+    });
+}
+
+/// The library card that's the selection, if the selection is a card.
+fn selected_card(t: f32) -> Option<usize> {
+    let (sx, sy, sw, sh, at) = LAST_SEL.with(|l| *l.borrow())?;
+    if t - at > 0.5 {
+        return None;
+    }
+    let (cx, cy) = (sx + sw / 2.0, sy + sh / 2.0);
+    CARDS.with(|c| {
+        c.borrow()
+            .iter()
+            .filter(|(_, v)| t - v.4 < 0.5)
+            .map(|(i, v)| (*i, ((v.0 + v.2 / 2.0 - cx).abs() + (v.1 + v.3 / 2.0 - cy).abs())))
+            .filter(|(_, d)| *d < 8.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    })
+}
+
 /// Somewhere Garchomp can perch.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Perch {
@@ -932,6 +964,8 @@ enum Perch {
     Sel,
     /// On button hint n (counted from the last drawn).
     Chip(usize),
+    /// On library card n (the game it landed on, even once it's no longer selected).
+    Card(usize),
     /// Off the left or right edge of the screen.
     Off(bool),
 }
@@ -948,6 +982,7 @@ fn perch_at(p: Perch, t: f32, lw: f32) -> Option<(f32, f32)> {
                 (x + w / 2.0, y + 2.0)
             })
         }),
+        Perch::Card(i) => CARDS.with(|c| c.borrow().get(&i).copied()).filter(|v| t - v.4 < 0.5).map(|(x, y, w, _, _)| (x + w / 2.0, y + 6.0)),
         Perch::Off(left) => Some((if left { -200.0 } else { lw + 200.0 }, 250.0)),
     }
 }
@@ -1065,7 +1100,10 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
                                 Doing::Flying { from, .. } => from,
                                 _ => at,
                             };
-                            ch.doing = Doing::Perched { on: to, since: t, landed: at, right: at.0 > from.0 };
+                            // Landing on the selected game: hold on to that card.
+                            let on = if to == Perch::Sel { selected_card(t).map(Perch::Card).unwrap_or(to) } else { to };
+                            let landed = perch_at(on, t, lw).unwrap_or(at);
+                            ch.doing = Doing::Perched { on, since: t, landed, right: at.0 > from.0 };
                         }
                         // Its perch went away mid-flight: on to the next.
                         None => {
@@ -1079,17 +1117,25 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
                 }
             }
             Doing::Perched { on, since, landed, .. } => {
-                match perch_at(on, t, lw) {
-                    // Its perch moved a lot (another game picked, another title): hop
-                    // straight to where it is now.
-                    Some(now_at) if (now_at.0 - landed.0).abs() + (now_at.1 - landed.1).abs() > 30.0 => {
-                        ch.plan.insert(0, on);
-                        launch(ch, landed, t, true);
-                    }
-                    // Gone (another screen), or time to move on.
-                    None => launch(ch, landed, t, true),
-                    Some(_) if t - since >= STAY => launch(ch, landed, t, true),
-                    Some(_) => {}
+                // Picking other games along the row doesn't move it: it rides its card.
+                // But if the card scrolls up or down a row, disappears, or nears the
+                // screen's edge, it hops to a button hint (they stay put); a selection
+                // that isn't a card (a list row) works the same way.
+                let here = perch_at(on, t, lw);
+                let shifted = match on {
+                    Perch::Card(_) | Perch::Sel => match here {
+                        Some(h) => (h.1 - landed.1).abs() > 30.0 || h.0 < 50.0 || h.0 > lw - 50.0 || (on == Perch::Sel && (h.0 - landed.0).abs() > 30.0),
+                        None => true,
+                    },
+                    _ => false,
+                };
+                if shifted {
+                    let chips = CHIPS_LAST.with(|c| c.borrow().len()).max(1);
+                    ch.plan.insert(0, Perch::Chip((rnd((t * 1000.0) as u32, 93) * chips as f32) as usize));
+                    let from = here.unwrap_or(landed);
+                    launch(ch, from, t, true);
+                } else if here.is_none() || t - since >= STAY {
+                    launch(ch, here.unwrap_or(landed), t, true);
                 }
             }
         }
@@ -1148,8 +1194,15 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
                 draw(gfx, 1, x, y + 12.0, 1.0, 1.0, deg, right);
             }
             Doing::Perched { on, since, landed, right } => {
-                // Rides along with small moves of its perch.
-                let (x, b) = perch_at(on, t, lw).unwrap_or(landed);
+                // Rides its card or hint. On the title it keeps its spot, stepping in
+                // only if a shorter title would leave it standing on nothing.
+                let (x, b) = match on {
+                    Perch::Title => {
+                        let end = LAST_TITLE.with(|l| *l.borrow()).map(|(x, _, w, _)| x + w - 12.0).unwrap_or(landed.0);
+                        (landed.0.min(end), landed.1)
+                    }
+                    _ => perch_at(on, t, lw).unwrap_or(landed),
+                };
                 let clock = t - since;
                 // Turns to face the next perch (squashing partway, never vanishing).
                 let next = ch.plan.iter().find_map(|p| perch_at(*p, t, lw)).or_else(|| perch_at(Perch::Off(ch.exit_left), t, lw));
