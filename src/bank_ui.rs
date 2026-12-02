@@ -11,6 +11,8 @@ fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
 }
 const WHITE: Color = Color::RGBA(255, 255, 255, 255);
 const ROW_H: f32 = 54.0;
+/// A tile in the tiles view (square, gap included).
+const TILE: f32 = 100.0;
 
 pub enum Action {
     None,
@@ -154,6 +156,8 @@ fn groups() -> Vec<Group> {
         g("Level", vec![("1–25", "lv:1"), ("26–50", "lv:26"), ("51–75", "lv:51"), ("76–100", "lv:76")]),
         Group { name: "Nature", items: NATURES.iter().map(|n| (n.to_string(), format!("nature:{}", n.to_lowercase()))).collect() },
         g("Other", vec![("Shiny only", "shiny"), ("Hide eggs", "no-eggs")]),
+        // Not a filter: how the Pokémon are laid out.
+        g("View", vec![("Tiles, like the Pokédex", "tiles")]),
     ]
 }
 
@@ -213,6 +217,16 @@ pub struct BankView {
     item_tex: std::collections::HashMap<(std::path::PathBuf, u32), Option<sdl2::render::Texture>>,
     /// The Pokédex screen, while it's open.
     pub dex: Option<Box<crate::dex_ui::DexView>>,
+    /// Saves being read again in the background while the Pokédex is open, and when
+    /// that last finished.
+    dex_scan: Option<std::sync::mpsc::Receiver<Vec<GameReport>>>,
+    dex_scan_at: std::time::Instant,
+    /// The Pokémon list's scroll bar (x, y, w, h, lines, lines visible) as last drawn,
+    /// and whether the mouse is dragging it.
+    list_bar: Option<(f32, f32, f32, f32, usize, usize)>,
+    pub dragging: bool,
+    /// Tiles per row in the tiles view (set when drawn).
+    tile_cols: usize,
 }
 
 /// Highest National Dex number (real Pokémon only).
@@ -220,7 +234,7 @@ pub const DEX_MAX: u16 = 1025;
 
 impl BankView {
     pub fn new(reports: Vec<GameReport>, lib: Library) -> Self {
-        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, query: String::new(), renaming: None, typing: false, sprite_tex: Default::default(), item_tex: Default::default(), dex: None };
+        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, query: String::new(), renaming: None, typing: false, sprite_tex: Default::default(), item_tex: Default::default(), dex: None, dex_scan: None, dex_scan_at: std::time::Instant::now(), list_bar: None, dragging: false, tile_cols: 1 };
         crate::sprites::warm(&v.lib, &v.reports);
         let saved = crate::settings::get().bank_closed;
         v.closed = (0..ORIGINS.len()).filter(|&o| saved.iter().any(|s| s == ORIGINS[o])).collect();
@@ -301,7 +315,17 @@ impl BankView {
     }
 
     fn filtering(&self) -> bool {
-        !self.filter.is_empty() || !self.query.is_empty()
+        self.filters_on() > 0 || !self.query.is_empty()
+    }
+
+    /// Filter words ticked (the View choice isn't one).
+    fn filters_on(&self) -> usize {
+        self.filter.iter().filter(|w| *w != "tiles").count()
+    }
+
+    /// The Pokémon shown as tiles instead of a list.
+    fn tiles(&self) -> bool {
+        self.filter.iter().any(|w| w == "tiles")
     }
 
     /// Opens the search box (F or /, LB on a controller, or a click on the search line).
@@ -380,7 +404,7 @@ impl BankView {
             .filter_map(|g| {
                 let t = self.ticked_labels(g);
                 match (t.is_empty(), g.name) {
-                    (true, _) => None,
+                    (true, _) | (_, "View") => None,
                     (false, "Other" | "Game type") => Some(t.join(", ")),
                     (false, n) => Some(format!("{n}: {}", t.join(", "))),
                 }
@@ -992,6 +1016,25 @@ impl BankView {
                 return Action::None;
             }
         }
+        if self.tiles() && self.right {
+            // Tiles: left / right along a row (left off its start goes back to the games),
+            // up / down a row at a time.
+            let cols = self.tile_cols.max(1);
+            if left && self.row % cols == 0 {
+                self.right = false;
+            } else if left {
+                self.row -= 1;
+            } else if right && self.row + 1 < n_rows {
+                self.row += 1;
+            } else if up && self.row >= cols {
+                self.row -= cols;
+            } else if down && self.row + cols < n_rows {
+                self.row += cols;
+            } else if down && self.row / cols + 1 < n_rows.div_ceil(cols) {
+                self.row = n_rows - 1;
+            }
+            return Action::None;
+        }
         if left {
             self.right = false;
         }
@@ -1039,6 +1082,9 @@ impl BankView {
         gfx.canvas.set_draw_color(th.bg);
         gfx.canvas.clear();
         gfx.grad_v(0.0, 0.0, lw, 420.0, th.accent, 70, 0);
+        if self.dex.is_some() {
+            self.dex_refresh();
+        }
         if let Some(d) = &mut self.dex {
             d.draw(gfx, dt, xbox);
             return;
@@ -1076,10 +1122,10 @@ impl BankView {
             if self.typing {
                 gfx.field = Some((m - 10.0, 134.0, w + 20.0, 34.0));
             }
-            if !self.filter.is_empty() {
+            if self.filters_on() > 0 {
                 let mut f = self.filter_text();
                 if f.chars().count() > 60 {
-                    f = format!("{} filters on", self.filter.len());
+                    f = format!("{} filters on", self.filters_on());
                 }
                 let fw = gfx.text(&format!("·  Filter: {f}"), 20.0, true, m + w + 16.0, 140.0, crate::settings::with_alpha(th.accent, 255), Align::Left);
                 gfx.hit(m + w + 6.0, 134.0, fw + 20.0, 34.0, Hit::Key(sdl2::keyboard::Keycode::V));
@@ -1088,7 +1134,7 @@ impl BankView {
             // The filter in use; a click opens the panel.
             let mut f = self.filter_text();
             if f.chars().count() > 80 {
-                f = format!("{} filters on", self.filter.len());
+                f = format!("{} filters on", self.filters_on());
             }
             let t = format!("Filter: {f}  ·  View to change");
             let w = gfx.text(&t, 20.0, true, m, 140.0, crate::settings::with_alpha(th.accent, 255), Align::Left);
@@ -1206,12 +1252,18 @@ impl BankView {
         self.list_x = lx;
         let list_w = (lw - lx - detail_w - 40.0 - m).max(420.0);
         let rows = self.rows();
-        let visible = ((1080.0 - top - 110.0) / ROW_H).floor() as usize;
+        let tiles = self.tiles();
+        // Lines: list rows, or rows of tiles.
+        let (line_h, cols) = if tiles { (TILE, ((list_w + 18.0) / TILE).floor().max(1.0) as usize) } else { (ROW_H, 1) };
+        self.tile_cols = cols;
+        let visible = ((1080.0 - top - 110.0) / line_h).floor() as usize;
         if self.row >= rows.len() {
             self.row = rows.len().saturating_sub(1);
         }
-        let target = (self.row as f32 - visible as f32 / 2.0 + 1.0).clamp(0.0, (rows.len().saturating_sub(visible)) as f32);
-        self.scroll += (target - self.scroll) * (1.0 - (-dt * 14.0).exp());
+        let lines = rows.len().div_ceil(cols);
+        let target = ((self.row / cols) as f32 - visible as f32 / 2.0 + 1.0).clamp(0.0, (lines.saturating_sub(visible)) as f32);
+        self.scroll = if self.dragging { target } else { self.scroll + (target - self.scroll) * (1.0 - (-dt * 14.0).exp()) };
+        self.list_bar = None;
 
         if rows.is_empty() {
             let any = if self.game == 0 { all > 0 } else { !self.reports[self.game - 1].mons.is_empty() };
@@ -1232,6 +1284,38 @@ impl BankView {
                     Kind::Unsupported => "Not supported",
                 };
                 gfx.text(&format!("{kind} · {}", r.engine), 20.0, false, lx, top + 44.0, rgba(255, 255, 255, 110), Align::Left);
+            }
+        } else if tiles {
+            let cw = (list_w + 18.0) / cols as f32;
+            gfx.canvas.set_clip_rect(Some(gfx.r(lx - 30.0, top - 10.0, list_w + 60.0, visible as f32 * TILE - 6.0)));
+            for (i, &(ri, mi)) in rows.iter().enumerate() {
+                let x = lx - 18.0 + (i % cols) as f32 * cw;
+                let y = top - 8.0 + ((i / cols) as f32 - self.scroll) * TILE;
+                if y < top - TILE - 8.0 || y > top + visible as f32 * TILE {
+                    continue;
+                }
+                let mon = self.reports[ri].mons[mi].clone();
+                let sel = self.right && i == self.row;
+                let (w, h) = (cw - 8.0, TILE - 8.0);
+                if y >= top - 9.0 && y + h <= top + visible as f32 * TILE {
+                    gfx.hit(x, y, w, h, Hit::Item(1, i));
+                }
+                crate::rounded_rect(gfx, x, y, w, h, 14.0, if sel { WHITE } else if i == self.row { lighten(th.panel, 40) } else { th.panel });
+                let dim = if sel { rgba(12, 14, 20, 170) } else { rgba(255, 255, 255, 150) };
+                gfx.text(&format!("Lv {}", mon.level), 12.0, true, x + 7.0, y + 4.0, dim, Align::Left);
+                if mon.shiny {
+                    gfx.text("✦", 14.0, true, x + w - 7.0, y + 3.0, if sel { rgba(170, 110, 0, 255) } else { rgba(250, 190, 40, 255) }, Align::Right);
+                }
+                let s = (w.min(h) - 22.0).max(32.0);
+                self.row_sprite(gfx, x + (w - s) / 2.0, y + 12.0, s, ri, mi);
+                if let Some(item) = &mon.item {
+                    draw_item(gfx, &mut self.item_tex, item, x + w - 26.0, y + h - 26.0, 22.0);
+                }
+            }
+            gfx.canvas.set_clip_rect(None);
+            if lines > visible {
+                scroll_bar(gfx, lx + list_w + 4.0, top, visible as f32 * TILE, self.scroll, lines, visible);
+                self.list_bar = Some((lx + list_w + 4.0, top, 4.0, visible as f32 * TILE, lines, visible));
             }
         } else {
             gfx.canvas.set_clip_rect(Some(gfx.r(lx - 30.0, top - 10.0, list_w + 60.0, visible as f32 * ROW_H + 10.0)));
@@ -1281,6 +1365,7 @@ impl BankView {
             gfx.canvas.set_clip_rect(None);
             if rows.len() > visible {
                 scroll_bar(gfx, lx + list_w + 4.0, top, visible as f32 * ROW_H, self.scroll, rows.len(), visible);
+                self.list_bar = Some((lx + list_w + 4.0, top, 4.0, visible as f32 * ROW_H, rows.len(), visible));
             }
         }
 
@@ -1638,6 +1723,72 @@ impl BankView {
         self.dex = Some(Box::new(crate::dex_ui::DexView::new(&self.reports, &self.lib, cur)));
     }
 
+    /// While the Pokédex is open: reads changed saves again every few seconds in the
+    /// background, and hands anything new to the Bank and the Pokédex.
+    fn dex_refresh(&mut self) {
+        if let Some(rx) = &self.dex_scan {
+            match rx.try_recv() {
+                Ok(reports) => {
+                    self.dex_scan = None;
+                    self.dex_scan_at = std::time::Instant::now();
+                    self.reports = reports;
+                    self.sort_games();
+                    crate::sprites::warm(&self.lib, &self.reports);
+                    self.row = self.row.min(self.rows().len().saturating_sub(1));
+                    if let Some(d) = &mut self.dex {
+                        d.set_saves(&self.reports);
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.dex_scan = None;
+                    self.dex_scan_at = std::time::Instant::now();
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        } else if self.dex_scan_at.elapsed().as_secs() >= 3 {
+            let lib = self.lib.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::bank::scan_with(&lib, false).0);
+            });
+            self.dex_scan = Some(rx);
+        }
+    }
+
+    /// A mouse press at logical (x, y): starts dragging the list's scroll bar when it's
+    /// on it (or just beside it). True when it was.
+    pub fn bar_press(&mut self, x: f32, y: f32) -> bool {
+        if self.dex.is_some() || self.menu.is_some() || self.confirm.is_some() || self.filter_sel.is_some() {
+            return false;
+        }
+        let Some((bx, by, bw, bh, ..)) = self.list_bar else { return false };
+        if x < bx - 12.0 || x > bx + bw + 14.0 || y < by - 6.0 || y > by + bh + 6.0 {
+            return false;
+        }
+        self.dragging = true;
+        self.bar_drag(y);
+        true
+    }
+
+    /// The mouse dragging the scroll bar is at logical y: the list follows it.
+    pub fn bar_drag(&mut self, y: f32) {
+        let Some((_, by, _, bh, lines, visible)) = self.list_bar else { return };
+        let n = self.rows().len();
+        if n == 0 {
+            return;
+        }
+        let cols = if self.tiles() { self.tile_cols.max(1) } else { 1 };
+        // The thumb's middle follows the pointer.
+        let thumb = (bh * visible as f32 / lines.max(1) as f32).max(30.0);
+        let frac = ((y - by - thumb / 2.0) / (bh - thumb).max(1.0)).clamp(0.0, 1.0);
+        let first = (frac * lines.saturating_sub(visible) as f32).round() as usize;
+        // The selection sits mid-screen (or at an end), so the view lands where dragged.
+        let line = if first == 0 { 0 } else if first + visible >= lines { lines - 1 } else { (first + visible / 2).saturating_sub(1) };
+        self.row = (line * cols + self.row % cols).min(n - 1);
+        self.right = true;
+        self.head = None;
+    }
+
     /// Leaves the Pokédex for the Bank, searching for this species.
     pub fn show_species(&mut self, name: String) {
         self.dex = None;
@@ -1648,6 +1799,10 @@ impl BankView {
         self.row = 0;
         self.scroll = 0.0;
     }
+}
+
+fn lighten(c: Color, by: u8) -> Color {
+    Color::RGBA(c.r.saturating_add(by), c.g.saturating_add(by), c.b.saturating_add(by), 255)
 }
 
 pub(crate) fn scroll_bar(gfx: &mut Gfx, x: f32, y: f32, h: f32, scroll: f32, total: usize, visible: usize) {

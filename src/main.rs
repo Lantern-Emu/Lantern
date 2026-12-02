@@ -2818,6 +2818,27 @@ fn run() -> Result<(), String> {
                         }
                     }
                 }
+                // The Bank's scroll bar can be dragged.
+                Event::MouseButtonDown { mouse_btn: MouseButton::Left, x, y, .. }
+                    if {
+                        let (px, py) = to_px(*x, *y, &app.gfx);
+                        let sc = app.gfx.scale();
+                        match &mut mode {
+                            Mode::Bank(v) => v.bar_press(px as f32 / sc, py as f32 / sc),
+                            _ => false,
+                        }
+                    } => {}
+                Event::MouseMotion { y, mousestate, .. } if mousestate.left() && matches!(&mode, Mode::Bank(v) if v.dragging) => {
+                    let (_, py) = to_px(0, *y, &app.gfx);
+                    if let Mode::Bank(v) = &mut mode {
+                        v.bar_drag(py as f32 / app.gfx.scale());
+                    }
+                }
+                Event::MouseButtonUp { mouse_btn: MouseButton::Left, .. } if matches!(&mode, Mode::Bank(v) if v.dragging) => {
+                    if let Mode::Bank(v) = &mut mode {
+                        v.dragging = false;
+                    }
+                }
                 Event::MouseButtonDown { mouse_btn: MouseButton::Right, .. } => extra.push(key(Keycode::Backspace, false)),
                 Event::MouseButtonDown { mouse_btn: MouseButton::Left, x, y, .. } => {
                     let (ww, wh) = app.gfx.canvas.window().size();

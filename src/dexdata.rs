@@ -130,25 +130,43 @@ fn stamp(files: &[PathBuf]) -> String {
     s
 }
 
-/// Reads (or loads from the cache) every game's Pokédex, in the background. Once.
+/// Title -> source stamp of every game already looked at, so only new or changed games
+/// are read again.
+fn seen() -> &'static Mutex<HashMap<String, String>> {
+    static S: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Reads (or loads from the cache) every game's Pokédex, in the background. Called
+/// again, it reads only games added or changed since, and drops removed ones.
 pub fn warm(lib: &Library) {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
     let games = lib.games.clone();
     std::thread::spawn(move || {
+        // Games no longer in the library go.
+        {
+            let titles: Vec<&str> = games.iter().map(|g| g.title.as_str()).collect();
+            store().lock().unwrap().retain(|d| titles.contains(&d.title.as_str()));
+            seen().lock().unwrap().retain(|t, _| titles.contains(&t.as_str()));
+        }
         for g in &games {
             let files = source_files(g);
             if files.is_empty() {
                 continue;
             }
             let st = stamp(&files);
+            if seen().lock().unwrap().get(&g.title) == Some(&st) {
+                continue;
+            }
+            DONE.store(false, Ordering::SeqCst);
             let cached = std::fs::read(cache_path(&g.title)).ok().and_then(|b| serde_json::from_slice::<Cached>(&b).ok()).filter(|c| c.stamp == st);
             let mut dex = match cached {
                 Some(c) => c.dex,
                 None => {
                     let d = read_game(g, &files).unwrap_or_default();
-                    if let Ok(b) = serde_json::to_vec(&Cached { stamp: st, dex: d.clone() }) {
+                    if let Ok(b) = serde_json::to_vec(&Cached { stamp: st.clone(), dex: d.clone() }) {
                         let p = cache_path(&g.title);
                         let _ = std::fs::create_dir_all(p.parent().unwrap());
                         let _ = crate::config::write_atomic(&p, &b);
@@ -164,11 +182,19 @@ pub fn warm(lib: &Library) {
                 dex.species.retain(|&k, _| k < FAKEMON);
             }
             dex.species.retain(|_, s| !["egg", "badegg", "missingno"].contains(&ident(&s.name).as_str()));
-            if !dex.species.is_empty() {
-                store().lock().unwrap().push(Arc::new(dex));
+            {
+                let mut store = store().lock().unwrap();
+                store.retain(|d| d.title != g.title);
+                if !dex.species.is_empty() {
+                    store.push(Arc::new(dex));
+                }
+                // Library order.
+                store.sort_by_key(|d| games.iter().position(|x| x.title == d.title).unwrap_or(usize::MAX));
             }
+            seen().lock().unwrap().insert(g.title.clone(), st);
         }
         DONE.store(true, Ordering::SeqCst);
+        RUNNING.store(false, Ordering::SeqCst);
     });
 }
 
