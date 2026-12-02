@@ -1396,7 +1396,7 @@ impl BankView {
                 Some(FLine::Clear) => "Clear",
                 _ => "Tick / untick",
             };
-            crate::hints(gfx, &[("A", a), ("Start", "Done"), ("B", "Done")], xbox);
+            crate::hints(gfx, &[("A", a), ("B", "Done")], xbox);
         } else if self.confirm.is_some() {
             crate::hints(gfx, &[("A", "Confirm"), ("B", "Cancel")], xbox);
         } else if self.menu.is_some() {

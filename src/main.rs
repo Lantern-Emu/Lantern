@@ -977,7 +977,12 @@ impl Session {
         y += tsize + 14.0;
         if full {
             if let Some(i) = shown {
-                gfx.text(&format!("{} of {}  ·  ◀ ▶ other places", i + 1, locs.len()), 18.0, false, x0, y, dim, Align::Left);
+                let mut cx = x0 + gfx.text(&format!("{} of {}", i + 1, locs.len()), 18.0, false, x0, y, dim, Align::Left) + 18.0;
+                cx += button_chip(gfx, "◀", "", cx, y - 3.0, 16.0, self.xbox, Some(Hit::Key(Keycode::Left))) + 8.0;
+                cx += button_chip(gfx, "▶", "Other places", cx, y - 3.0, 16.0, self.xbox, Some(Hit::Key(Keycode::Right))) + 24.0;
+                if self.guide.location.is_some() {
+                    button_chip(gfx, "Y", "Where I am", cx, y - 3.0, 16.0, self.xbox, None);
+                }
                 y += 34.0;
             }
         }
@@ -1085,13 +1090,7 @@ impl Session {
             gfx.text(&format!("{hidden} more ▼{}", if full { "" } else { "  (Pause → Route guide)" }), 16.0, false, x0, bottom + 2.0, dim, Align::Left);
         }
         if full {
-            let mut h: Vec<(&str, &str)> = vec![("◀▶", "Place"), ("▲▼", "Scroll")];
-            if self.guide.location.is_some() {
-                h.push(("Y", "Where I am"));
-            }
-            h.push(("A", "Show beside game"));
-            h.push(("B", "Back"));
-            hints(gfx, &h, self.xbox);
+            hints(gfx, &[("A", "Show beside game"), ("B", "Back")], self.xbox);
         } else {
             gfx.text("H / R3 hides", 14.0, false, x0 + iw, 1052.0, rgba(255, 255, 255, 90), Align::Right);
         }

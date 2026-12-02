@@ -5,6 +5,7 @@ use crate::config::Game;
 use crate::gfx::{Align, Gfx, Hit};
 use crate::routes::{self, Location};
 use crate::settings::{self, with_alpha};
+use sdl2::keyboard::Keycode;
 use sdl2::pixels::Color;
 use std::sync::mpsc::{channel, Receiver};
 
@@ -107,8 +108,13 @@ impl RouteView {
         let m = 100.0;
         gfx.text("ROUTE GUIDE", 20.0, true, m, 50.0, with_alpha(WHITE, 170), Align::Left);
         gfx.text(&self.title, 40.0, true, m, 84.0, WHITE, Align::Left);
-        let sub = if self.locs.is_empty() { String::new() } else { format!("{} places with wild Pokémon · ▶ to scroll a long list", self.locs.len()) };
-        gfx.text(&sub, 20.0, false, m, 140.0, with_alpha(WHITE, 160), Align::Left);
+        let sub = if self.locs.is_empty() { String::new() } else { format!("{} places with wild Pokémon", self.locs.len()) };
+        let sw = gfx.text(&sub, 20.0, false, m, 140.0, with_alpha(WHITE, 160), Align::Left);
+        if !self.locs.is_empty() {
+            // ◀ / ▶ moves between the places and their list.
+            let (b, l, k) = if self.right { ("◀", "Places", Keycode::Left) } else { ("▶", "Scroll the list", Keycode::Right) };
+            crate::button_chip(gfx, b, l, m + sw + 24.0, 137.0, 18.0, xbox, Some(Hit::Key(k)));
+        }
         let top = 210.0;
         if self.locs.is_empty() {
             let msg = match (&self.err, self.rx.is_some()) {
@@ -213,10 +219,6 @@ impl RouteView {
         if hidden > 0 {
             gfx.text(&format!("{hidden} more ▼"), 17.0, false, x0, bottom + 4.0, dim, Align::Left);
         }
-        if self.right {
-            crate::hints(gfx, &[("▲▼", "Scroll"), ("◀", "Places"), ("B", "Back")], xbox);
-        } else {
-            crate::hints(gfx, &[("▲▼", "Place"), ("▶", "Scroll list"), ("B", "Back")], xbox);
-        }
+        crate::hints(gfx, &[("B", "Back")], xbox);
     }
 }

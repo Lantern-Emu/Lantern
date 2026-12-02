@@ -394,7 +394,7 @@ impl SettingsView {
         gfx.text(if self.guide.is_some() { "Guide" } else { "Lantern" }, 40.0, true, m, 84.0, WHITE, Align::Left);
         if let Some(scroll) = self.guide {
             self.draw_guide(gfx, m, scroll, lw, xbox);
-            crate::hints(gfx, &[("▲▼", "Scroll"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("B", "Back")], xbox);
             return;
         }
         gfx.text("Everything here works offline.", 20.0, false, m, 140.0, with_alpha(WHITE, 160), Align::Left);
