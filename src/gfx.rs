@@ -168,6 +168,7 @@ impl Gfx {
     }
 
     pub fn fill(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color) {
+        let c = crate::settings::adapt(c);
         let r = self.r(x, y, w, h);
         self.canvas.set_blend_mode(BlendMode::Blend);
         self.canvas.set_draw_color(c);
@@ -176,6 +177,7 @@ impl Gfx {
 
     /// Vertical gradient: alpha a0 at the top to a1 at the bottom.
     pub fn grad_v(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color, a0: u8, a1: u8) {
+        let c = crate::settings::adapt(c);
         let r = self.r(x, y, w, h);
         let (lo, hi, flip) = if a0 <= a1 { (a0, a1, false) } else { (a1, a0, true) };
         let src = Rect::new(0, lo as i32, 1, (hi - lo).max(1) as u32);
@@ -186,6 +188,7 @@ impl Gfx {
 
     /// Horizontal gradient: alpha a0 at the left to a1 at the right.
     pub fn grad_h(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color, a0: u8, a1: u8) {
+        let c = crate::settings::adapt(c);
         let r = self.r(x, y, w, h);
         let (lo, hi, flip) = if a0 <= a1 { (a0, a1, false) } else { (a1, a0, true) };
         let src = Rect::new(lo as i32, 0, (hi - lo).max(1) as u32, 1);
@@ -204,6 +207,7 @@ impl Gfx {
     /// the same whole-pixel edges, so a translucent colour is blended exactly once
     /// everywhere and no seams show.
     pub fn rounded(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32, c: Color) {
+        let c = crate::settings::adapt(c);
         let s = self.s;
         let (x0, y0) = ((x * s).round() as i32, (y * s).round() as i32);
         let (x1, y1) = (((x + w) * s).round() as i32, ((y + h) * s).round() as i32);
@@ -366,6 +370,7 @@ impl Gfx {
 
     /// Draws text with its top edge at y. Returns the drawn width.
     pub fn text(&mut self, s: &str, px: f32, bold: bool, x: f32, y: f32, c: Color, align: Align) -> f32 {
+        let c = crate::settings::adapt(c);
         let sc = self.s;
         let Some(t) = self.text_tex(s, px, bold) else { return 0.0 };
         let q = t.query();

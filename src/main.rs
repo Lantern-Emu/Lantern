@@ -2,6 +2,8 @@ mod add_ui;
 mod addgame;
 mod art;
 mod balls;
+mod deco;
+mod icons;
 mod sprites;
 mod auto;
 mod bank;
@@ -1359,9 +1361,16 @@ pub fn button_chip(gfx: &mut Gfx, btn: &str, label: &str, x: f32, y: f32, size: 
     let (bw, _) = gfx.measure(&shown, size * 0.8, true);
     let ph = size * 1.5;
     let pw = (bw + size * 0.8).max(ph);
-    gfx.pill(x, y, pw, ph, fill);
-    gfx.text_centered(&shown, size * 0.8 * glyph_scale(&shown), true, x + pw / 2.0, y + ph / 2.0, ink);
-    let lw = if label.is_empty() {
+    if !deco::chip(gfx, x, y, pw, ph, fill) {
+        gfx.pill(x, y, pw, ph, fill);
+    }
+    gfx.text_centered(&shown, size * 0.8 * glyph_scale(&shown), true, x + pw / 2.0, y + ph / 2.0 + deco::chip_bob(x), ink);
+    let lw = if let Some(icon) = icons::for_label(&label) {
+        // The picture in place of the words (Settings → Menu buttons).
+        let isz = size * ICON_SCALE;
+        icons::draw(gfx, icon, x + pw + size * 0.3, y + ph / 2.0 - isz / 2.0, isz);
+        size * 0.3 + isz
+    } else if label.is_empty() {
         0.0
     } else {
         // A soft shadow keeps the label readable over artwork.
@@ -1381,8 +1390,17 @@ pub fn button_chip_width(gfx: &mut Gfx, btn: &str, label: &str, size: f32, xbox:
     let (bw, _) = gfx.measure(&chip_face(btn, xbox).0, size * 0.8, true);
     let pw = (bw + size * 0.8).max(size * 1.5);
     let label = title_case(label);
-    pw + if label.is_empty() { 0.0 } else { gfx.measure(&label, size, false).0 + size * 0.5 }
+    pw + if icons::for_label(&label).is_some() {
+        size * (0.3 + ICON_SCALE)
+    } else if label.is_empty() {
+        0.0
+    } else {
+        gfx.measure(&label, size, false).0 + size * 0.5
+    }
 }
+
+/// A button picture's size, against the chip's text size.
+const ICON_SCALE: f32 = 2.3;
 
 /// Button chips in a row ending at `right` (logical x), right to left. Returns the x the
 /// row starts at.
@@ -1410,12 +1428,14 @@ fn hints(gfx: &mut Gfx, items: &[(&str, &str)], xbox: bool) {
         x -= w + 14.0;
         let (bw, _) = gfx.measure(btn, 18.0, true);
         let pw = (bw + 20.0).max(36.0);
-        gfx.pill(x - pw, y - 1.0, pw, 36.0, fill);
+        if !deco::chip(gfx, x - pw, y - 1.0, pw, 36.0, fill) {
+            gfx.pill(x - pw, y - 1.0, pw, 36.0, fill);
+        }
         if let Some(k) = hint_key(orig) {
             let (lw2, _) = gfx.measure(label, 24.0, false);
             gfx.hit(x - pw - 6.0, y - 8.0, pw + lw2 + 26.0, 50.0, Hit::Key(k));
         }
-        gfx.text_centered(btn, 18.0 * glyph_scale(btn), true, x - pw / 2.0, y + 17.0, ink);
+        gfx.text_centered(btn, 18.0 * glyph_scale(btn), true, x - pw / 2.0, y + 17.0 + deco::chip_bob(x - pw), ink);
         x -= pw + 40.0;
     }
 }
@@ -1697,6 +1717,11 @@ impl App {
         gfx.grad_h(0.0, 0.0, lw * 0.7, 1080.0, settings::theme().shade, 225, 0);
         gfx.grad_v(0.0, 300.0, lw, 300.0, settings::theme().shade, 0, 235);
         gfx.fill(0.0, 590.0, lw, 490.0, settings::with_alpha(settings::theme().shade, 235));
+        if settings::light().is_some() {
+            // Light palettes: wash the top too, so the clock reads over dark artwork.
+            gfx.grad_v(0.0, 0.0, lw, 260.0, settings::theme().shade, 215, 0);
+        }
+        deco::ambient(gfx);
 
         // Top bar.
         gfx.text("L A N T E R N", 20.0, true, MARGIN, 58.0, rgba(255, 255, 255, 170), Align::Left);
@@ -1740,16 +1765,21 @@ impl App {
         let slide = (1.0 - self.fade) * 24.0;
         let ta = (self.fade * 255.0) as u8;
         let bottom = 338.0;
-        if let Some(logo) = &mut self.arts[self.sel].logo {
+        let title_w = if let Some(logo) = &mut self.arts[self.sel].logo {
             gfx.image_fit(logo, MARGIN + slide, 110.0, 560.0, 200.0, ta);
+            560.0
         } else {
             let lines = wrap(gfx, &g.title, 64.0, 1000.0);
             let lh = 76.0;
             let top = 316.0 - lines.len() as f32 * lh;
+            let mut tw: f32 = 0.0;
             for (i, l) in lines.iter().enumerate() {
-                gfx.text(l, 64.0, true, MARGIN + slide, top + i as f32 * lh, rgba(255, 255, 255, ta), Align::Left);
+                tw = tw.max(gfx.text(l, 64.0, true, MARGIN + slide, top + i as f32 * lh, rgba(255, 255, 255, ta), Align::Left));
             }
-        }
+            tw
+        };
+        // The theme's flourish under the title (it regrows when the game changes).
+        deco::underline(gfx, MARGIN + slide, 326.0, title_w);
         let label = system_label(&g.system);
         let (bw, _) = gfx.measure(label, 17.0, true);
         let ac = accent(&g.system);
@@ -1826,6 +1856,9 @@ impl App {
                     Some(t) => {
                         t.set_alpha_mod(a);
                         let _ = gfx.canvas.copy(t, None, gfx.r(cx, cy, w, h));
+                        if i == self.sel && focus {
+                            deco::selection(gfx, cx, cy, w, h, 12.0);
+                        }
                         if let Some(ink) = ball_ink {
                             // The title on the ball's lower half, under the button.
                             let lines = wrap(gfx, &game.title, 22.0 * z, w - 28.0);
@@ -1837,6 +1870,9 @@ impl App {
                         }
                     }
                     None => {
+                        if i == self.sel && focus {
+                            deco::selection(gfx, cx, cy, w, h, 12.0);
+                        }
                         let c = accent(&game.system);
                         rounded_rect(gfx, cx, cy, w, h, 12.0, rgba(c.r / 2, c.g / 2, c.b / 2, a));
                         gfx.grad_v(cx, cy, w, h, rgba(c.r, c.g, c.b, a), 255, 40);

@@ -38,6 +38,32 @@ pub struct Settings {
     /// How button-hint chips look: "color", "mono", "dark" or "black".
     #[serde(default = "d_chips")]
     pub chip_style: String,
+    /// The theme drawn over the palette (deco.rs): "classic", "grass", "fire"…
+    #[serde(default = "d_style")]
+    pub style: String,
+    /// The Poké Bank and Pokédex buttons as pictures (a box, a Pokédex) drawn for the
+    /// theme and palette, instead of words.
+    #[serde(default = "d_true")]
+    pub menu_pictures: bool,
+    /// A custom theme's parts (deco.rs), used when `style` is "custom": what grows
+    /// round the selection, under the title, the chip shape, the background, how much
+    /// of it, and how fast it moves.
+    #[serde(default)]
+    pub fx_select: String,
+    #[serde(default)]
+    pub fx_title: String,
+    #[serde(default)]
+    pub fx_chip: String,
+    #[serde(default)]
+    pub fx_back: String,
+    #[serde(default)]
+    pub fx_amount: String,
+    #[serde(default)]
+    pub fx_motion: String,
+}
+
+fn d_style() -> String {
+    "classic".into()
 }
 
 /// Button-chip looks: (setting value, name shown in Settings).
@@ -64,7 +90,7 @@ fn d_ff() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), dex_include: Vec::new(), dex_exclude: Vec::new(), backups_kept: d_backups(), chip_style: d_chips() }
+        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), dex_include: Vec::new(), dex_exclude: Vec::new(), backups_kept: d_backups(), chip_style: d_chips(), style: d_style(), menu_pictures: true, fx_select: String::new(), fx_title: String::new(), fx_chip: String::new(), fx_back: String::new(), fx_amount: String::new(), fx_motion: String::new() }
     }
 }
 
@@ -91,6 +117,7 @@ pub fn save(s: &Settings) {
     if let Ok(mut g) = CURRENT.write() {
         *g = Some(s.clone());
     }
+    LIGHT_DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub const FF_SPEEDS: [u32; 5] = [2, 3, 4, 8, 0];
@@ -110,22 +137,66 @@ pub struct Theme {
     pub accent: Color,
     /// Panels (menus, detail cards).
     pub panel: Color,
+    /// A light palette: Lantern's white text and greys are drawn inverted, in `ink`.
+    pub light: bool,
+    /// Text colour on a light palette.
+    pub ink: Color,
 }
 
-pub const THEMES: [Theme; 7] = [
-    Theme { name: "Midnight", bg: Color::RGB(9, 11, 16), shade: Color::RGB(6, 8, 12), accent: Color::RGB(70, 120, 255), panel: Color::RGB(28, 31, 41) },
-    Theme { name: "Ember", bg: Color::RGB(16, 9, 9), shade: Color::RGB(12, 6, 6), accent: Color::RGB(235, 90, 60), panel: Color::RGB(40, 26, 26) },
-    Theme { name: "Ocean", bg: Color::RGB(6, 13, 18), shade: Color::RGB(4, 9, 13), accent: Color::RGB(40, 180, 210), panel: Color::RGB(20, 34, 42) },
-    Theme { name: "Forest", bg: Color::RGB(8, 14, 10), shade: Color::RGB(5, 10, 7), accent: Color::RGB(80, 200, 120), panel: Color::RGB(22, 36, 27) },
-    Theme { name: "Grape", bg: Color::RGB(13, 9, 20), shade: Color::RGB(9, 6, 15), accent: Color::RGB(165, 105, 245), panel: Color::RGB(32, 25, 46) },
-    // An old handheld's green screen.
-    Theme { name: "Retro", bg: Color::RGB(15, 30, 15), shade: Color::RGB(9, 20, 9), accent: Color::RGB(155, 188, 15), panel: Color::RGB(38, 62, 30) },
-    Theme { name: "Graphite", bg: Color::RGB(14, 14, 15), shade: Color::RGB(9, 9, 10), accent: Color::RGB(200, 200, 205), panel: Color::RGB(34, 34, 37) },
+const NO_INK: Color = Color::RGB(255, 255, 255);
+
+pub const PALETTES: [Theme; 11] = [
+    Theme { name: "Midnight", bg: Color::RGB(9, 11, 16), shade: Color::RGB(6, 8, 12), accent: Color::RGB(70, 120, 255), panel: Color::RGB(28, 31, 41), light: false, ink: NO_INK },
+    Theme { name: "Ember", bg: Color::RGB(16, 9, 9), shade: Color::RGB(12, 6, 6), accent: Color::RGB(235, 90, 60), panel: Color::RGB(40, 26, 26), light: false, ink: NO_INK },
+    Theme { name: "Ocean", bg: Color::RGB(6, 13, 18), shade: Color::RGB(4, 9, 13), accent: Color::RGB(40, 180, 210), panel: Color::RGB(20, 34, 42), light: false, ink: NO_INK },
+    Theme { name: "Forest", bg: Color::RGB(8, 14, 10), shade: Color::RGB(5, 10, 7), accent: Color::RGB(80, 200, 120), panel: Color::RGB(22, 36, 27), light: false, ink: NO_INK },
+    Theme { name: "Grape", bg: Color::RGB(13, 9, 20), shade: Color::RGB(9, 6, 15), accent: Color::RGB(165, 105, 245), panel: Color::RGB(32, 25, 46), light: false, ink: NO_INK },
+    // A white console with classic red, yellow, green and blue buttons.
+    Theme { name: "Retro", bg: Color::RGB(244, 243, 239), shade: Color::RGB(232, 231, 226), accent: Color::RGB(226, 52, 48), panel: Color::RGB(226, 225, 219), light: true, ink: Color::RGB(34, 36, 44) },
+    Theme { name: "Volt", bg: Color::RGB(16, 15, 8), shade: Color::RGB(11, 10, 5), accent: Color::RGB(250, 210, 40), panel: Color::RGB(40, 38, 22), light: false, ink: NO_INK },
+    Theme { name: "Glacier", bg: Color::RGB(10, 16, 24), shade: Color::RGB(6, 11, 17), accent: Color::RGB(150, 215, 245), panel: Color::RGB(28, 40, 54), light: false, ink: NO_INK },
+    // Pale pink and candy colours (the Fairy theme's).
+    Theme { name: "Blossom", bg: Color::RGB(255, 240, 245), shade: Color::RGB(252, 228, 238), accent: Color::RGB(244, 114, 168), panel: Color::RGB(250, 218, 232), light: true, ink: Color::RGB(104, 46, 82) },
+    // Brushed steel: cool blue-greys (the Steel theme's).
+    Theme { name: "Steel", bg: Color::RGB(15, 17, 21), shade: Color::RGB(10, 11, 14), accent: Color::RGB(150, 172, 196), panel: Color::RGB(38, 42, 50), light: false, ink: NO_INK },
+    Theme { name: "Graphite", bg: Color::RGB(14, 14, 15), shade: Color::RGB(9, 9, 10), accent: Color::RGB(200, 200, 205), panel: Color::RGB(34, 34, 37), light: false, ink: NO_INK },
 ];
 
 pub fn theme() -> Theme {
     let name = get().theme;
-    THEMES.iter().copied().find(|t| t.name == name).unwrap_or(THEMES[0])
+    PALETTES.iter().copied().find(|t| t.name == name).unwrap_or(PALETTES[0])
+}
+
+/// The palette when it's a light one (None on a dark one). Cached, since every bit
+/// of text and every fill asks.
+pub fn light() -> Option<Theme> {
+    use std::cell::Cell;
+    thread_local!(static CACHE: Cell<Option<Option<Theme>>> = const { Cell::new(None) });
+    let dirty = LIGHT_DIRTY.swap(false, std::sync::atomic::Ordering::Relaxed);
+    CACHE.with(|c| {
+        if dirty || c.get().is_none() {
+            let t = theme();
+            c.set(Some(t.light.then_some(t)));
+        }
+        c.get().flatten()
+    })
+}
+
+static LIGHT_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// On a light palette, Lantern's greys (white text, black shades) turn around: white
+/// becomes the palette's ink, black becomes white. Coloured things stay as they are.
+pub fn adapt(c: Color) -> Color {
+    let Some(t) = light() else { return c };
+    let (hi, lo) = (c.r.max(c.g).max(c.b), c.r.min(c.g).min(c.b));
+    let own = [t.bg, t.shade, t.panel, t.accent].iter().any(|p| (p.r, p.g, p.b) == (c.r, c.g, c.b));
+    if hi - lo > 14 || own {
+        return c;
+    }
+    let ink = t.ink;
+    let v = hi as f32 / 255.0;
+    let mix = |i: u8| (255.0 + (i as f32 - 255.0) * v).round() as u8;
+    Color::RGBA(mix(ink.r), mix(ink.g), mix(ink.b), c.a)
 }
 
 pub fn with_alpha(c: Color, a: u8) -> Color {

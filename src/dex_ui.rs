@@ -952,6 +952,9 @@ impl DexView {
                 if !self.sprite(gfx, k, shiny, !have, x + (cw - 8.0 - s) / 2.0, y + (ch - 8.0 - s) / 2.0 + 4.0, s, 255) {
                     gfx.text("?", 28.0, true, x + (cw - 8.0) / 2.0, y + (ch - 8.0) / 2.0 - 16.0, rgba(255, 255, 255, if sel { 0 } else { 60 }), Align::Center);
                 }
+                if sel {
+                    crate::deco::selection(gfx, x, y, cw - 8.0, ch - 8.0, 14.0);
+                }
             }
             // Page n of N, with a dot per page (a few around this one when there are many).
             if pages > 1 {
