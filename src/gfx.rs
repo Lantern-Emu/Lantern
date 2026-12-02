@@ -300,7 +300,11 @@ impl Gfx {
         let key = (s.to_string(), size, bold);
         if !self.text.contains_key(&key) {
             if self.text.len() > 600 {
+                // The ink boxes go with their textures: a label whose texture stayed
+                // while its ink box went would never be drawn by text_centered again
+                // (the hint buttons' letters went missing that way).
                 self.text.clear();
+                self.ink.clear();
             }
             // Characters neither bundled font has (Japanese, Korean): load the
             // system's CJK font the first time one turns up.
@@ -375,9 +379,6 @@ impl Gfx {
                 }
             }
             let t = texture_from_rgba(&self.tc, &img)?;
-            if self.ink.len() > 2000 {
-                self.ink.clear();
-            }
             // Centre on the part above the baseline, so descenders (p, g) don't lift a word.
             let base = layout.lines().and_then(|l| l.first().map(|l| l.baseline_y.ceil() as u32));
             if let Some(b) = base {
@@ -412,7 +413,9 @@ impl Gfx {
         }
         let size = (px * sc).round().max(4.0) as u32;
         let key = (s.to_string(), size, bold);
-        let Some(&(x0, y0, x1, y1)) = self.ink.get(&key) else { return };
+        // No ink box (shouldn't happen): centre the whole text box rather than skip it.
+        let whole = self.text.get(&key).map(|t| t.query()).map(|q| (0, 0, q.width, q.height));
+        let Some((x0, y0, x1, y1)) = self.ink.get(&key).copied().or(whole) else { return };
         let x = cx - (x0 + x1) as f32 / 2.0 / sc;
         let y = cy - (y0 + y1) as f32 / 2.0 / sc;
         self.text(s, px, bold, x, y, c, Align::Left);
