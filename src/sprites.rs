@@ -1026,21 +1026,44 @@ fn essentials_sprite(dir: &Path, w: &Want) -> Option<RgbaImage> {
     Some(first_frame(img))
 }
 
-/// Animated sprites are strips of square frames; keep the first.
-fn first_frame(img: RgbaImage) -> RgbaImage {
+/// Animated sprites are strips of (nearly) square frames; keep the first. A strip isn't
+/// always an exact multiple of its height (Axon's 1227×76 is 16 frames of ~76.7), so
+/// any strip whose length is within a pixel per frame of a whole number of squares
+/// counts.
+pub(crate) fn first_frame(img: RgbaImage) -> RgbaImage {
     let (w, h) = img.dimensions();
-    if w > h && w % h == 0 {
-        image::imageops::crop_imm(&img, 0, 0, h, h).to_image()
-    } else if h > w && h % w == 0 {
-        image::imageops::crop_imm(&img, 0, 0, w, w).to_image()
+    let (long, short) = (w.max(h), w.min(h));
+    if short == 0 {
+        return img;
+    }
+    let frames = (long as f32 / short as f32).round() as u32;
+    if frames < 2 || long.abs_diff(frames * short) > frames {
+        return img;
+    }
+    let side = long / frames;
+    if w > h {
+        image::imageops::crop_imm(&img, 0, 0, side, h).to_image()
     } else {
-        img
+        image::imageops::crop_imm(&img, 0, 0, w, side).to_image()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_frame_of_uneven_strips() {
+        let dims = |w, h| first_frame(RgbaImage::new(w, h)).dimensions();
+        assert_eq!(dims(1227, 76), (76, 76));
+        assert_eq!(dims(4498, 90), (89, 90));
+        assert_eq!(dims(192, 64), (64, 64));
+        assert_eq!(dims(64, 128), (64, 64));
+        // Not strips: left alone.
+        assert_eq!(dims(96, 96), (96, 96));
+        assert_eq!(dims(100, 70), (100, 70));
+        assert_eq!(dims(300, 100 + 40), (300, 140));
+    }
 
     #[test]
     fn lz11_literal_and_short_copy() {

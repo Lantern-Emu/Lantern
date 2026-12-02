@@ -64,7 +64,8 @@ pub(crate) const TYPE_COLORS: [(u8, u8, u8); 18] = [
 /// pictures (a fan game's own Pokémon) are brought to the same canvas height. Enlarged
 /// without smoothing first, so the pixels stay crisp; `grey` dims it to a silhouette.
 pub(crate) fn sprite_texture(gfx: &Gfx, path: &std::path::Path, size: f32, grey: bool) -> Option<(crate::gfx::Tex, f32, f32)> {
-    let img = image::open(path).ok()?.to_rgba8();
+    // Sprites cached before strips were cut to their first frame are cut here.
+    let img = crate::sprites::first_frame(image::open(path).ok()?.to_rgba8());
     let (w, h) = img.dimensions();
     // The canvas is drawn wider than the box: icons have wide margins all round.
     let f = size * 1.6 / 68.0 * 56.0 / h.max(1) as f32;
