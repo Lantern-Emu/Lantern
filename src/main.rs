@@ -34,6 +34,7 @@ mod saves_ui;
 mod settings;
 mod settings_ui;
 mod firstrun;
+mod lanternfolder;
 mod sysfiles;
 mod update;
 
@@ -1497,6 +1498,8 @@ struct App {
     toast: Option<(String, Instant)>,
     /// A longer message that stays on screen until dismissed (A / B / Esc).
     notice: Option<String>,
+    /// Asking an older install whether to move its files into ~/Games/Lantern.
+    folder_ask: bool,
     quit_confirm: bool,
     /// Artwork changed while playing; reload when back in the library.
     art_dirty: bool,
@@ -1677,6 +1680,33 @@ impl App {
             self.gfx.text(l, 22.0, false, x + 40.0, y + 40.0 + i as f32 * 32.0, rgba(255, 255, 255, 225), Align::Left);
         }
         self.gfx.text("Press A to close", 20.0, true, x + w - 40.0, y + h - 56.0, settings::with_alpha(settings::theme().accent, 255), Align::Right);
+    }
+
+    /// The one-time question for older installs: move into ~/Games/Lantern or keep as is.
+    fn draw_folder_ask(&mut self) {
+        if !self.folder_ask {
+            return;
+        }
+        let msg = "Keep Lantern's files in their own folder?\n\n\
+            This version keeps everything Lantern uses (ROMs, fan games, patches, gifts, its game art, console files and imports) together in ~/Games/Lantern, apart from your other games. Yours are still loose in ~/Games.\n\n\
+            Moving renames the folders (nothing is copied or deleted), updates your library and Steam shortcuts to match, and backs up library.toml first. Saves, play time and settings aren't touched.\n\n\
+            Keep them as they are and Lantern carries on exactly as before. You can move them any time from Settings → Lantern folder.";
+        let lw = self.gfx.lw();
+        self.gfx.fill(0.0, 0.0, lw, 1080.0, rgba(0, 0, 0, 170));
+        let w = 1100.0f32.min(lw - 160.0);
+        let lines: Vec<String> = msg
+            .split('\n')
+            .flat_map(|p| if p.is_empty() { vec![String::new()] } else { wrap(&mut self.gfx, p, 22.0, w - 80.0) })
+            .collect();
+        let h = lines.len() as f32 * 32.0 + 80.0;
+        let (x, y) = ((lw - w) / 2.0, (1080.0 - h) / 2.0);
+        rounded_rect(&mut self.gfx, x, y, w, h, 22.0, settings::with_alpha(settings::theme().panel, 250));
+        for (i, l) in lines.iter().enumerate() {
+            self.gfx.text(l, if i == 0 { 26.0 } else { 22.0 }, i == 0, x + 40.0, y + 40.0 + i as f32 * 32.0, rgba(255, 255, 255, 225), Align::Left);
+        }
+        let xbox = controls::by_letter(&self.lib.button_layout, controls::pad_family());
+        self.gfx.fill(0.0, 998.0, lw, 82.0, settings::with_alpha(settings::theme().shade, 245));
+        hints(&mut self.gfx, &[("A", "Move them"), ("B", "Keep as they are"), ("Esc", "Ask me later")], xbox);
     }
 
     fn draw_toast(&mut self) {
@@ -2137,7 +2167,7 @@ fn main() {
 }
 
 fn encrypted_dir() -> PathBuf {
-    config::home().join("Games/ROMs/3DS/encrypted (needs decrypting)")
+    config::games_dir().join("ROMs/3DS/encrypted (needs decrypting)")
 }
 
 /// "0004000000055D00 Pokemon X (CTR-P-EKJA) (v0.2.0) (W).legit" -> "Pokémon X"
@@ -2175,7 +2205,7 @@ fn decrypt_cmd(files: &[String], inspect_only: bool) -> Result<(), String> {
         return Ok(());
     }
     let keys = ctr3ds::Keys::load()?;
-    let out_dir = config::home().join("Games/ROMs/3DS");
+    let out_dir = config::games_dir().join("ROMs/3DS");
     let (mut ok, mut failed) = (0, 0);
     // Games before their updates, so updates land after the base title exists.
     list.sort_by_key(|p| ctr3ds::Cia::open(p).map(|c| c.kind() != "game").unwrap_or(true));
@@ -2439,18 +2469,41 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let windowed = std::env::args().any(|a| a == "--windowed");
+    // Older installs keep the old ~/Games layout until the player agrees to move into
+    // ~/Games/Lantern (asked below, in the window, or with --move-to-lantern-folder).
+    lanternfolder::startup();
+    if std::env::args().any(|a| a == "--move-to-lantern-folder") {
+        if !lanternfolder::can_move() {
+            println!("Lantern's files are already in {}", lanternfolder::new_dir().display());
+        } else {
+            for l in lanternfolder::move_now() {
+                println!("{l}");
+            }
+        }
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--keep-folders") {
+        if lanternfolder::can_move() {
+            lanternfolder::keep();
+            println!("Keeping Lantern's files where they are in ~/Games. Settings → Lantern folder moves them any time.");
+        } else {
+            println!("Lantern's files are already in {}", lanternfolder::new_dir().display());
+        }
+        return Ok(());
+    }
     let mut lib = Library::load()?;
     let args: Vec<String> = std::env::args().collect();
-    const FLAGS: [&str; 29] = [
+    const FLAGS: [&str; 31] = [
         "--detect", "--scan-art",
         "--windowed", "--fetch-art", "--bank", "--bank-sprites", "--tidy", "--import-pokesprite", "--bank-dump", "--analyze-save", "--import", "--rom", "--bank-selftest", "--bank-crosstest", "--pc-unhook", "--setup", "--gifts", "--send-gift", "--patch", "--build", "--doctor",
         "--decrypt", "--decrypt-inspect", "--decrypt-help", "--decrypt-selftest", "--import-console-files", "--help", "-h", "--version",
+        "--move-to-lantern-folder", "--keep-folders",
     ];
     if let Some(bad) = args.iter().skip(1).find(|a| a.starts_with('-') && !FLAGS.contains(&a.as_str())) {
         return Err(format!("unknown option {bad}. Options: {}", FLAGS.join(" ")));
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("lantern [--windowed]\n\nTools:\n  --doctor            check games, patches, cores, saves\n  --build             build ROM hacks from clean ROM + patch\n  --fetch-art         fill in missing artwork\n  --bank              list every Pokémon in every save\n  --analyze-save FILE work out any Pokémon save on its own (add --import to copy its Pokémon into the bank, --rom FILE for a hack's ROM)\n  --decrypt [FILES]   decrypt 3DS CIAs with your console's keys\n  --decrypt-inspect   show what each CIA is (no keys needed)\n  --decrypt-help      how to get the key files from your 3DS\n  --decrypt-selftest  check the decryptor with made-up keys\n  --import-console-files FILE  import 3DS keys / DS BIOS / firmware from a zip, 7z, folder or file (like Settings → Import console files)");
+        println!("lantern [--windowed]\n\nTools:\n  --doctor            check games, patches, cores, saves\n  --build             build ROM hacks from clean ROM + patch\n  --fetch-art         fill in missing artwork\n  --bank              list every Pokémon in every save\n  --analyze-save FILE work out any Pokémon save on its own (add --import to copy its Pokémon into the bank, --rom FILE for a hack's ROM)\n  --decrypt [FILES]   decrypt 3DS CIAs with your console's keys\n  --decrypt-inspect   show what each CIA is (no keys needed)\n  --decrypt-help      how to get the key files from your 3DS\n  --decrypt-selftest  check the decryptor with made-up keys\n  --import-console-files FILE  import 3DS keys / DS BIOS / firmware from a zip, 7z, folder or file (like Settings → Import console files)\n  --move-to-lantern-folder  move an older install's files from ~/Games into ~/Games/Lantern\n  --keep-folders      keep an older install's files where they are (don't ask again)");
         return Ok(());
     }
     if let Some(i) = args.iter().position(|a| a == "--import-console-files") {
@@ -2614,7 +2667,7 @@ fn run() -> Result<(), String> {
     if args.iter().any(|a| a == "--tidy") {
         bank::tidy_backups();
         let lines = firstrun::adopt(&lib);
-        println!("{}", if lines.is_empty() { "Every library file is already in ~/Games".to_string() } else { lines.join("\n") });
+        println!("{}", if lines.is_empty() { format!("Every library file is already in {}", config::games_dir_label()) } else { lines.join("\n") });
         return Ok(());
     }
     if args.iter().any(|a| a == "--bank-sprites") {
@@ -2700,6 +2753,7 @@ fn run() -> Result<(), String> {
         col_scroll: Vec::new(),
         toast: None,
         notice: None,
+        folder_ask: lanternfolder::should_ask(),
         quit_confirm: false,
         art_dirty: false,
         auto_rx: None,
@@ -2709,15 +2763,15 @@ fn run() -> Result<(), String> {
         osk: osk::Osk::default(),
         lib,
     };
-    // Library files outside ~/Games (Downloads, other programs' folders) are kept in
-    // ~/Games so nothing is lost when those are cleared.
+    // Library files outside ~/Games/Lantern (Downloads, other programs' folders) are kept
+    // in ~/Games/Lantern so nothing is lost when those are cleared.
     crate::bank::tidy_backups();
     let kept = firstrun::adopt(&app.lib);
     if !kept.is_empty() {
         if let Ok(l) = Library::load() {
             app.lib = l;
         }
-        app.toast(format!("Kept {} game file{} in ~/Games", kept.len(), if kept.len() == 1 { "" } else { "s" }));
+        app.toast(format!("Kept {} game file{} in {}", kept.len(), if kept.len() == 1 { "" } else { "s" }, config::games_dir_label()));
     }
     // Anything that stops games from starting (a missing core, no Wine): say so now
     // rather than when a game is opened.
@@ -3249,6 +3303,32 @@ fn run() -> Result<(), String> {
                 _ => {}
             }
             let nav = nav_from_event(&ev, &mut pads, xbox);
+            if app.folder_ask {
+                match nav {
+                    Some(Nav::Accept) => {
+                        app.folder_ask = false;
+                        let lines = lanternfolder::move_now();
+                        app.reload(None);
+                        let left: Vec<&String> = lines.iter().filter(|l| !l.starts_with("Moved ")).collect();
+                        let moved = lines.len() - left.len();
+                        let mut msg = format!("Moved {moved} folder{} into ~/Games/Lantern. Your library points at the new places.", if moved == 1 { "" } else { "s" });
+                        for l in left {
+                            msg.push('\n');
+                            msg.push_str(l);
+                        }
+                        msg.push_str("\nThe full list is in ~/.local/share/lantern/lantern-folder.log.");
+                        app.notice = Some(msg);
+                    }
+                    Some(Nav::Back) => {
+                        app.folder_ask = false;
+                        lanternfolder::keep();
+                        app.toast("Kept as they are · Settings → Lantern folder moves them any time");
+                    }
+                    Some(Nav::Menu) => app.folder_ask = false,
+                    _ => {}
+                }
+                continue;
+            }
             if app.notice.is_some() {
                 if matches!(nav, Some(Nav::Accept | Nav::Back | Nav::Menu)) {
                     app.notice = None;
@@ -3424,6 +3504,10 @@ fn run() -> Result<(), String> {
                         settings_ui::Act::Close => next = Some(Mode::Library),
                         settings_ui::Act::Controls => next = Some(Mode::Controls(Box::new(controls_ui::ControlsView::new(app.lib.clone(), None)))),
                         settings_ui::Act::Import => next = Some(Mode::Add(Box::new(add_ui::AddView::import_system_files(app.lib.clone())))),
+                        settings_ui::Act::MoveFolder => {
+                            app.folder_ask = true;
+                            next = Some(Mode::Library);
+                        }
                         settings_ui::Act::Restart => match update::restart() {
                             Ok(()) => break 'main,
                             Err(e) => app.toast(e),
@@ -3892,6 +3976,7 @@ fn run() -> Result<(), String> {
             app.osk.reset();
         }
         app.draw_notice();
+        app.draw_folder_ask();
         app.draw_toast();
         if let Some(path) = &shot {
             if t0.elapsed().as_secs_f32() >= shot_secs {

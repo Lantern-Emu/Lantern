@@ -3,7 +3,7 @@
 //!
 //! Each file is recognised by its name *and* checked by its contents (size, layout), then
 //! copied to the two places Lantern uses: its own config folder (`~/.config/lantern/3ds`,
-//! `ds`, `gba`) and the shared `~/Games/System Files` folder (with SHA1SUMS refreshed).
+//! `ds`, `gba`) and the shared `~/Games/Lantern/System Files` folder (with SHA1SUMS refreshed).
 //! A different file already in place is renamed `<name>.old-<date>`, never overwritten.
 //! Key values are never printed.
 
@@ -20,7 +20,7 @@ struct Kind {
     name: &'static str,
     /// What it is, for the report.
     what: &'static str,
-    /// Sub-folder: in ~/.config/lantern and in ~/Games/System Files.
+    /// Sub-folder: in ~/.config/lantern and in ~/Games/Lantern/System Files.
     lantern_dir: &'static str,
     shared_dir: &'static str,
     /// Only the owner may read it (keys).
@@ -199,7 +199,7 @@ fn place(dest: &Path, b: &[u8], private: bool, read_only: bool) -> Result<bool, 
     Ok(true)
 }
 
-/// Rewrites ~/Games/System Files/SHA1SUMS for every console file in it.
+/// Rewrites ~/Games/Lantern/System Files/SHA1SUMS for every console file in it.
 fn refresh_sums(root: &Path) {
     use sha1::{Digest, Sha1};
     let mut lines = Vec::new();

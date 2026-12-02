@@ -452,7 +452,7 @@ pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
         std::fs::rename(&items_tmp, items_dir()).map_err(|e| e.to_string())?;
     }
     let _ = std::fs::write(pokesprite_dir().join("SOURCE.txt"), format!("Imported from {} on {}\nPokéSprite images are © Nintendo/Creatures Inc./GAME FREAK Inc. For your own use; Lantern doesn't ship them.\n", zip.display(), chrono::Local::now().format("%Y-%m-%d")));
-    // Keep the zip itself in ~/Games/Imports, so clearing Downloads doesn't lose it and
+    // Keep the zip itself in ~/Games/Lantern/Imports, so clearing Downloads doesn't lose it and
     // it can be imported again later.
     let keep = crate::addgame::games_dir().join("Imports/PokéSprite");
     if !zip.starts_with(&keep) {

@@ -58,7 +58,7 @@ saves, and move them between games, from FireRed to Ultra Sun.
 - Drop in a ROM, patch, zip/7z or 3DS package and Lantern recognises it, decrypts 3DS games with your own keys, unscrambles raw DS dumps, and tells you what's ready.
 - Patches IPS, BPS and xdelta, including 3DS patch sets such as Pokémon Y Legacy (done natively, no external tools).
 - Cover art, backgrounds and logos from libretro-thumbnails, SteamGridDB, TheGamesDB and the Bulbagarden Archives, or offline from the ROM's own icon.
-- Keeps every game, patch and import in `~/Games`, so clearing Downloads loses nothing (`lantern --tidy`).
+- Keeps every game, patch and import in its own folder, `~/Games/Lantern`, so clearing Downloads loses nothing and nothing mixes with your other games (`lantern --tidy`).
 - Warns at startup when a game can't start (no core, no Wine), and Settings → Guide explains the controls and where everything is.
 - Continues saves you already have in RetroArch, DeSmuME or mGBA the first time you start a game.
 
@@ -117,7 +117,7 @@ Flatpak and EmuDeck's folders) and writes `library.toml` for you.
 
 ### Add games
 
-Use **Add Game** in the library, or put files in `~/Games/ROMs`. Lantern also scans
+Use **Add Game** in the library, or put files in `~/Games/Lantern/ROMs`. Lantern also scans
 the folders listed in `rom_dirs` in `library.toml`.
 
 ### Console files
@@ -129,7 +129,7 @@ dumps need `bios7.bin`. Import them once with **Settings → Import console file
 lantern --import-console-files "System Files.zip"
 ```
 
-Lantern keeps copies in its config folder and in `~/Games/System Files/`, ready for
+Lantern keeps copies in its config folder and in `~/Games/Lantern/System Files/`, ready for
 any emulator. Key values are never shown.
 Don't share yours because they may end up on google for anyone to find with a very 
 simple google search!
@@ -194,7 +194,9 @@ lantern --gifts / --send-gift    list or send event gifts
 lantern --decrypt [FILES]        decrypt 3DS CIAs with your console's keys
 lantern --import-console-files F import keys / BIOS from a zip, 7z, folder or file
 lantern --pc-unhook              remove Lantern's hook from every PC game
-lantern --tidy                   keep every library file in ~/Games
+lantern --tidy                   keep every library file in ~/Games/Lantern
+lantern --move-to-lantern-folder move an older install into ~/Games/Lantern
+lantern --keep-folders           keep an older install as it is (don't ask)
 lantern --bank-sprites           get Poké Bank sprites ready and report coverage
 lantern --import-pokesprite ZIP  import your PokéSprite icons
 lantern --check-update / --update  check for / install an update
@@ -207,8 +209,17 @@ lantern --version
 |---|---|---|---|
 | Library, settings, controls, console files | `~/.config/lantern` | `%APPDATA%\lantern` | `~/Library/Application Support/lantern` |
 | Saves, states, profiles, play time | `~/.local/share/lantern` | `%LOCALAPPDATA%\lantern` | `~/Library/Application Support/lantern` |
-| Your games, patches, gifts, art, imports | `~/Games` | `%USERPROFILE%\Games` | `~/Games` |
+| Your games (ROMs, Fan Games), patches, gifts, art, console files, imports | `~/Games/Lantern` | `%USERPROFILE%\Games\Lantern` | `~/Games/Lantern` |
 | Save backups (newest 5 per game, older ones in `older-backups.zip`) | `~/.local/share/lantern/bank/backups` | `%LOCALAPPDATA%\lantern\bank\backups` | `~/Library/Application Support/lantern/bank/backups` |
+
+Coming from a version that kept these loose in `~/Games`? Lantern asks once at startup
+whether to move them into `~/Games/Lantern`. Say no and nothing changes: it keeps using
+`~/Games` exactly as before. Say yes (then or later from **Settings → Lantern folder**,
+or `lantern --move-to-lantern-folder`) and the folders are renamed, never copied or
+deleted; `library.toml` and `art.toml` are backed up as `*.before-lantern-folder`, Steam
+shortcuts to moved fan games are updated (once Steam is closed), and what moved is
+listed in `~/.local/share/lantern/lantern-folder.log`. Art and folders Lantern doesn't
+use stay put. `lantern --keep-folders` answers no without opening the window.
 
 ## Updates
 
