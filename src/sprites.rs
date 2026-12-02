@@ -240,9 +240,15 @@ pub fn warm_dex(lib: &Library) {
         while RUNNING.load(Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(300));
         }
-        let wants = (1..=crate::bank_ui::DEX_MAX).map(|n| (String::new(), Want { national: Some(n), species: String::new(), shiny: false, form: 0 })).collect();
-        if let Some(h) = warm_wants(&lib, wants) {
-            let _ = h.join();
+        // Usual colours first, then shiny ones.
+        for shiny in [false, true] {
+            while RUNNING.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            let wants = (1..=crate::bank_ui::DEX_MAX).map(|n| (String::new(), Want { national: Some(n), species: String::new(), shiny, form: 0 })).collect();
+            if let Some(h) = warm_wants(&lib, wants) {
+                let _ = h.join();
+            }
         }
     });
 }

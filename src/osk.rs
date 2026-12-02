@@ -30,7 +30,7 @@ fn keys() -> &'static [(K, u8, f32, f32)] {
     static KEYS: OnceLock<Vec<(K, u8, f32, f32)>> = OnceLock::new();
     KEYS.get_or_init(|| {
         let mut v = Vec::new();
-        let mut row = |r: u8, x0: f32, chars: &[(&'static str, &'static str)], v: &mut Vec<(K, u8, f32, f32)>| {
+        let row = |r: u8, x0: f32, chars: &[(&'static str, &'static str)], v: &mut Vec<(K, u8, f32, f32)>| {
             for (i, (a, b)) in chars.iter().enumerate() {
                 v.push((K::Ch(a, b), r, x0 + i as f32, 1.0));
             }

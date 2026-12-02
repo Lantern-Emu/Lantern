@@ -12,6 +12,8 @@ mod game_menu;
 mod route_ui;
 mod ui;
 mod osk;
+mod dexdata;
+mod dex_ui;
 mod ctr3ds;
 mod gfx;
 mod gifts;
@@ -1813,7 +1815,7 @@ impl App {
 fn typing(mode: &Mode) -> bool {
     match mode {
         Mode::Add(v) => v.typing,
-        Mode::Bank(v) => v.typing,
+        Mode::Bank(v) => v.typing || v.dex.as_ref().is_some_and(|d| d.typing),
         Mode::Settings(v) => v.typing,
         _ => false,
     }
@@ -1825,9 +1827,14 @@ fn feed_text(mode: &mut Mode, ev: &Event) {
         Mode::Add(v) => {
             v.text_event(ev);
         }
-        Mode::Bank(v) => {
-            v.text_event(ev);
-        }
+        Mode::Bank(v) => match v.dex.as_mut() {
+            Some(d) => {
+                d.text_event(ev);
+            }
+            None => {
+                v.text_event(ev);
+            }
+        },
         Mode::Settings(v) => {
             v.text_event(ev);
         }
@@ -2869,9 +2876,14 @@ fn run() -> Result<(), String> {
                 (Hit::Item(route_ui::LIST, i), Mode::Route(v)) => v.hover(i),
                 (Hit::Item(0, i), Mode::Bank(v)) => v.click_game(i),
                 (Hit::Item(4, o), Mode::Bank(v)) => v.click_head(o),
-                (Hit::Item(bank_ui::DEX_LIST, i), Mode::Bank(v)) => {
-                    if v.dex_click(i) {
+                (Hit::Item(l @ (dex_ui::GRID | dex_ui::BAR | dex_ui::PANEL), i), Mode::Bank(v)) if v.dex.is_some() => {
+                    if v.dex.as_mut().is_some_and(|d| d.click(l, i)) {
                         extra.push(key(Keycode::Return, false));
+                    }
+                }
+                (Hit::Item(ui::POPUP_LIST, i), Mode::Bank(v)) if v.dex.is_some() => {
+                    if let Some(d) = v.dex.as_mut() {
+                        d.popup_click(i);
                     }
                 }
                 (Hit::Item(5, i), Mode::Bank(v)) => v.click_filter(i),
@@ -3232,19 +3244,35 @@ fn run() -> Result<(), String> {
                     // Pokédex: RB / D opens it; inside, the D-pad moves, A shows that
                     // species in the Bank, B / RB / D closes it.
                     let dex_key = matches!(&ev, Event::KeyDown { keycode: Some(Keycode::D), repeat: false, .. }) || nav == Some(Nav::NextSave);
-                    if view.dex_open() {
-                        match nav {
-                            _ if dex_key => view.close_dex(),
-                            Some(Nav::Back | Nav::Menu) => view.close_dex(),
-                            Some(Nav::Accept) => view.dex_accept(),
-                            Some(Nav::Up) => view.dex_nav(0, -1),
-                            Some(Nav::Down) => view.dex_nav(0, 1),
-                            Some(Nav::Left) => view.dex_nav(-1, 0),
-                            Some(Nav::Right) => view.dex_nav(1, 0),
-                            _ => {}
-                        }
-                        if let Some(t) = view.toast.take() {
+                    if let Some(d) = view.dex.as_mut() {
+                        use dex_ui::In;
+                        let search = matches!(&ev, Event::KeyDown { keycode: Some(Keycode::F | Keycode::Slash), repeat: false, .. });
+                        let input = match nav {
+                            _ if dex_key => None,
+                            _ if search => Some(In::Search),
+                            Some(Nav::PrevSave) => Some(In::Search),
+                            Some(Nav::Up) => Some(In::Up),
+                            Some(Nav::Down) => Some(In::Down),
+                            Some(Nav::Left) => Some(In::Left),
+                            Some(Nav::Right) => Some(In::Right),
+                            Some(Nav::Accept) => Some(In::Accept),
+                            Some(Nav::Back | Nav::Menu) => Some(In::Back),
+                            Some(Nav::Add) => Some(In::Expand),
+                            Some(Nav::Alt) => Some(In::Shiny),
+                            _ => None,
+                        };
+                        let act = match input {
+                            Some(i) => d.input(i),
+                            None if dex_key => dex_ui::Act::Close,
+                            None => dex_ui::Act::None,
+                        };
+                        if let Some(t) = d.toast.take() {
                             app.toast(t);
+                        }
+                        match act {
+                            dex_ui::Act::Close => view.dex = None,
+                            dex_ui::Act::Show(name) => view.show_species(name),
+                            dex_ui::Act::None => {}
                         }
                         continue;
                     }
