@@ -267,6 +267,20 @@ pub fn warm_dex(lib: &Library) {
     });
 }
 
+/// Decodes these sprites in the background once any run already going has finished
+/// (for a ROM hack's or fan game's own Pokédex).
+pub fn warm_queue(lib: &Library, wants: Vec<(String, Want)>) {
+    let lib = lib.clone();
+    std::thread::spawn(move || {
+        while RUNNING.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        if let Some(h) = warm_wants(&lib, wants) {
+            let _ = h.join();
+        }
+    });
+}
+
 /// After a Bank scan: decodes, in the background, every sprite the scanned Pokémon need
 /// and that isn't cached yet. Does nothing while an earlier run is still going.
 pub fn warm(lib: &Library, reports: &[GameReport]) -> Option<std::thread::JoinHandle<()>> {

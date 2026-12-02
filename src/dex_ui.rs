@@ -1,13 +1,20 @@
-//! The Poké Bank's Pokédex: every real species in a grid, greyed out until one is in a
-//! save right now (eggs don't count). A bar of filters (search, type, gender, shiny,
-//! generation, game, caught) narrows the grid; the details panel beside it is compact
-//! and opens out (X, or a click) into the full page: dex entries read from the player's
-//! games, where it's found in the official games, base stats and type matchups.
+//! The Poké Bank's Pokédex.
+//!
+//! Two kinds: the main Pokédex (every real species; data from the official games plus
+//! any ROM hacks / fan games the player includes), and one per ROM hack / fan game with
+//! that game's own species, entries, stats, moves and places. Everything shown comes
+//! from the games themselves (see dexdata.rs), so a newly added game fills in by itself.
+//!
+//! Species are greyed out until one is in a save right now (eggs don't count). The
+//! coloured chips above the grid filter it (View / V jumps to them); the triggers
+//! (PageUp / PageDown) turn a page. The details beside the grid open out with X: a
+//! carousel of the usual and shiny sprite (Y turns it), one coloured tab per game for
+//! its Pokédex entry and moves (LB / RB), and a collapsible, scrollable move list.
 
 use crate::bank::GameReport;
 use crate::bank_ui::{scroll_bar, trim, type_badge, DEX_MAX, TYPES, TYPE_COLORS};
 use crate::config::Library;
-use crate::dexdata;
+use crate::dexdata::{self, GameDex, Species, FAKEMON};
 use crate::gfx::{Align, Gfx, Hit};
 use crate::settings::{theme, with_alpha};
 use crate::ui::Popup;
@@ -16,11 +23,15 @@ use sdl2::keyboard::Keycode;
 use sdl2::pixels::Color;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
 
-/// Hit-list ids: grid cells, filter chips, the details panel.
+/// Hit-list ids: grid cells, filter chips, the details panel, entry tabs, the moves header.
 pub const GRID: u8 = 15;
 pub const BAR: u8 = 16;
 pub const PANEL: u8 = 17;
+pub const TABS: u8 = 18;
+pub const MOVES: u8 = 19;
 
 const WHITE: Color = Color::RGBA(255, 255, 255, 255);
 const INK: Color = Color::RGBA(12, 14, 20, 255);
@@ -31,14 +42,51 @@ fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
 
 const GROWTH: [&str; 7] = ["", "Slow", "Medium Fast", "Fast", "Medium Slow", "Erratic", "Fluctuating"];
 const STAT_NAMES: [&str; 6] = ["HP", "Atk", "Def", "Sp. Atk", "Sp. Def", "Speed"];
+const GENDERS: [&str; 5] = ["Any", "Male and female", "Male only", "Female only", "Genderless"];
 
-fn generation(n: u16) -> u8 {
-    [151, 251, 386, 493, 649, 721, 809, 905, 1025].iter().position(|&last| n <= last).map(|g| g as u8 + 1).unwrap_or(9)
+fn generation(n: u32) -> Option<u8> {
+    (1..=DEX_MAX as u32).contains(&n).then(|| [151, 251, 386, 493, 649, 721, 809, 905, 1025].iter().position(|&last| n <= last).map(|g| g as u8 + 1).unwrap_or(9))
 }
 
-/// The filter chips, in order. Search and Clear aren't dropdowns.
-const CHIPS: [&str; 8] = ["Search", "Type", "Gender", "Shiny", "Generation", "Game", "Caught", "Clear"];
-const GENDERS: [&str; 5] = ["Any", "Male and female", "Male only", "Female only", "Genderless"];
+/// A game's colour for its tab: the colour its name stands for, else one picked from
+/// the name so it stays the same.
+pub fn game_color(title: &str) -> Color {
+    let t = title.to_lowercase().replace("pokémon ", "").replace("pokemon ", "");
+    let words: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let has = |w: &str| words.contains(&w);
+    let named = [
+        ("firered", (230, 80, 50)), ("red", (220, 60, 50)), ("leafgreen", (90, 190, 80)), ("green", (80, 180, 90)),
+        ("blue", (70, 120, 230)), ("yellow", (240, 210, 60)), ("gold", (215, 175, 60)), ("heartgold", (215, 175, 60)),
+        ("silver", (180, 185, 200)), ("soulsilver", (180, 185, 200)), ("crystal", (90, 200, 220)), ("ruby", (200, 40, 70)),
+        ("sapphire", (50, 90, 200)), ("emerald", (40, 170, 110)), ("diamond", (120, 170, 240)), ("pearl", (230, 150, 190)),
+        ("platinum", (150, 150, 165)), ("black", (90, 92, 105)), ("white", (220, 220, 225)), ("x", (40, 110, 200)),
+        ("y", (210, 50, 70)), ("sun", (245, 150, 50)), ("moon", (120, 90, 200)), ("sword", (60, 160, 230)), ("shield", (210, 50, 110)),
+    ];
+    for (w, (r, g, b)) in named {
+        if has(w) {
+            return rgba(r, g, b, 255);
+        }
+    }
+    // Any other: a hue from the name.
+    let h = t.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32)) % 360;
+    let (r, g, b) = hsv(h as f32, 0.55, 0.85);
+    rgba(r, g, b, 255)
+}
+
+fn hsv(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let (r, g, b) = match (h / 60.0) as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = v - c;
+    (((r + m) * 255.0) as u8, ((g + m) * 255.0) as u8, ((b + m) * 255.0) as u8)
+}
 
 /// What the Bank should do after an input.
 pub enum Act {
@@ -57,146 +105,366 @@ pub enum In {
     Right,
     Accept,
     Back,
-    /// Y: the shiny sprite on / off.
+    /// Y: the shiny sprite to the front / back.
     Shiny,
-    /// X: the details panel opened out / back.
+    /// X: the details opened out / back.
     Expand,
-    /// LB / F: search.
+    /// F: search.
     Search,
+    /// View / V: the filter chips.
+    Filters,
+    /// LB / RB: the previous / next game tab.
+    TabPrev,
+    TabNext,
+    /// Triggers / PageUp, PageDown: a screenful of rows.
+    PageUp,
+    PageDown,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Chip {
+    Search,
+    Type,
+    Gender,
+    Shiny,
+    Gen,
+    Game,
+    Caught,
+    Dex,
+    Hacks,
+    Clear,
+}
+
+impl Chip {
+    fn label(self) -> &'static str {
+        match self {
+            Chip::Search => "Search",
+            Chip::Type => "Type",
+            Chip::Gender => "Gender",
+            Chip::Shiny => "Shiny",
+            Chip::Gen => "Generation",
+            Chip::Game => "Game",
+            Chip::Caught => "Caught",
+            Chip::Dex => "Pokédex",
+            Chip::Hacks => "Hacks in main dex",
+            Chip::Clear => "Clear",
+        }
+    }
+    /// Each chip's own colour.
+    fn color(self) -> Color {
+        let (r, g, b) = match self {
+            Chip::Search => (120, 150, 255),
+            Chip::Type => (240, 130, 60),
+            Chip::Gender => (235, 110, 170),
+            Chip::Shiny => (245, 200, 70),
+            Chip::Gen => (100, 200, 140),
+            Chip::Game => (90, 180, 230),
+            Chip::Caught => (170, 120, 240),
+            Chip::Dex => (230, 90, 90),
+            Chip::Hacks => (60, 190, 190),
+            Chip::Clear => (180, 180, 190),
+        };
+        rgba(r, g, b, 255)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Focus {
     Grid,
     Bar(usize),
+    /// Opened-out details: 0 the game tabs, 1 the moves header, 2 the move list.
+    Detail(u8),
+}
+
+/// One save's Pokémon, as the Pokédex needs them.
+struct Save {
+    title: String,
+    is_bank: bool,
+    /// (National Dex number, species name, shiny), eggs left out.
+    mons: Vec<(Option<u16>, String, bool)>,
 }
 
 pub struct DexView {
     lib: Library,
-    /// Save titles (Lantern Bank for the Bank's own storage), by report.
-    saves: Vec<String>,
-    /// For each species: (save, how many, how many shiny); eggs not counted.
-    owned: Vec<Vec<(usize, usize, usize)>>,
-    /// Species shown (National Dex numbers) after search and filters.
-    shown: Vec<u16>,
-    /// Index into `shown`.
+    saves: Vec<Save>,
+    games: Vec<Arc<GameDex>>,
+    games_checked: Instant,
+    /// None: the main Pokédex; Some(title): that game's own.
+    which: Option<String>,
+    /// ROM hacks / fan games included in the main Pokédex.
+    include: Vec<String>,
+    /// For each species key: (save, how many, how many shiny).
+    owned: HashMap<u32, Vec<(usize, usize, usize)>>,
+    /// Species keys shown (after search and filters), in dex order.
+    shown: Vec<u32>,
     sel: usize,
     scroll: f32,
     cols: usize,
+    rows_visible: usize,
     focus: Focus,
     query: String,
     pub typing: bool,
-    /// Chosen option of each dropdown chip (0 = Any), by chip index.
-    pick: [usize; 8],
+    pick: HashMap<Chip, usize>,
     popup: Option<Popup>,
+    /// Shiny sprite in front; the carousel's turn (0 usual in front … 1 shiny in front).
     shiny: bool,
+    turn: f32,
     expanded: bool,
+    tab: usize,
+    moves_open: bool,
+    moves_scroll: usize,
     panel_scroll: f32,
-    /// Height the details took last frame (to stop scrolling past the end).
     panel_h: f32,
     tex: HashMap<(PathBuf, bool, u32), Option<sdl2::render::Texture>>,
+    /// Triggers held (left, right), to turn one page per pull.
+    trig: [bool; 2],
     pub toast: Option<String>,
 }
 
 impl DexView {
     pub fn new(reports: &[GameReport], lib: &Library, start: Option<u16>) -> Self {
-        let mut owned = vec![Vec::new(); DEX_MAX as usize];
-        for (ri, r) in reports.iter().enumerate() {
-            for m in r.mons.iter().filter(|m| !m.egg) {
-                let Some(n) = m.national.filter(|n| (1..=DEX_MAX).contains(n)) else { continue };
-                let list: &mut Vec<(usize, usize, usize)> = &mut owned[n as usize - 1];
-                match list.iter_mut().find(|e| e.0 == ri) {
-                    Some(e) => {
-                        e.1 += 1;
-                        e.2 += m.shiny as usize;
-                    }
-                    None => list.push((ri, 1, m.shiny as usize)),
-                }
-            }
-        }
-        let saves = reports.iter().map(|r| if r.is_bank { "Lantern Bank".to_string() } else { r.title.clone() }).collect();
+        let saves = reports
+            .iter()
+            .map(|r| Save {
+                title: if r.is_bank { "Lantern Bank".into() } else { r.title.clone() },
+                is_bank: r.is_bank,
+                mons: r.mons.iter().filter(|m| !m.egg).map(|m| (m.national, m.species.clone(), m.shiny)).collect(),
+            })
+            .collect();
         crate::sprites::warm_dex(lib);
         dexdata::warm(lib);
         let mut v = DexView {
             lib: lib.clone(),
             saves,
-            owned,
+            games: dexdata::games(),
+            games_checked: Instant::now(),
+            which: None,
+            include: crate::settings::get().dex_include,
+            owned: HashMap::new(),
             shown: Vec::new(),
             sel: 0,
             scroll: -1.0,
             cols: 8,
+            rows_visible: 7,
             focus: Focus::Grid,
             query: String::new(),
             typing: false,
-            pick: [0; 8],
+            pick: HashMap::new(),
             popup: None,
             shiny: false,
+            turn: 0.0,
             expanded: false,
+            tab: 0,
+            moves_open: false,
+            moves_scroll: 0,
             panel_scroll: 0.0,
             panel_h: 0.0,
             tex: HashMap::new(),
+            trig: [false; 2],
             toast: None,
         };
-        v.refilter();
-        let first_caught = v.owned.iter().position(|o| !o.is_empty()).map(|i| i as u16 + 1);
-        if let Some(n) = start.or(first_caught) {
-            v.sel = v.shown.iter().position(|&x| x == n).unwrap_or(0);
+        v.rebuild();
+        let first = v.shown.iter().position(|k| v.owned.contains_key(k));
+        v.sel = start.and_then(|n| v.shown.iter().position(|&k| k == n as u32)).or(first).unwrap_or(0);
+        v
+    }
+
+    // ---- data ---------------------------------------------------------------------
+
+    fn game(&self, title: &str) -> Option<&Arc<GameDex>> {
+        self.games.iter().find(|g| g.title == title)
+    }
+
+    /// ROM hacks and fan games that have a Pokédex of their own.
+    fn hack_games(&self) -> Vec<&Arc<GameDex>> {
+        self.games.iter().filter(|g| g.kind != "official").collect()
+    }
+
+    /// The games this Pokédex draws on: official ones (+ included hacks), or the one.
+    fn sources(&self) -> Vec<&Arc<GameDex>> {
+        match &self.which {
+            Some(t) => self.game(t).into_iter().collect(),
+            None => self.games.iter().filter(|g| g.kind == "official" || self.include.contains(&g.title)).collect(),
+        }
+    }
+
+    /// Does this save count for this Pokédex?
+    fn save_counts(&self, s: &Save) -> bool {
+        match &self.which {
+            Some(t) => &s.title == t,
+            None => {
+                s.is_bank
+                    || self.include.contains(&s.title)
+                    || self.lib.games.iter().find(|g| g.title == s.title).map(crate::game_kind).is_none_or(|k| k == "official")
+            }
+        }
+    }
+
+    /// The species key a save's Pokémon counts as in this Pokédex.
+    fn key_of(&self, national: Option<u16>, name: &str) -> Option<u32> {
+        match &self.which {
+            None => national.filter(|n| (1..=DEX_MAX).contains(n)).map(|n| n as u32),
+            Some(t) => {
+                let g = self.game(t)?;
+                if let Some(n) = national.filter(|n| g.species.contains_key(&(*n as u32))) {
+                    return Some(n as u32);
+                }
+                let id = crate::bank::dex::ident(name);
+                g.species.iter().find(|(_, s)| crate::bank::dex::ident(&s.name) == id).map(|(&k, _)| k)
+            }
+        }
+    }
+
+    /// Works out what's caught and the species list again (another dex, new data).
+    fn rebuild(&mut self) {
+        let mut owned: HashMap<u32, Vec<(usize, usize, usize)>> = HashMap::new();
+        for (si, s) in self.saves.iter().enumerate() {
+            if !self.save_counts(s) {
+                continue;
+            }
+            for (n, name, shiny) in &s.mons {
+                let Some(k) = self.key_of(*n, name) else { continue };
+                let list = owned.entry(k).or_default();
+                match list.iter_mut().find(|e| e.0 == si) {
+                    Some(e) => {
+                        e.1 += 1;
+                        e.2 += *shiny as usize;
+                    }
+                    None => list.push((si, 1, *shiny as usize)),
+                }
+            }
+        }
+        self.owned = owned;
+        if let Some(t) = &self.which {
+            let wants: Vec<(String, crate::sprites::Want)> = self
+                .game(t)
+                .map(|g| {
+                    g.species
+                        .iter()
+                        .flat_map(|(&k, s)| [false, true].map(|shiny| (t.clone(), crate::sprites::Want { national: (k < FAKEMON).then_some(k as u16), species: s.name.clone(), shiny, form: 0 })))
+                        .collect()
+                })
+                .unwrap_or_default();
+            crate::sprites::warm_queue(&self.lib, wants);
+        }
+        self.refilter();
+    }
+
+    /// Every species of this Pokédex, in order.
+    fn all_keys(&self) -> Vec<u32> {
+        match &self.which {
+            None => (1..=DEX_MAX as u32).collect(),
+            Some(t) => self.game(t).map(|g| g.species.keys().copied().collect()).unwrap_or_default(),
+        }
+    }
+
+    fn name(&self, k: u32) -> String {
+        if let Some(t) = &self.which {
+            if let Some(s) = self.game(t).and_then(|g| g.species.get(&k)) {
+                return s.name.clone();
+            }
+        }
+        if k < FAKEMON {
+            crate::bank::dex::dex().name(k as u16)
+        } else {
+            "?".into()
+        }
+    }
+
+    /// This species' data in each source game that has it.
+    fn in_games(&self, k: u32) -> Vec<(&Arc<GameDex>, &Species)> {
+        self.sources().into_iter().filter_map(|g| g.species.get(&k).map(|s| (g, s))).collect()
+    }
+
+    fn types(&self, k: u32) -> Option<(u8, u8)> {
+        let own = self.in_games(k).into_iter().find_map(|(_, s)| s.types);
+        let builtin = (k < FAKEMON).then(|| crate::bank::convert::types(k as u16)).flatten();
+        if self.which.is_some() { own.or(builtin) } else { builtin.or(own) }
+    }
+
+    fn stats(&self, k: u32) -> Option<[u8; 6]> {
+        let own = self.in_games(k).into_iter().find_map(|(_, s)| s.stats);
+        let builtin = (k < FAKEMON).then(|| dexdata::base_stats(k as u16)).flatten();
+        if self.which.is_some() { own.or(builtin) } else { builtin.or(own) }
+    }
+
+    /// The game tabs for a species: (game, entry, learnset), games with either.
+    fn tabs(&self, k: u32) -> Vec<(String, Option<String>, Vec<(u8, String)>)> {
+        self.in_games(k)
+            .into_iter()
+            .filter(|(_, s)| s.entry.is_some() || !s.learnset.is_empty())
+            .map(|(g, s)| (g.title.clone(), s.entry.clone(), s.learnset.clone()))
+            .collect()
+    }
+
+    fn cur(&self) -> Option<u32> {
+        self.shown.get(self.sel).copied()
+    }
+
+    fn chips(&self) -> Vec<Chip> {
+        let mut v = vec![Chip::Search, Chip::Type];
+        if self.which.is_none() {
+            v.extend([Chip::Gender, Chip::Shiny, Chip::Gen, Chip::Game, Chip::Caught, Chip::Dex, Chip::Hacks]);
+        } else {
+            v.extend([Chip::Shiny, Chip::Caught, Chip::Dex]);
+        }
+        if self.filtering() {
+            v.push(Chip::Clear);
         }
         v
     }
 
-    fn cur(&self) -> Option<u16> {
-        self.shown.get(self.sel).copied()
-    }
-
-    /// Saves that hold any Pokémon, for the Game filter: (report index, title).
+    /// Saves holding any Pokémon of this dex, for the Game filter: (save index, title).
     fn game_options(&self) -> Vec<(usize, String)> {
-        let mut v: Vec<(usize, String)> = (0..self.saves.len()).filter(|&ri| self.owned.iter().any(|o| o.iter().any(|e| e.0 == ri))).map(|ri| (ri, self.saves[ri].clone())).collect();
+        let mut v: Vec<(usize, String)> = (0..self.saves.len()).filter(|&si| self.owned.values().any(|o| o.iter().any(|e| e.0 == si))).map(|si| (si, self.saves[si].title.clone())).collect();
         v.sort_by(|a, b| a.1.cmp(&b.1));
         v
     }
 
-    fn options(&self, chip: usize) -> Vec<String> {
-        match chip {
-            1 => std::iter::once("Any".to_string()).chain(TYPES.iter().map(|t| t.to_string())).collect(),
-            2 => GENDERS.iter().map(|s| s.to_string()).collect(),
-            3 => vec!["Any".into(), "A shiny is in a save".into()],
-            4 => std::iter::once("Any".to_string()).chain((1..=9).map(|g| format!("Generation {g}"))).collect(),
-            5 => std::iter::once("Any".to_string()).chain(self.game_options().into_iter().map(|(_, t)| t.replace("Pokémon ", ""))).collect(),
-            6 => vec!["Any".into(), "Caught".into(), "Not caught".into()],
+    fn options(&self, c: Chip) -> Vec<String> {
+        match c {
+            Chip::Type => std::iter::once("Any".to_string()).chain(TYPES.iter().map(|t| t.to_string())).collect(),
+            Chip::Gender => GENDERS.iter().map(|s| s.to_string()).collect(),
+            Chip::Shiny => vec!["Any".into(), "A shiny is in a save".into()],
+            Chip::Gen => std::iter::once("Any".to_string()).chain((1..=9).map(|g| format!("Generation {g}"))).collect(),
+            Chip::Game => std::iter::once("Any".to_string()).chain(self.game_options().into_iter().map(|(_, t)| t.replace("Pokémon ", ""))).collect(),
+            Chip::Caught => vec!["Any".into(), "Caught".into(), "Not caught".into()],
+            Chip::Dex => std::iter::once("Main Pokédex".to_string()).chain(self.hack_games().iter().map(|g| format!("{} Pokédex", g.title.replace("Pokémon ", "")))).collect(),
+            Chip::Hacks => self.hack_games().iter().map(|g| format!("{}  {}", if self.include.contains(&g.title) { "✓" } else { "  " }, g.title.replace("Pokémon ", ""))).collect(),
             _ => Vec::new(),
         }
     }
 
-    fn filtering(&self) -> bool {
-        !self.query.is_empty() || self.pick.iter().any(|&p| p != 0)
+    fn picked(&self, c: Chip) -> usize {
+        self.pick.get(&c).copied().unwrap_or(0)
     }
 
-    /// Re-works out the species shown, keeping the selected one when it's still there.
+    fn filtering(&self) -> bool {
+        !self.query.is_empty() || [Chip::Type, Chip::Gender, Chip::Shiny, Chip::Gen, Chip::Game, Chip::Caught].iter().any(|&c| self.picked(c) != 0)
+    }
+
     fn refilter(&mut self) {
         let keep = self.cur();
         let dex = crate::bank::dex::dex();
         let q = crate::bank::dex::ident(&self.query);
         let games = self.game_options();
-        let game = self.pick[5].checked_sub(1).and_then(|i| games.get(i)).map(|g| g.0);
-        self.shown = (1..=DEX_MAX)
-            .filter(|&n| {
-                let own = &self.owned[n as usize - 1];
-                if !q.is_empty() {
-                    let name = crate::bank::dex::ident(&dex.name(n));
-                    if !name.contains(&q) && n.to_string() != q {
+        let game = self.picked(Chip::Game).checked_sub(1).and_then(|i| games.get(i)).map(|g| g.0);
+        let keys = self.all_keys();
+        self.shown = keys
+            .into_iter()
+            .filter(|&k| {
+                let own = self.owned.get(&k).map(|v| v.as_slice()).unwrap_or(&[]);
+                if !q.is_empty() && !crate::bank::dex::ident(&self.name(k)).contains(&q) && k.to_string() != q {
+                    return false;
+                }
+                if let Some(t) = self.picked(Chip::Type).checked_sub(1) {
+                    if !self.types(k).is_some_and(|(a, b)| a as usize == t || b as usize == t) {
                         return false;
                     }
                 }
-                if self.pick[1] > 0 {
-                    let t = (self.pick[1] - 1) as u8;
-                    if !crate::bank::convert::types(n).is_some_and(|(a, b)| a == t || b == t) {
-                        return false;
-                    }
-                }
-                if self.pick[2] > 0 {
-                    let r = dex.species.get(&n).map(|s| s.gender_rate).unwrap_or(-1);
-                    let ok = match self.pick[2] {
+                if self.picked(Chip::Gender) > 0 {
+                    let Some(r) = (k < FAKEMON).then(|| dex.species.get(&(k as u16)).map(|s| s.gender_rate)).flatten() else { return false };
+                    let ok = match self.picked(Chip::Gender) {
                         1 => (1..=7).contains(&r),
                         2 => r == 0,
                         3 => r == 8,
@@ -206,29 +474,54 @@ impl DexView {
                         return false;
                     }
                 }
-                if self.pick[3] == 1 && !own.iter().any(|e| e.2 > 0) {
+                if self.picked(Chip::Shiny) == 1 && !own.iter().any(|e| e.2 > 0) {
                     return false;
                 }
-                if self.pick[4] > 0 && generation(n) as usize != self.pick[4] {
+                if self.picked(Chip::Gen) > 0 && generation(k).map(|g| g as usize) != Some(self.picked(Chip::Gen)) {
                     return false;
                 }
-                if let Some(ri) = game {
-                    if !own.iter().any(|e| e.0 == ri) {
+                if let Some(si) = game {
+                    if !own.iter().any(|e| e.0 == si) {
                         return false;
                     }
                 }
-                match self.pick[6] {
-                    1 if own.is_empty() => false,
-                    2 if !own.is_empty() => false,
+                match self.picked(Chip::Caught) {
+                    1 => !own.is_empty(),
+                    2 => own.is_empty(),
                     _ => true,
                 }
             })
             .collect();
-        self.sel = keep.and_then(|n| self.shown.iter().position(|&x| x == n)).unwrap_or(0);
+        self.sel = keep.and_then(|n| self.shown.iter().position(|&x| x == n)).unwrap_or(0).min(self.shown.len().saturating_sub(1));
+        self.reset_details();
+    }
+
+    fn reset_details(&mut self) {
         self.panel_scroll = 0.0;
+        self.moves_scroll = 0;
+        let n = self.cur().map(|k| self.tabs(k).len()).unwrap_or(0);
+        self.tab = self.tab.min(n.saturating_sub(1));
     }
 
     // ---- input ------------------------------------------------------------------
+
+    /// Triggers turn a page, once per pull.
+    pub fn trigger(&mut self, ev: &Event) -> Option<In> {
+        if let Event::ControllerAxisMotion { axis, value, .. } = ev {
+            let side = match axis {
+                sdl2::controller::Axis::TriggerLeft => 0,
+                sdl2::controller::Axis::TriggerRight => 1,
+                _ => return None,
+            };
+            let down = *value > 16000;
+            let was = self.trig[side];
+            self.trig[side] = if down { true } else if *value < 8000 { false } else { was };
+            if down && !was {
+                return Some(if side == 0 { In::PageUp } else { In::PageDown });
+            }
+        }
+        None
+    }
 
     pub fn input(&mut self, i: In) -> Act {
         if let Some(p) = &mut self.popup {
@@ -236,61 +529,93 @@ impl DexView {
                 In::Up => p.nav(true, false),
                 In::Down => p.nav(false, true),
                 In::Accept => {
-                    let (chip, k) = (p.owner, p.sel);
-                    self.popup = None;
-                    self.pick[chip] = k;
-                    self.refilter();
+                    let (ci, k) = (p.owner, p.sel);
+                    self.choose(ci, k);
                 }
-                In::Back => self.popup = None,
+                In::Back | In::Filters => self.popup = None,
                 _ => {}
             }
             return Act::None;
         }
+        let n = self.shown.len();
         match i {
             In::Shiny => {
                 self.shiny = !self.shiny;
                 return Act::None;
             }
             In::Search => {
-                self.focus = Focus::Bar(0);
+                if let Some(ci) = self.chips().iter().position(|&c| c == Chip::Search) {
+                    self.focus = Focus::Bar(ci);
+                }
                 self.typing = true;
+                return Act::None;
+            }
+            In::Filters => {
+                self.focus = if matches!(self.focus, Focus::Bar(_)) { Focus::Grid } else { Focus::Bar(0) };
+                self.expanded = false;
                 return Act::None;
             }
             In::Expand => {
                 self.expanded = !self.expanded;
+                self.focus = if self.expanded { Focus::Detail(0) } else { Focus::Grid };
                 self.panel_scroll = 0.0;
+                return Act::None;
+            }
+            In::TabPrev | In::TabNext => {
+                let t = self.cur().map(|k| self.tabs(k).len()).unwrap_or(0);
+                if t > 0 {
+                    self.tab = if i == In::TabPrev { (self.tab + t - 1) % t } else { (self.tab + 1) % t };
+                    self.moves_scroll = 0;
+                }
+                return Act::None;
+            }
+            In::PageUp | In::PageDown => {
+                let page = (self.rows_visible * self.cols).max(1);
+                self.sel = if i == In::PageUp { self.sel.saturating_sub(page) } else { (self.sel + page).min(n.saturating_sub(1)) };
+                if !self.expanded {
+                    self.focus = Focus::Grid;
+                }
+                self.reset_details();
                 return Act::None;
             }
             _ => {}
         }
-        if self.expanded {
-            match i {
-                In::Up => self.panel_scroll = (self.panel_scroll - 80.0).max(0.0),
-                In::Down => self.panel_scroll += 80.0,
-                In::Left | In::Right => {
-                    let n = self.shown.len().max(1);
-                    self.sel = if i == In::Left { (self.sel + n - 1) % n } else { (self.sel + 1) % n };
-                    self.panel_scroll = 0.0;
-                }
-                In::Back => {
-                    self.expanded = false;
-                    self.panel_scroll = 0.0;
-                }
-                In::Accept => return self.show_in_bank(),
-                _ => {}
-            }
-            return Act::None;
-        }
         match self.focus {
-            Focus::Bar(c) => match i {
-                In::Left => self.focus = Focus::Bar(c.saturating_sub(1)),
-                In::Right => self.focus = Focus::Bar((c + 1).min(CHIPS.len() - 1)),
-                In::Down | In::Back => self.focus = Focus::Grid,
-                In::Accept => self.press_chip(c),
-                _ => {}
-            },
+            Focus::Bar(c) => {
+                let chips = self.chips();
+                match i {
+                    In::Left => self.focus = Focus::Bar(c.saturating_sub(1)),
+                    In::Right => self.focus = Focus::Bar((c + 1).min(chips.len() - 1)),
+                    In::Down | In::Back => self.focus = Focus::Grid,
+                    In::Accept => self.press_chip(c),
+                    _ => {}
+                }
+            }
+            Focus::Detail(row) => {
+                let moves = self.cur().map(|k| self.moves_for(k).1.len()).unwrap_or(0);
+                match (i, row) {
+                    (In::Back, _) => {
+                        self.expanded = false;
+                        self.focus = Focus::Grid;
+                    }
+                    (In::Left | In::Right, 0) => return self.input(if i == In::Left { In::TabPrev } else { In::TabNext }),
+                    (In::Left | In::Right, _) => {
+                        let n = n.max(1);
+                        self.sel = if i == In::Left { (self.sel + n - 1) % n } else { (self.sel + 1) % n };
+                        self.reset_details();
+                    }
+                    (In::Down, 0) => self.focus = Focus::Detail(1),
+                    (In::Down, 1) if self.moves_open && moves > 0 => self.focus = Focus::Detail(2),
+                    (In::Down, 2) => self.moves_scroll = (self.moves_scroll + 1).min(moves.saturating_sub(1)),
+                    (In::Up, 2) if self.moves_scroll == 0 => self.focus = Focus::Detail(1),
+                    (In::Up, 2) => self.moves_scroll -= 1,
+                    (In::Up, 1) => self.focus = Focus::Detail(0),
+                    (In::Accept, 1) => self.moves_open = !self.moves_open,
+                    (In::Accept, _) => return self.show_in_bank(),
+                    _ => {}
+                }
+            }
             Focus::Grid => {
-                let n = self.shown.len();
                 let cols = self.cols.max(1);
                 match i {
                     In::Left => self.sel = self.sel.saturating_sub(1),
@@ -302,36 +627,91 @@ impl DexView {
                     In::Back => return Act::Close,
                     _ => {}
                 }
-                self.panel_scroll = 0.0;
+                self.reset_details();
             }
         }
         Act::None
     }
 
-    fn press_chip(&mut self, c: usize) {
-        self.focus = Focus::Bar(c);
+    fn choose(&mut self, ci: usize, k: usize) {
+        let Some(&c) = self.chips().get(ci) else { return };
         match c {
-            0 => self.typing = true,
-            7 => {
+            Chip::Dex => {
+                self.popup = None;
+                let hacks: Vec<String> = self.hack_games().iter().map(|g| g.title.clone()).collect();
+                self.which = k.checked_sub(1).and_then(|i| hacks.get(i).cloned());
+                self.pick.clear();
                 self.query.clear();
-                self.pick = [0; 8];
-                self.refilter();
+                self.sel = 0;
+                self.tab = 0;
+                self.focus = Focus::Grid;
+                self.scroll = -1.0;
+                self.rebuild();
+            }
+            Chip::Hacks => {
+                // Ticks stay open so several can be changed.
+                let hacks: Vec<String> = self.hack_games().iter().map(|g| g.title.clone()).collect();
+                if let Some(t) = hacks.get(k) {
+                    match self.include.iter().position(|x| x == t) {
+                        Some(i) => {
+                            self.include.remove(i);
+                        }
+                        None => self.include.push(t.clone()),
+                    }
+                    let mut s = crate::settings::get();
+                    s.dex_include = self.include.clone();
+                    crate::settings::save(&s);
+                    self.rebuild();
+                    let opts = self.options(Chip::Hacks);
+                    if let Some(p) = &mut self.popup {
+                        p.options = opts;
+                        p.sel = k;
+                    }
+                }
             }
             _ => {
-                let mut p = Popup::new(c, self.options(c), self.pick[c]);
+                self.popup = None;
+                self.pick.insert(c, k);
+                self.refilter();
+            }
+        }
+    }
+
+    fn press_chip(&mut self, ci: usize) {
+        self.focus = Focus::Bar(ci);
+        let Some(&c) = self.chips().get(ci) else { return };
+        match c {
+            Chip::Search => self.typing = true,
+            Chip::Clear => {
+                self.query.clear();
+                self.pick.retain(|c, _| *c == Chip::Dex);
+                self.focus = Focus::Bar(0);
+                self.refilter();
+            }
+            Chip::Hacks if self.hack_games().is_empty() => self.toast = Some("No ROM hacks or fan games with a Pokédex Lantern can read yet".into()),
+            _ => {
+                let cur = match c {
+                    Chip::Dex => self.which.as_ref().and_then(|t| self.hack_games().iter().position(|g| &g.title == t)).map(|i| i + 1).unwrap_or(0),
+                    Chip::Hacks => 0,
+                    _ => self.picked(c),
+                };
+                let mut p = Popup::new(ci, self.options(c), cur);
                 p.w = 300.0;
+                if c == Chip::Hacks {
+                    p.title = Some("Included in the main Pokédex (A ticks / unticks)".into());
+                }
                 self.popup = Some(p);
             }
         }
     }
 
     fn show_in_bank(&mut self) -> Act {
-        let Some(n) = self.cur() else { return Act::None };
-        if self.owned[n as usize - 1].is_empty() {
+        let Some(k) = self.cur() else { return Act::None };
+        if self.owned.get(&k).is_none_or(|o| o.is_empty()) {
             self.toast = Some("None in your saves right now".into());
             return Act::None;
         }
-        Act::Show(crate::bank::dex::dex().name(n))
+        Act::Show(self.name(k))
     }
 
     /// Typing in the search chip. Returns true when the event was used.
@@ -356,14 +736,14 @@ impl DexView {
         true
     }
 
-    /// A click: on a cell (true when it was already selected), a chip, or the panel.
+    /// A click on a cell (true when it was already selected), chip, tab or the panel.
     pub fn click(&mut self, list: u8, i: usize) -> bool {
         match list {
             GRID => {
                 self.focus = Focus::Grid;
                 let again = self.sel == i;
                 self.sel = i.min(self.shown.len().saturating_sub(1));
-                self.panel_scroll = 0.0;
+                self.reset_details();
                 again
             }
             BAR => {
@@ -371,8 +751,22 @@ impl DexView {
                 self.press_chip(i);
                 false
             }
+            TABS => {
+                self.tab = i;
+                self.moves_scroll = 0;
+                false
+            }
+            MOVES => {
+                self.moves_open = !self.moves_open;
+                if !self.expanded && self.moves_open {
+                    self.expanded = true;
+                }
+                self.focus = Focus::Detail(if self.moves_open { 2 } else { 1 });
+                false
+            }
             PANEL => {
                 self.expanded = !self.expanded;
+                self.focus = if self.expanded { Focus::Detail(0) } else { Focus::Grid };
                 self.panel_scroll = 0.0;
                 false
             }
@@ -390,10 +784,13 @@ impl DexView {
     // ---- drawing ------------------------------------------------------------------
 
     /// One sprite (colour or greyed out, shiny or not) fitted in a `size` square.
-    fn sprite(&mut self, gfx: &mut Gfx, n: u16, shiny: bool, grey: bool, x: f32, y: f32, size: f32) -> bool {
-        // A caught one's own game's sprite first; any of the player's games otherwise.
-        let title = self.owned[n as usize - 1].first().map(|e| self.saves[e.0].clone()).unwrap_or_default();
-        let want = crate::sprites::Want { national: Some(n), species: String::new(), shiny, form: 0 };
+    #[allow(clippy::too_many_arguments)]
+    fn sprite(&mut self, gfx: &mut Gfx, k: u32, shiny: bool, grey: bool, x: f32, y: f32, size: f32, alpha: u8) -> bool {
+        let title = match &self.which {
+            Some(t) => t.clone(),
+            None => self.owned.get(&k).and_then(|o| o.first()).map(|e| self.saves[e.0].title.clone()).unwrap_or_default(),
+        };
+        let want = crate::sprites::Want { national: (k < FAKEMON).then_some(k as u16), species: self.name(k), shiny, form: 0 };
         let Some(path) = crate::sprites::find(&self.lib, &title, &want) else { return false };
         let tex = self.tex.entry((path.clone(), grey, size as u32)).or_insert_with(|| {
             let img = trim(&image::open(&path).ok()?.to_rgba8());
@@ -412,49 +809,77 @@ impl DexView {
         let q = t.query();
         let sc = (size / q.width as f32).min(size / q.height as f32).min(1.0);
         let (w, h) = (q.width as f32 * sc, q.height as f32 * sc);
-        t.set_alpha_mod(255);
+        t.set_alpha_mod(alpha);
         let _ = gfx.canvas.copy(t, None, gfx.r(x + (size - w) / 2.0, y + (size - h) / 2.0, w, h));
         true
     }
 
     pub fn draw(&mut self, gfx: &mut Gfx, dt: f32, xbox: bool) {
+        // New games read in the background: pick them up.
+        if self.games_checked.elapsed().as_millis() > 800 {
+            self.games_checked = Instant::now();
+            let g = dexdata::games();
+            if g.len() != self.games.len() {
+                self.games = g;
+                self.rebuild();
+            }
+        }
+        self.turn += ((self.shiny as u8 as f32) - self.turn) * (1.0 - (-dt * 9.0).exp());
         let lw = gfx.lw();
         let th = theme();
         let m = 100.0;
-        let caught = self.owned.iter().filter(|o| !o.is_empty()).count();
-        gfx.text("POKÉ BANK · POKÉDEX", 20.0, true, m, 50.0, rgba(255, 255, 255, 170), Align::Left);
-        let heading = if self.filtering() { format!("{} match · {caught} of {DEX_MAX} in your saves", self.shown.len()) } else { format!("{caught} of {DEX_MAX} in your saves") };
+        let caught = self.owned.len();
+        let total = self.all_keys().len();
+        let title = match &self.which {
+            Some(t) => format!("POKÉ BANK · {} POKÉDEX", t.replace("Pokémon ", "").to_uppercase()),
+            None => "POKÉ BANK · POKÉDEX".into(),
+        };
+        gfx.text(&title, 20.0, true, m, 50.0, rgba(255, 255, 255, 170), Align::Left);
+        let heading = if self.filtering() { format!("{} match · {caught} of {total} in your saves", self.shown.len()) } else { format!("{caught} of {total} in your saves") };
         gfx.text(&heading, 36.0, true, m, 80.0, WHITE, Align::Left);
 
-        // Filter chips.
+        // Filter chips, each in its own colour.
         let panel_w = if self.expanded { lw - 2.0 * m } else { (lw * 0.3).clamp(420.0, 560.0) };
         let mut cx = m;
         let cy = 140.0;
         let mut popup_at = None;
-        for (c, name) in CHIPS.iter().enumerate() {
-            let label = match c {
-                0 if self.typing => format!("Search: {}▏", self.query),
-                0 if !self.query.is_empty() => format!("Search: {}", self.query),
-                0 => "Search".to_string(),
-                7 => "Clear".to_string(),
-                _ if self.pick[c] > 0 => self.options(c).get(self.pick[c]).cloned().unwrap_or_default(),
-                _ => format!("{name} ▾"),
+        for (ci, c) in self.chips().into_iter().enumerate() {
+            let value = match c {
+                Chip::Search if self.typing => format!("Search: {}▏", self.query),
+                Chip::Search if !self.query.is_empty() => format!("Search: {}", self.query),
+                Chip::Search | Chip::Clear => c.label().to_string(),
+                Chip::Dex => match &self.which {
+                    Some(t) => format!("{} ▾", t.replace("Pokémon ", "")),
+                    None => "Main Pokédex ▾".into(),
+                },
+                Chip::Hacks => format!("Hacks: {} ▾", self.include.len()),
+                _ if self.picked(c) > 0 => self.options(c).get(self.picked(c)).cloned().unwrap_or_default(),
+                _ => format!("{} ▾", c.label()),
             };
-            if c == 7 && !self.filtering() {
-                continue;
-            }
-            let w = gfx.measure(&label, 17.0, true).0 + 30.0;
-            let on = self.focus == Focus::Bar(c) && !self.expanded;
-            let active = (c == 0 && !self.query.is_empty()) || (c > 0 && c < 7 && self.pick[c] > 0);
-            let fill = if on { WHITE } else if active { with_alpha(th.accent, 255) } else { lighten(th.panel, 16) };
-            let tc = if on { INK } else if active { ink_on(th.accent) } else { WHITE };
+            let w = gfx.measure(&value, 17.0, true).0 + 30.0;
+            let on = self.focus == Focus::Bar(ci);
+            let active = match c {
+                Chip::Search => !self.query.is_empty(),
+                Chip::Dex => self.which.is_some(),
+                Chip::Hacks => !self.include.is_empty(),
+                Chip::Clear => false,
+                _ => self.picked(c) > 0,
+            };
+            let col = c.color();
+            let (fill, tc) = if on {
+                (WHITE, INK)
+            } else if active {
+                (col, ink_on(col))
+            } else {
+                (mix(th.panel, col, 0.28), lift(col))
+            };
             gfx.pill(cx, cy, w, 34.0, fill);
-            gfx.text(&label, 17.0, true, cx + 15.0, cy + 7.0, tc, Align::Left);
-            gfx.hit(cx, cy, w, 34.0, Hit::Item(BAR, c));
-            if c == 0 && self.typing {
+            gfx.text(&value, 17.0, true, cx + 15.0, cy + 7.0, tc, Align::Left);
+            gfx.hit(cx, cy, w, 34.0, Hit::Item(BAR, ci));
+            if c == Chip::Search && self.typing {
                 gfx.field = Some((cx, cy, w, 34.0));
             }
-            if self.popup.as_ref().is_some_and(|p| p.owner == c) {
+            if self.popup.as_ref().is_some_and(|p| p.owner == ci) {
                 popup_at = Some((cx, cy + 42.0));
             }
             cx += w + 10.0;
@@ -465,6 +890,7 @@ impl DexView {
         let gw = lw - 2.0 * m - panel_w - 40.0;
         let cell: f32 = 100.0;
         let visible = ((1080.0 - top - 110.0) / cell).floor().max(1.0) as usize;
+        self.rows_visible = visible;
         if !self.expanded {
             let cols = ((gw / cell).floor() as usize).max(1);
             self.cols = cols;
@@ -475,11 +901,11 @@ impl DexView {
             let last = ((self.scroll.ceil() as usize + visible + 1) * cols).min(self.shown.len());
             gfx.canvas.set_clip_rect(Some(gfx.r(m - 10.0, top - 6.0, gw + 20.0, visible as f32 * cell + 8.0)));
             for i in first..last {
-                let n = self.shown[i];
+                let k = self.shown[i];
                 let (c, r) = (i % cols, i / cols);
                 let x = m + c as f32 * cell;
                 let y = top + (r as f32 - self.scroll) * cell;
-                let have = !self.owned[n as usize - 1].is_empty();
+                let have = self.owned.contains_key(&k);
                 let sel = i == self.sel && self.focus == Focus::Grid;
                 if sel {
                     crate::rounded_rect(gfx, x, y, cell - 8.0, cell - 8.0, 14.0, WHITE);
@@ -492,18 +918,24 @@ impl DexView {
                     gfx.hit(x, y, cell - 8.0, cell - 8.0, Hit::Item(GRID, i));
                 }
                 let shiny = self.shiny && i == self.sel;
-                if !self.sprite(gfx, n, shiny, !have, x + 10.0, y + 4.0, 72.0) {
+                if !self.sprite(gfx, k, shiny, !have, x + 10.0, y + 4.0, 72.0, 255) {
                     gfx.text("?", 28.0, true, x + (cell - 8.0) / 2.0, y + 22.0, rgba(255, 255, 255, if sel { 0 } else { 60 }), Align::Center);
                 }
                 let nc = if sel { rgba(12, 14, 20, 200) } else { rgba(255, 255, 255, if have { 170 } else { 70 }) };
-                gfx.text(&format!("{n:04}"), 13.0, true, x + (cell - 8.0) / 2.0, y + cell - 26.0, nc, Align::Center);
+                let label = if k < FAKEMON { format!("{k:04}") } else { self.name(k).chars().take(10).collect() };
+                gfx.text(&label, 13.0, true, x + (cell - 8.0) / 2.0, y + cell - 26.0, nc, Align::Center);
             }
             gfx.canvas.set_clip_rect(None);
             if rows > visible {
                 scroll_bar(gfx, m + gw + 4.0, top, visible as f32 * cell, self.scroll, rows, visible);
+                // Page n of N.
+                let page = (self.sel / cols) / visible + 1;
+                let pages = rows.div_ceil(visible);
+                gfx.text(&format!("page {page} / {pages} · LT / RT"), 14.0, true, m + gw, top + visible as f32 * cell + 6.0, rgba(255, 255, 255, 120), Align::Right);
             }
             if self.shown.is_empty() {
-                gfx.text("Nothing matches. Change the filters, or Clear them.", 22.0, false, m, top + 20.0, rgba(255, 255, 255, 150), Align::Left);
+                let t = if dexdata::reading() && self.which.is_some() { "Reading this game…" } else { "Nothing matches. Change the filters, or Clear them." };
+                gfx.text(t, 22.0, false, m, top + 20.0, rgba(255, 255, 255, 150), Align::Left);
             }
         }
 
@@ -512,19 +944,14 @@ impl DexView {
         let ph = 1080.0 - top - 100.0;
         crate::rounded_rect(gfx, px, top - 8.0, panel_w, ph, 18.0, th.panel);
         gfx.hit(px, top - 8.0, panel_w, ph, Hit::Item(PANEL, 0));
-        if let Some(n) = self.cur() {
+        if let Some(k) = self.cur() {
             gfx.canvas.set_clip_rect(Some(gfx.r(px, top - 8.0, panel_w, ph)));
             let max = (self.panel_h - ph + 40.0).max(0.0);
             self.panel_scroll = self.panel_scroll.min(max);
             let y0 = top + 12.0 - self.panel_scroll;
-            let used = self.details(gfx, n, px + 24.0, y0, panel_w - 48.0);
+            let used = self.details(gfx, k, px + 24.0, y0, panel_w - 48.0, top - 8.0 + ph);
             self.panel_h = used - y0;
             gfx.canvas.set_clip_rect(None);
-            if self.expanded && self.panel_h > ph {
-                let total = (self.panel_h / 40.0) as usize;
-                let vis = (ph / 40.0) as usize;
-                scroll_bar(gfx, px + panel_w - 10.0, top, ph - 20.0, self.panel_scroll / 40.0, total, vis);
-            }
         }
 
         if let (Some(p), Some((x, y))) = (&mut self.popup, popup_at) {
@@ -534,21 +961,26 @@ impl DexView {
         if let Some(p) = &self.popup {
             p.draw(gfx);
         }
-        let shiny = if self.shiny { "Normal colours" } else { "Shiny" };
-        let caught = self.cur().is_some_and(|n| !self.owned[n as usize - 1].is_empty());
+        let shiny = if self.shiny { "Usual colours" } else { "Shiny" };
+        let caught = self.cur().is_some_and(|k| self.owned.contains_key(&k));
         let mut h: Vec<(&str, &str)> = Vec::new();
         if self.popup.is_some() {
             h.extend([("A", "Choose"), ("B", "Close")]);
         } else if self.expanded {
-            h.extend([("◀▶", "Previous / next"), ("X", "Less"), ("Y", shiny)]);
-            if caught {
-                h.push(("A", "Show in Bank"));
+            let a = match self.focus {
+                Focus::Detail(1) => Some(if self.moves_open { "Hide moves" } else { "Show moves" }),
+                _ if caught => Some("Show in Bank"),
+                _ => None,
+            };
+            h.extend([("LB", "Game"), ("RB", "Game"), ("X", "Less"), ("Y", shiny)]);
+            if let Some(a) = a {
+                h.push(("A", a));
             }
             h.push(("B", "Back"));
         } else if let Focus::Bar(_) = self.focus {
-            h.extend([("A", "Open"), ("▼", "Pokémon"), ("B", "Back")]);
+            h.extend([("A", "Open"), ("View", "Pokémon"), ("B", "Back")]);
         } else {
-            h.extend([("X", "More"), ("Y", shiny), ("LB", "Search"), ("▲", "Filters")]);
+            h.extend([("View", "Filters"), ("LT", "Page"), ("RT", "Page"), ("LB", "Game"), ("RB", "Game"), ("X", "More"), ("Y", shiny)]);
             if caught {
                 h.push(("A", "Show in Bank"));
             }
@@ -557,20 +989,34 @@ impl DexView {
         crate::hints(gfx, &h, xbox);
     }
 
-    /// The details of species `n` from (x, y), `w` wide. Returns the y it ended at.
-    fn details(&mut self, gfx: &mut Gfx, n: u16, x: f32, y: f32, w: f32) -> f32 {
+    /// The level-up moves to show for a species: (game, moves), from the selected tab's
+    /// game, else the first with a list.
+    fn moves_for(&self, k: u32) -> (String, Vec<(u8, String)>) {
+        let tabs = self.tabs(k);
+        let pick = tabs.get(self.tab).filter(|t| !t.2.is_empty()).or_else(|| tabs.iter().find(|t| !t.2.is_empty()));
+        pick.map(|t| (t.0.clone(), t.2.clone())).unwrap_or_default()
+    }
+
+    fn move_data(&self, game: &str, name: &str) -> Option<dexdata::Move> {
+        self.game(game).and_then(|g| g.moves.get(name).cloned())
+    }
+
+    /// The details of species `k` from (x, y), `w` wide. Returns the y it ended at.
+    #[allow(clippy::too_many_arguments)]
+    fn details(&mut self, gfx: &mut Gfx, k: u32, x: f32, y: f32, w: f32, bottom: f32) -> f32 {
         let th = theme();
         let accent = with_alpha(th.accent, 255);
         let dim = rgba(255, 255, 255, 120);
         let dex = crate::bank::dex::dex();
-        let own = self.owned[n as usize - 1].clone();
+        let own = self.owned.get(&k).cloned().unwrap_or_default();
         let have = !own.is_empty();
         let full = self.expanded;
         let mut yy = y;
 
         // Name line.
-        gfx.text(&format!("#{n:04}"), 16.0, true, x, yy + 10.0, accent, Align::Left);
-        let nw = gfx.text(&dex.name(n), 30.0, true, x + 64.0, yy, WHITE, Align::Left);
+        let num = if k < FAKEMON { format!("#{k:04}") } else { "new".into() };
+        gfx.text(&num, 16.0, true, x, yy + 10.0, accent, Align::Left);
+        let nw = gfx.text(&self.name(k), 30.0, true, x + 64.0, yy, WHITE, Align::Left);
         if self.shiny {
             gfx.text("✦ shiny", 16.0, true, x + 64.0 + nw + 12.0, yy + 12.0, rgba(255, 215, 110, 255), Align::Left);
         }
@@ -579,14 +1025,30 @@ impl DexView {
         }
         yy += 48.0;
 
-        // Sprite with the basics beside it.
+        // Sprite carousel: the usual and the shiny sprite on a turning ring; the one at
+        // the back is smaller, higher and greyed out. Y turns the ring.
         let size = if full { 170.0 } else { 120.0 };
-        if !self.sprite(gfx, n, self.shiny, !have, x, yy, size) {
-            gfx.text("No picture yet", 15.0, false, x + size / 2.0, yy + size / 2.0 - 10.0, dim, Align::Center);
+        let ring = size + 70.0;
+        let mut order = [(false, self.turn.abs()), (true, (self.turn - 1.0).abs())];
+        // Back one first, then the front one over it.
+        order.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for (shiny, d) in order {
+            let a = d * std::f32::consts::PI;
+            let front = (a.cos() + 1.0) / 2.0;
+            let s = size * (0.6 + 0.4 * front);
+            // Round the ring: the back one sits up and to the right, peeking out.
+            let side = if shiny { -1.0 } else { 1.0 };
+            let sx = x + (ring - s) / 2.0 - 20.0 + a.sin() * side * 40.0 + 62.0 * (1.0 - front);
+            let sy = yy + (size - s) / 2.0 + 6.0 - 30.0 * (1.0 - front);
+            let grey = !have || front < 0.5;
+            let alpha = (120.0 + 135.0 * front) as u8;
+            if !self.sprite(gfx, k, shiny, grey, sx, sy, s, alpha) && front > 0.5 {
+                gfx.text("No picture yet", 15.0, false, x + ring / 2.0, yy + size / 2.0 - 10.0, dim, Align::Center);
+            }
         }
-        let bx = x + size + 20.0;
+        let bx = x + ring + 16.0;
         let mut by = yy;
-        if let Some((a, b)) = crate::bank::convert::types(n) {
+        if let Some((a, b)) = self.types(k) {
             let mut tx = bx;
             for t in if a == b { vec![a] } else { vec![a, b] } {
                 tx += type_badge(gfx, t as usize, tx, by) + 8.0;
@@ -598,8 +1060,10 @@ impl DexView {
             gfx.text(v, 17.0, false, bx + 86.0, *by, WHITE, Align::Left);
             *by += 24.0;
         };
-        facts(gfx, "GEN", &generation(n).to_string(), &mut by);
-        if let Some(s) = dex.species.get(&n) {
+        if let Some(g) = generation(k) {
+            facts(gfx, "GEN", &g.to_string(), &mut by);
+        }
+        if let Some(s) = (k < FAKEMON).then(|| dex.species.get(&(k as u16))).flatten() {
             let g = match s.gender_rate {
                 r if r < 0 => "Genderless".to_string(),
                 0 => "Male only".to_string(),
@@ -611,22 +1075,21 @@ impl DexView {
         }
         yy = (yy + size).max(by) + 14.0;
 
-        // Two columns when opened out: stats + matchups | entries + places + saves.
-        let (cw, x2, y_right) = if full { ((w - 40.0) / 2.0, x + (w - 40.0) / 2.0 + 40.0, yy) } else { (w, x, 0.0) };
+        // Opened out: two columns (facts | entries and moves).
+        let (cw, x2, y_right) = if full { ((w - 40.0) / 2.0, x + (w - 40.0) / 2.0 + 40.0, y + 48.0) } else { (w, x, 0.0) };
 
         // Base stats.
-        if let Some(st) = dexdata::base_stats(n) {
+        if let Some(st) = self.stats(k) {
             section(gfx, "BASE STATS", x, yy);
             yy += 22.0;
-            // Compact: two columns of three. Opened out: one column.
             let (per_col, col_w) = if full { (6, cw) } else { (3, (cw - 24.0) / 2.0) };
             let top = yy;
-            for (k, v) in st.iter().enumerate() {
-                let sx = x + (k / per_col) as f32 * (col_w + 24.0);
-                let sy = top + (k % per_col) as f32 * 20.0;
+            for (i, v) in st.iter().enumerate() {
+                let sx = x + (i / per_col) as f32 * (col_w + 24.0);
+                let sy = top + (i % per_col) as f32 * 20.0;
                 let bar_x = sx + 64.0;
                 let bar_w = col_w - 64.0 - 36.0;
-                gfx.text(STAT_NAMES[k], 14.0, true, sx, sy + 1.0, dim, Align::Left);
+                gfx.text(STAT_NAMES[i], 14.0, true, sx, sy + 1.0, dim, Align::Left);
                 gfx.fill(bar_x, sy + 5.0, bar_w, 9.0, rgba(255, 255, 255, 22));
                 gfx.fill(bar_x, sy + 5.0, bar_w * (*v as f32 / 200.0).min(1.0), 9.0, stat_color(*v));
                 gfx.text(&v.to_string(), 15.0, true, sx + col_w, sy, WHITE, Align::Right);
@@ -638,8 +1101,8 @@ impl DexView {
             yy += 30.0;
         }
 
-        // Type matchups: what hits it hard, what it shrugs off.
-        if let Some((a, b)) = crate::bank::convert::types(n) {
+        // Type matchups.
+        if let Some((a, b)) = self.types(k) {
             let mu = dexdata::matchups(a, b);
             section(gfx, "TAKES FROM", x, yy);
             yy += 24.0;
@@ -677,105 +1140,182 @@ impl DexView {
         let mut ry = if full { y_right } else { yy };
         let rx = x2;
 
-        // Dex entries from the player's games: one when compact, all (same text grouped)
-        // when opened out.
-        let entries = dexdata::entries(n);
+        // One coloured tab per game: its Pokédex entry (and its moves below).
+        let tabs = self.tabs(k);
         section(gfx, "POKÉDEX ENTRY", rx, ry);
         ry += 22.0;
-        if entries.is_empty() {
-            let t = if dexdata::reading() { "Reading your games…" } else { "None of your games has an entry Lantern can read" };
+        if tabs.is_empty() {
+            let t = if dexdata::reading() { "Reading your games…" } else { "None of these games has an entry Lantern can read" };
             gfx.text(t, 16.0, false, rx, ry, dim, Align::Left);
             ry += 26.0;
         } else {
-            // Same text in several games: one entry listing them.
-            let mut grouped: Vec<(Vec<String>, String)> = Vec::new();
-            for (g, e) in entries {
-                let g = g.replace("Pokémon ", "");
-                match grouped.iter_mut().find(|(_, t)| *t == e) {
-                    Some((gs, _)) => gs.push(g),
-                    None => grouped.push((vec![g], e)),
+            let tab = self.tab.min(tabs.len() - 1);
+            let mut tx = rx;
+            let tab_focus = self.focus == Focus::Detail(0);
+            let max_lines = if full { 4 } else { 2 };
+            let mut line = 0;
+            for (i, (g, ..)) in tabs.iter().enumerate() {
+                let label = g.replace("Pokémon ", "");
+                let tw = gfx.measure(&label, 13.0, true).0 + 18.0;
+                if tx + tw > rx + cw && tx > rx {
+                    line += 1;
+                    if line >= max_lines {
+                        gfx.text(&format!("+{}", tabs.len() - i), 13.0, true, tx, ry + 4.0, dim, Align::Left);
+                        break;
+                    }
+                    tx = rx;
+                    ry += 28.0;
                 }
+                let col = game_color(g);
+                let on = i == tab;
+                let fill = if on { col } else { mix(th.panel, col, 0.3) };
+                gfx.pill(tx, ry, tw, 24.0, fill);
+                if on && tab_focus {
+                    gfx.pill(tx - 2.0, ry + 25.0, tw + 4.0, 3.0, WHITE);
+                }
+                gfx.text(&label, 13.0, true, tx + tw / 2.0, ry + 4.0, if on { ink_on(col) } else { lift(col) }, Align::Center);
+                gfx.hit(tx, ry, tw, 24.0, Hit::Item(TABS, i));
+                tx += tw + 6.0;
             }
-            let shown = if full { grouped.len() } else { 1 };
-            for (gs, e) in grouped.iter().take(shown) {
-                gfx.text(&gs.join(" · "), 13.0, true, rx, ry, accent, Align::Left);
-                ry += 20.0;
-                let lines = crate::wrap(gfx, e, 16.0, cw);
-                let keep = if full { lines.len() } else { 2 };
-                for (k, l) in lines.iter().take(keep).enumerate() {
-                    let l = if !full && k == keep - 1 && lines.len() > keep { format!("{l}…") } else { l.clone() };
-                    gfx.text(&l, 16.0, false, rx, ry, rgba(255, 255, 255, 220), Align::Left);
+            ry += 34.0;
+            let (g, entry, _) = &tabs[tab];
+            match entry {
+                Some(e) => {
+                    let lines = crate::wrap(gfx, e, 16.0, cw);
+                    let keep = if full { lines.len() } else { 3 };
+                    for (i, l) in lines.iter().take(keep).enumerate() {
+                        let l = if !full && i == keep - 1 && lines.len() > keep { format!("{l}…") } else { l.clone() };
+                        gfx.text(&l, 16.0, false, rx, ry, rgba(255, 255, 255, 220), Align::Left);
+                        ry += 21.0;
+                    }
+                }
+                None => {
+                    gfx.text(&format!("{} has no entry for it", g.replace("Pokémon ", "")), 16.0, false, rx, ry, dim, Align::Left);
                     ry += 21.0;
                 }
-                ry += 8.0;
             }
-            if !full && grouped.len() > 1 {
-                gfx.text(&format!("+{} more from your other games (X)", grouped.len() - 1), 14.0, true, rx, ry, dim, Align::Left);
-                ry += 24.0;
-            }
+            ry += 10.0;
         }
-        ry += 6.0;
 
-        // In the player's saves.
-        section(gfx, "IN YOUR SAVES", rx, ry);
-        ry += 22.0;
-        if own.is_empty() {
-            gfx.text("None right now", 16.0, false, rx, ry, dim, Align::Left);
+        // Level-up moves: collapsible; opened out, a scrolling list.
+        let (mgame, moves) = self.moves_for(k);
+        if !moves.is_empty() {
+            let hf = self.focus == Focus::Detail(1);
+            let arrow = if self.moves_open && full { "▾" } else { "▸" };
+            let head = format!("{arrow} LEVEL-UP MOVES · {} ({})", mgame.replace("Pokémon ", ""), moves.len());
+            if hf {
+                gfx.pill(rx - 8.0, ry - 4.0, cw + 16.0, 26.0, lighten(th.panel, 30));
+            }
+            gfx.text(&head, 13.0, true, rx, ry, if hf { WHITE } else { dim }, Align::Left);
+            gfx.hit(rx - 8.0, ry - 4.0, cw + 16.0, 26.0, Hit::Item(MOVES, 0));
             ry += 26.0;
+            if self.moves_open && full {
+                let row = 26.0;
+                let room = ((bottom - ry - 20.0) / row).floor().max(3.0) as usize;
+                let start = self.moves_scroll.saturating_sub(room / 2).min(moves.len().saturating_sub(room.min(moves.len())));
+                let list_focus = self.focus == Focus::Detail(2);
+                let list_top = ry;
+                for (i, (lv, name)) in moves.iter().enumerate().skip(start).take(room) {
+                    let on = list_focus && i == self.moves_scroll;
+                    if on {
+                        gfx.pill(rx - 8.0, ry - 3.0, cw + 16.0, row - 2.0, lighten(th.panel, 30));
+                    }
+                    let lvl = if *lv == 0 { "Evo".to_string() } else { format!("Lv {lv}") };
+                    gfx.text(&lvl, 14.0, true, rx, ry + 1.0, dim, Align::Left);
+                    gfx.text(name, 16.0, false, rx + 60.0, ry, WHITE, Align::Left);
+                    if let Some(md) = self.move_data(&mgame, name) {
+                        if let Some(t) = md.ty {
+                            type_chip(gfx, t as usize, short(t as usize), rx + cw - 210.0, ry, 50.0);
+                        }
+                        let cat = match md.cat {
+                            Some(0) => "Phys",
+                            Some(1) => "Spec",
+                            Some(2) => "Status",
+                            _ => "",
+                        };
+                        gfx.text(cat, 13.0, true, rx + cw - 150.0, ry + 2.0, dim, Align::Left);
+                        let pw = if md.power > 1 { md.power.to_string() } else { "—".into() };
+                        gfx.text(&pw, 15.0, true, rx + cw - 60.0, ry, WHITE, Align::Right);
+                        let acc = if md.acc > 0 && md.acc <= 100 { format!("{}%", md.acc) } else { "—".into() };
+                        gfx.text(&acc, 15.0, false, rx + cw, ry, rgba(255, 255, 255, 180), Align::Right);
+                    }
+                    ry += row;
+                }
+                if moves.len() > room {
+                    scroll_bar(gfx, rx + cw + 12.0, list_top, room as f32 * row, start as f32, moves.len(), room);
+                }
+            }
+            ry += 8.0;
         }
-        let keep = if full { own.len() } else { 3 };
-        for (ri, count, shiny) in own.iter().take(keep) {
+
+        // In the player's saves (left column when opened out).
+        let (mut ly, lx) = if full { (yy, x) } else { (ry, rx) };
+        section(gfx, "IN YOUR SAVES", lx, ly);
+        ly += 22.0;
+        if own.is_empty() {
+            gfx.text("None right now", 16.0, false, lx, ly, dim, Align::Left);
+            ly += 26.0;
+        }
+        let keep = if full { own.len() } else { 2 };
+        for (si, count, shiny) in own.iter().take(keep) {
             let right = if *shiny > 0 { format!("{count} ({shiny} shiny)") } else { count.to_string() };
-            gfx.text(&self.saves[*ri].replace("Pokémon ", ""), 16.0, false, rx, ry, WHITE, Align::Left);
-            gfx.text(&right, 16.0, true, rx + cw, ry, accent, Align::Right);
-            ry += 22.0;
+            gfx.text(&self.saves[*si].title.replace("Pokémon ", ""), 16.0, false, lx, ly, WHITE, Align::Left);
+            gfx.text(&right, 16.0, true, lx + cw, ly, accent, Align::Right);
+            ly += 22.0;
         }
         if own.len() > keep {
-            gfx.text(&format!("+{} more (X)", own.len() - keep), 14.0, true, rx, ry, dim, Align::Left);
-            ry += 22.0;
+            gfx.text(&format!("+{} more (X)", own.len() - keep), 14.0, true, lx, ly, dim, Align::Left);
+            ly += 22.0;
         }
-        ry += 8.0;
+        ly += 8.0;
 
-        // Where the official games have it.
-        let found = dexdata::found_in(n);
-        section(gfx, "FOUND IN", rx, ry);
-        ry += 22.0;
-        if found.is_empty() {
-            for l in crate::wrap(gfx, "Not in the wild or as a gift in the official games Lantern knows (Gen 3–7)", 16.0, cw) {
-                gfx.text(&l, 16.0, false, rx, ry, dim, Align::Left);
-                ry += 21.0;
+        // Where it's found: the official games (main Pokédex) and each source game's own
+        // places (hacks, fan games).
+        let mut found: Vec<(String, Vec<String>)> = Vec::new();
+        if self.which.is_none() && k < FAKEMON {
+            found.extend(dexdata::found_in(k as u16).iter().map(|(g, p)| (g.to_string(), p.clone())));
+        }
+        for (g, s) in self.in_games(k) {
+            if !s.places.is_empty() && (g.kind != "official" || self.which.is_some()) {
+                found.push((g.title.replace("Pokémon ", ""), s.places.clone()));
             }
-            ry += 4.0;
+        }
+        section(gfx, "FOUND IN", lx, ly);
+        ly += 22.0;
+        if found.is_empty() {
+            for l in crate::wrap(gfx, "Not in the wild or as a gift in the games Lantern can read", 16.0, cw) {
+                gfx.text(&l, 16.0, false, lx, ly, dim, Align::Left);
+                ly += 21.0;
+            }
         } else if full {
-            for (g, places) in found {
-                gfx.text(g, 14.0, true, rx, ry + 1.0, accent, Align::Left);
+            for (g, places) in &found {
+                gfx.text(g, 14.0, true, lx, ly + 1.0, lift(game_color(g)), Align::Left);
                 for l in crate::wrap(gfx, &places.join(", "), 15.0, cw - 118.0) {
-                    gfx.text(&l, 15.0, false, rx + 118.0, ry, rgba(255, 255, 255, 210), Align::Left);
-                    ry += 20.0;
+                    gfx.text(&l, 15.0, false, lx + 118.0, ly, rgba(255, 255, 255, 210), Align::Left);
+                    ly += 20.0;
                 }
-                ry += 4.0;
+                ly += 4.0;
             }
         } else {
-            // One line: as many game names as fit, then how many more.
-            let names: Vec<&str> = found.iter().map(|(g, _)| *g).collect();
+            let names: Vec<&str> = found.iter().map(|(g, _)| g.as_str()).collect();
             let mut line = String::new();
-            let mut k = 0;
-            while k < names.len() {
-                let next = if line.is_empty() { names[k].to_string() } else { format!("{line}, {}", names[k]) };
+            let mut i = 0;
+            while i < names.len() {
+                let next = if line.is_empty() { names[i].to_string() } else { format!("{line}, {}", names[i]) };
                 if gfx.measure(&next, 16.0, false).0 > cw - 120.0 {
                     break;
                 }
                 line = next;
-                k += 1;
+                i += 1;
             }
-            if k < names.len() {
-                line = format!("{line} +{} more", names.len() - k);
+            if i < names.len() {
+                line = format!("{line} +{} more", names.len() - i);
             }
-            gfx.text(&line, 16.0, false, rx, ry, rgba(255, 255, 255, 210), Align::Left);
-            gfx.text("places: X", 14.0, true, rx + cw, ry + 2.0, dim, Align::Right);
-            ry += 22.0;
+            gfx.text(&line, 16.0, false, lx, ly, rgba(255, 255, 255, 210), Align::Left);
+            gfx.text("places: X", 14.0, true, lx + cw, ly + 2.0, dim, Align::Right);
+            ly += 22.0;
         }
-        yy.max(ry)
+        yy.max(ry).max(ly)
     }
 }
 
@@ -783,7 +1323,7 @@ fn section(gfx: &mut Gfx, t: &str, x: f32, y: f32) {
     gfx.text(t, 13.0, true, x, y, rgba(255, 255, 255, 120), Align::Left);
 }
 
-/// Short type names for the matchup chips.
+/// Short type names for the chips.
 fn short(t: usize) -> &'static str {
     ["NOR", "FIG", "FLY", "POI", "GRO", "ROC", "BUG", "GHO", "STE", "FIR", "WAT", "GRA", "ELE", "PSY", "ICE", "DRA", "DAR", "FAI"][t % 18]
 }
@@ -806,6 +1346,17 @@ fn stat_color(v: u8) -> Color {
 
 fn lighten(c: Color, by: u8) -> Color {
     Color::RGBA(c.r.saturating_add(by), c.g.saturating_add(by), c.b.saturating_add(by), 255)
+}
+
+/// `a` with `t` of `b` mixed in.
+fn mix(a: Color, b: Color, t: f32) -> Color {
+    let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
+    Color::RGBA(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b), 255)
+}
+
+/// A colour lifted toward white, to read on the dark panel.
+fn lift(c: Color) -> Color {
+    mix(c, WHITE, 0.45)
 }
 
 /// Dark text on light colours, white on dark ones.

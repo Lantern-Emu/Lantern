@@ -29,6 +29,10 @@ pub struct Settings {
     /// other way round. Unset: PokéSprite once it's imported (see sprites::pokesprite_first).
     #[serde(default)]
     pub sprite_source: Option<String>,
+    /// ROM hacks and fan games whose Pokédex data (entries, saves, places) the main
+    /// Pokédex includes, by title. Each one also has its own Pokédex.
+    #[serde(default)]
+    pub dex_include: Vec<String>,
     /// Save backups kept as plain files per game; older ones go into older-backups.zip.
     #[serde(default = "d_backups")]
     pub backups_kept: u32,
@@ -51,7 +55,7 @@ fn d_ff() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), sprite_source: None, backups_kept: d_backups() }
+        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), sprite_source: None, dex_include: Vec::new(), backups_kept: d_backups() }
     }
 }
 
