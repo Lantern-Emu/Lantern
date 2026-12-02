@@ -91,6 +91,11 @@ impl Reader {
         Reader { kind, gen, overlays: None, last_search: None, battlers: None }
     }
 
+    /// Whether Lantern can read battles in this game.
+    pub fn supported(&self) -> bool {
+        !matches!(self.kind, Kind::None)
+    }
+
     /// The battle going on now, if any. `party` is the player's, as last read.
     pub fn read(&mut self, core: &mut Core, party: &[PartyMon]) -> Option<Battle> {
         match self.kind {

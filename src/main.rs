@@ -4,6 +4,7 @@ mod art;
 mod balls;
 mod battle;
 mod deco;
+mod discord;
 mod icons;
 mod sprites;
 mod auto;
@@ -423,6 +424,12 @@ struct Session {
     nuz_key: String,
     /// Pause → Nuzlocke → Show the run is open: its scroll.
     nuz_view: Option<usize>,
+    /// The Discord status (discord.rs), when switched on in Settings.
+    presence: Option<discord::Presence>,
+    presence_check: Instant,
+    /// The game's name and when it started, for the Discord status.
+    presence_game: String,
+    presence_started: u64,
     /// Shiny-hunt grid: copies of this game running beside it (see hunt.rs).
     hunt: Option<hunt::Hunt>,
     /// How to start those copies; None for cores that can't have any (3DS).
@@ -549,6 +556,20 @@ impl Session {
             battle: None,
             battle_check: Instant::now(),
             nuz: nuzlocke::Tracker::load(&nuz_key),
+            presence: {
+                let level = settings::get().discord_presence;
+                match (level.as_str(), discord::app_id()) {
+                    ("off", _) => None,
+                    (_, Some(id)) => Some(discord::Presence::start(id)),
+                    (_, None) => {
+                        eprintln!("lantern: Discord status is on but no Discord app ID is set (Settings → Discord app ID)");
+                        None
+                    }
+                }
+            },
+            presence_check: Instant::now() - Duration::from_secs(10),
+            presence_game: game.title.clone(),
+            presence_started: discord::now_unix(),
             nuz_key,
             nuz_view: None,
             hud: settings::get().route_hud,
@@ -1209,9 +1230,57 @@ impl Session {
         }
         self.battle_check = Instant::now();
         self.battle = self.battle_reader.read(&mut self.core, &self.guide.party);
+        self.update_presence();
         let Some(n) = &mut self.nuz else { return Vec::new() };
         let guide = &self.guide;
-        n.update(guide.place.as_deref(), &guide.party, self.battle.as_ref(), &|s| guide.species_label(s))
+        n.update(guide.place.as_deref(), &guide.party, self.battle.as_ref(), self.battle_reader.supported(), &|s| guide.species_label(s))
+    }
+
+    /// Hands the Discord status the latest reading (every couple of seconds; the
+    /// Discord thread only sends what changed).
+    fn update_presence(&mut self) {
+        if self.presence.is_none() || self.presence_check.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        self.presence_check = Instant::now();
+        let level = settings::get().discord_presence;
+        if level == "off" {
+            self.presence = None; // ends the Discord thread, which clears the status
+            return;
+        }
+        let Some(p) = &self.presence else { return };
+        let guide = &self.guide;
+        let run = self.nuz.as_ref().map(|n| &n.run);
+        // Before the save is loaded (title screen) the place reads as whatever is in memory.
+        let loaded = !guide.live || !guide.party.is_empty();
+        let place = guide.place.clone().filter(|_| loaded).or_else(|| self.pinned.and_then(|i| guide.locs().get(i)).map(|l| l.name.to_string()));
+        let party = guide
+            .party
+            .iter()
+            .filter(|m| !m.egg)
+            .map(|m| discord::Member {
+                name: guide.species_label(m.species),
+                species: m.species,
+                level: m.level,
+                hp: m.hp,
+                max_hp: m.max_hp,
+                shiny: m.shiny,
+                dead: run.and_then(|r| r.mon(m.pid)).is_some_and(|r| r.dead.is_some()),
+            })
+            .collect();
+        let battle = self.battle.as_ref().and_then(|b| {
+            let (species, level) = b.foe.as_ref().map(|f| (f.species, f.level)).or_else(|| b.foes.iter().find(|m| m.hp > 0).map(|m| (m.species, m.level)))?;
+            Some(discord::Fight { wild: b.wild, foe: guide.species_label(species), level, left: b.foes.iter().filter(|m| m.hp > 0).count() })
+        });
+        p.set(&discord::Info {
+            game: self.presence_game.clone(),
+            place,
+            party,
+            battle,
+            nuzlocke: run.map(|r| (r.deaths(), r.wiped, r.over)),
+            started: self.presence_started,
+            level,
+        });
     }
 
     /// Pause → Nuzlocke → Show the run controls. Returns false when it closes.

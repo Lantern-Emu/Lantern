@@ -55,6 +55,8 @@ const BACKUPS: [u32; 5] = [3, 5, 10, 20, 50];
 enum Svc {
     SteamGridDb,
     TheGamesDb,
+    /// Not a key: the Discord application id for the Discord status (discord.rs).
+    Discord,
 }
 
 impl Svc {
@@ -62,6 +64,7 @@ impl Svc {
         match self {
             Svc::SteamGridDb => "SteamGridDB",
             Svc::TheGamesDb => "TheGamesDB",
+            Svc::Discord => "Discord application",
         }
     }
 }
@@ -70,10 +73,14 @@ fn key_path(svc: Svc) -> std::path::PathBuf {
     config_dir().join(match svc {
         Svc::SteamGridDb => "steamgriddb-key.txt",
         Svc::TheGamesDb => "thegamesdb-key.txt",
+        Svc::Discord => return crate::discord::app_id_path(),
     })
 }
 
 fn has_key(svc: Svc) -> bool {
+    if svc == Svc::Discord {
+        return crate::discord::app_id().is_some();
+    }
     std::fs::read_to_string(key_path(svc)).map(|k| k.trim().len() >= 16).unwrap_or(false)
 }
 
@@ -161,6 +168,16 @@ impl SettingsView {
                 label: "Save backups kept",
                 value: Some(s.backups_kept.to_string()),
                 desc: "How many save backups per game stay as plain files. Older ones are compressed into older-backups.zip in the same folder (~/.local/share/lantern/bank/backups), never deleted.",
+            },
+            Item {
+                label: "Discord status",
+                value: Some(crate::discord::LEVELS.iter().find(|l| l.0 == s.discord_presence).map(|l| l.1).unwrap_or("Off").to_string()),
+                desc: "Shows what you're playing on your Discord profile, like Minecraft mods do: the game, and if you like where you are, your battles, Nuzlocke run and team. Lantern only talks to the Discord app on this computer. Needs the Discord app ID below (docs/DISCORD.md). Applies from the next game you start.",
+            },
+            Item {
+                label: "Discord app ID",
+                value: Some(if has_key(Svc::Discord) { "Added ✓".into() } else { "Not added".into() }),
+                desc: "Make a Discord application once at discord.com/developers/applications (New Application, name it Lantern) and copy its Application ID here. Its name is what Discord shows after \"Playing\". The ID isn't a secret. Stored only on this computer.",
             },
             Item {
                 label: "SteamGridDB key",
@@ -270,6 +287,8 @@ impl SettingsView {
             "Route guide panel" => pick(vec!["Shown".into(), "Hidden".into()], Some((!s.route_hud) as usize)),
             "Save backups kept" => pick(BACKUPS.iter().map(|n| n.to_string()).collect(), BACKUPS.iter().position(|n| *n == s.backups_kept).or(Some(1))),
             "SteamGridDB key" | "TheGamesDB key" => pick(vec!["Paste key from clipboard".into(), "Type the key".into(), "Remove key".into()], Some(0)),
+            "Discord status" => pick(crate::discord::LEVELS.iter().map(|l| l.1.to_string()).collect(), crate::discord::LEVELS.iter().position(|l| l.0 == s.discord_presence).or(Some(0))),
+            "Discord app ID" => pick(vec!["Paste ID from clipboard".into(), "Type the ID".into(), "Remove ID".into()], Some(0)),
             _ => None,
         }
     }
@@ -298,6 +317,7 @@ impl SettingsView {
             "Motion" => s.fx_motion = MOTIONS[at(3)].0.into(),
             "Fast-forward speed" => s.ff_speed = FF_SPEEDS[at(FF_SPEEDS.len())],
             "Route guide panel" => s.route_hud = k == 0,
+            "Discord status" => s.discord_presence = crate::discord::LEVELS[at(crate::discord::LEVELS.len())].0.into(),
             "Save backups kept" => {
                 s.backups_kept = BACKUPS[at(BACKUPS.len())];
                 settings::save(&s);
@@ -318,8 +338,12 @@ impl SettingsView {
                 self.reload = true;
                 return;
             }
-            "SteamGridDB key" | "TheGamesDB key" => {
-                self.key_for = if label == "SteamGridDB key" { Svc::SteamGridDb } else { Svc::TheGamesDb };
+            "SteamGridDB key" | "TheGamesDB key" | "Discord app ID" => {
+                self.key_for = match label {
+                    "SteamGridDB key" => Svc::SteamGridDb,
+                    "TheGamesDB key" => Svc::TheGamesDb,
+                    _ => Svc::Discord,
+                };
                 match k {
                     0 => self.want_paste = true,
                     1 => {
@@ -328,7 +352,7 @@ impl SettingsView {
                     }
                     _ => {
                         let _ = std::fs::remove_file(key_path(self.key_for));
-                        self.toast = Some(format!("{} key removed", self.key_for.name()));
+                        self.toast = Some(if self.key_for == Svc::Discord { "Discord application ID removed".into() } else { format!("{} key removed", self.key_for.name()) });
                     }
                 }
                 return;
@@ -359,6 +383,17 @@ impl SettingsView {
     fn store_key(&mut self, k: &str) {
         let k = k.trim();
         let name = self.key_for.name();
+        if self.key_for == Svc::Discord {
+            if !crate::discord::valid_app_id(k) {
+                self.toast = Some("That doesn't look like a Discord Application ID (17 to 20 digits)".into());
+                return;
+            }
+            self.toast = Some(match write_atomic(&key_path(Svc::Discord), k.as_bytes()) {
+                Ok(_) => "Discord application ID saved".into(),
+                Err(e) => format!("Couldn't save the ID: {e}"),
+            });
+            return;
+        }
         if k.len() < 16 || !k.chars().all(|c| c.is_ascii_alphanumeric()) {
             self.toast = Some(format!("That doesn't look like a {name} key (it's a long string of letters and numbers)"));
             return;
@@ -572,8 +607,10 @@ impl SettingsView {
         let dy = top + items.len().min(visible) as f32 * row_h + 30.0;
         crate::rounded_rect(gfx, m - 18.0, dy - 14.0, w, 130.0, 16.0, th.panel);
         if self.typing {
-            let shown = if self.typed.is_empty() { "…".to_string() } else { "•".repeat(self.typed.len().min(40)) };
-            gfx.text("Type the key, Enter to save, Esc to cancel:", 19.0, true, m, dy, Color::RGBA(255, 210, 120, 255), Align::Left);
+            let id = self.key_for == Svc::Discord;
+            // An application ID isn't a secret: show it as typed.
+            let shown = if self.typed.is_empty() { "…".to_string() } else if id { self.typed.clone() } else { "•".repeat(self.typed.len().min(40)) };
+            gfx.text(if id { "Type the ID, Enter to save, Esc to cancel:" } else { "Type the key, Enter to save, Esc to cancel:" }, 19.0, true, m, dy, Color::RGBA(255, 210, 120, 255), Align::Left);
             gfx.text(&shown, 22.0, false, m, dy + 36.0, WHITE, Align::Left);
             gfx.field = Some((m - 18.0, dy - 14.0, w, 130.0));
         } else if let Some(it) = items.get(self.sel) {
@@ -641,13 +678,17 @@ const GUIDE: &[(&str, &str)] = &[
     ("Playing", ""),
     ("", "{Guide} or [Esc] opens the pause menu (on a Steam Deck: click both sticks)."),
     ("", "[F2] save state · [F4] load state · hold [Tab] to fast-forward · [H] route guide panel. On a controller: {Guide}+{RB} save state, {Guide}+{LB} load state, {R3} route guide panel. Change any of them in Settings → Controls…"),
+    ("Nuzlocke, battles and Discord", ""),
+    ("", "Pause menu → Nuzlocke starts a run: Lantern notes each place's first encounter, who you catch, who faints (where, and to what) and a wipe. The panel beside the game shows it; Nuzlocke → Show the run lists your team, graveyard and places."),
+    ("", "In battles (FireRed, LeafGreen, Emerald, Platinum, HeartGold, SoulSilver) the panel shows the opponent's types and weaknesses and how every move lands, both ways."),
+    ("", "Settings → Discord status shows your game (and, if you like, place, battles and team) on your Discord profile. It needs a Discord app ID: see docs/DISCORD.md."),
     ("Poké Bank", ""),
     ("", "{A} on a Pokémon: copy or move it between games or into Lantern's own bank, or rename it. {View} or [V] filters, {LB} or [F] searches, {X} or [N] rescans, {B} goes back."),
     ("", "Every save is backed up before it's read or written."),
     ("Where things live", ""),
     ("", "~/Games/Lantern (older installs: ~/Games until moved from Settings → Lantern folder) — your games (ROMs, Fan Games), Patches, Gifts, Game Art, System Files and Imports (e.g. your PokéSprite zip)."),
-    ("", "~/.config/lantern — library.toml, settings, controls, art choices and your console keys."),
-    ("", "~/.local/share/lantern — saves, save states, play time, Lantern's Pokémon bank, sprites and save backups (bank/backups: the newest 5 per game plus older-backups.zip)."),
+    ("", "~/.config/lantern — library.toml, settings, controls, art choices, your console keys and the Discord app ID."),
+    ("", "~/.local/share/lantern — saves, save states, play time, Nuzlocke runs (nuzlocke), Lantern's Pokémon bank, sprites and save backups (bank/backups: the newest 5 per game plus older-backups.zip)."),
     ("", "On Windows these are %APPDATA% and %LOCALAPPDATA%\\lantern; on macOS ~/Library/Application Support/lantern."),
     ("Updates and help", ""),
     ("", "Settings → Check for updates (never automatic). In a terminal: lantern --help, lantern --setup (what each game needs), lantern --tidy (keeps every file in Lantern's games folder)."),
