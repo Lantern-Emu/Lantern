@@ -191,6 +191,7 @@ Lantern runs in Game Mode as a non-Steam game:
 lantern                          start (full screen; --windowed for a window)
 lantern --setup                  what's ready for each game, and which save it will use
 lantern --doctor                 check games, patches, cores and saves
+lantern --log                    where Lantern's log is, and its last lines
 lantern --build                  build ROM hacks from a clean ROM + patch
 lantern --patch                  patch a game
 lantern --fetch-art              fill in missing artwork

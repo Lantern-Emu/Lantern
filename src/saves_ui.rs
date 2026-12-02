@@ -211,6 +211,7 @@ fn export(lib: &Library) -> Result<PathBuf, String> {
 
 impl SavesView {
     pub fn new(lib: Library, game: Option<Game>) -> Self {
+        let _s = crate::diag::step("opening Saves");
         SavesView { lib, game, page: Page::Home, sel: 0, scroll: 0.0, toast: None, changed: false, direct: false, typing: false, close_now: false, sprite_tex: Default::default(), item_tex: Default::default() }
     }
 

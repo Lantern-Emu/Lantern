@@ -548,6 +548,7 @@ pub fn warm_wants(lib: &Library, wants: Vec<(String, Want)>) -> Option<std::thre
     if RUNNING.swap(true, Ordering::SeqCst) {
         return None;
     }
+    let _s = crate::diag::step("planning sprite decoding");
     // (game title, sprites it should provide)
     let mut jobs: HashMap<String, HashSet<Want>> = HashMap::new();
     let icons_first = pokesprite_first();

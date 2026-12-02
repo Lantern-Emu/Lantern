@@ -127,6 +127,7 @@ impl State {
 }
 
 pub fn read(g: &Game) -> Result<State, String> {
+    let _s = crate::diag::step("reading the save for Cute Charm");
     let code = code(g).ok_or("Cute Charm's shiny glitch only exists in Diamond, Pearl, Platinum, HeartGold and SoulSilver")?;
     let bytes = std::fs::read(save_path(g)).map_err(|_| "this game has no save yet (save in-game first)".to_string())?;
     let (trainer, tid, sid) = crate::bank::gen4::trainer_ids(&bytes, dppt(&code))?;

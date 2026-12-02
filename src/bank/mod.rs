@@ -364,6 +364,7 @@ pub fn scan(lib: &Library) -> Vec<GameReport> {
 
 /// `force`: read every save again even if it looks unchanged.
 pub fn scan_with(lib: &Library, force: bool) -> (Vec<GameReport>, ScanInfo) {
+    let _s = crate::diag::step("scanning saves");
     let mut info = ScanInfo::default();
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let mut games = Vec::new();
@@ -405,6 +406,7 @@ pub fn scan_with(lib: &Library, force: bool) -> (Vec<GameReport>, ScanInfo) {
 /// Reads one game: with its own reader when Lantern has one, and otherwise (or when that
 /// reader can't make sense of the save) by working the save out from its contents.
 fn scan_game(lib: &Library, g: &Game) -> GameReport {
+    let _s = crate::diag::step("reading a save");
     let mut r = scan_known(lib, g);
     if !r.mons.is_empty() || r.writable {
         return r;
