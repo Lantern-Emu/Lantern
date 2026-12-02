@@ -2540,6 +2540,10 @@ fn run() -> Result<(), String> {
                 for _ in 0..n { view.nav(false, true, false, false, false); }
                 if std::env::var("LANTERN_SHOT_BANK_CONFIRM").is_ok() { view.accept(); }
             }
+            // LANTERN_SHOT_BANK_DEX=1: the Pokédex.
+            if std::env::var_os("LANTERN_SHOT_BANK_DEX").is_some() {
+                view.open_dex();
+            }
             mode = Mode::Bank(Box::new(view));
         }
         if let Ok(p) = std::env::var("LANTERN_TEST_ADD") {
@@ -2865,6 +2869,11 @@ fn run() -> Result<(), String> {
                 (Hit::Item(route_ui::LIST, i), Mode::Route(v)) => v.hover(i),
                 (Hit::Item(0, i), Mode::Bank(v)) => v.click_game(i),
                 (Hit::Item(4, o), Mode::Bank(v)) => v.click_head(o),
+                (Hit::Item(bank_ui::DEX_LIST, i), Mode::Bank(v)) => {
+                    if v.dex_click(i) {
+                        extra.push(key(Keycode::Return, false));
+                    }
+                }
                 (Hit::Item(5, i), Mode::Bank(v)) => v.click_filter(i),
                 (Hit::Item(1, i), Mode::Bank(v)) => {
                     if v.click_row(i) {
@@ -3218,6 +3227,29 @@ fn run() -> Result<(), String> {
                 }
                 Mode::Bank(view) => {
                     if view.typing && view.text_event(&ev) {
+                        continue;
+                    }
+                    // Pokédex: RB / D opens it; inside, the D-pad moves, A shows that
+                    // species in the Bank, B / RB / D closes it.
+                    let dex_key = matches!(&ev, Event::KeyDown { keycode: Some(Keycode::D), repeat: false, .. }) || nav == Some(Nav::NextSave);
+                    if view.dex_open() {
+                        match nav {
+                            _ if dex_key => view.close_dex(),
+                            Some(Nav::Back | Nav::Menu) => view.close_dex(),
+                            Some(Nav::Accept) => view.dex_accept(),
+                            Some(Nav::Up) => view.dex_nav(0, -1),
+                            Some(Nav::Down) => view.dex_nav(0, 1),
+                            Some(Nav::Left) => view.dex_nav(-1, 0),
+                            Some(Nav::Right) => view.dex_nav(1, 0),
+                            _ => {}
+                        }
+                        if let Some(t) = view.toast.take() {
+                            app.toast(t);
+                        }
+                        continue;
+                    }
+                    if dex_key {
+                        view.open_dex();
                         continue;
                     }
                     // Search: F or / on a keyboard, LB on a controller.
