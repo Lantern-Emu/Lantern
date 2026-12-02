@@ -64,7 +64,7 @@ saves, and move them between games, from FireRed to Ultra Sun.
 
 **🎨 Themes**
 - Settings → Theme… dresses Lantern after a Pokémon type (Grass, Fire, Water, Electric, Ice, Ghost, Steel, Fairy, Dragon), with drawn, animated decorations, or mix the parts your own way.
-- Button hints sit beside what they do, in your controller's own names and colours (Xbox, PlayStation, Nintendo, Steam Deck).
+- Button hints sit beside what they do, shaped like the real controls (round face buttons, bumpers, triggers, Menu / View / Home icons, a d-pad, keycaps) in your controller's own names and colours (Xbox, PlayStation, Nintendo, Steam Deck).
 - Games with no cover get a Poké Ball styled from their title.
 
 **🧰 Library that sets itself up**
