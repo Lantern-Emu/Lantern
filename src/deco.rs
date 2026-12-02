@@ -422,6 +422,7 @@ pub(crate) enum Shape {
     Scale,
     Rock,
     Ring,
+    Crack,
     // Chip shapes, made at the chip's own size.
     LeafChip,
     FlameChip,
@@ -650,6 +651,49 @@ fn pixel(s: Shape, x: f32, y: f32, aa: f32, asp: f32) -> [f32; 4] {
             let t = 0.2 + (lit - 0.2) * outline;
             grey((t + (body - t) * rim).clamp(0.0, 1.0), smooth(d, aa * 1.5))
         }
+        Shape::Crack => {
+            // Shattered glass: straight cracks with sharp kinks radiating from the
+            // impact, straight chords between them making broken polygonal rings, a
+            // crushed centre. Thinner toward the edge.
+            let r = (x * x + y * y).sqrt();
+            const N: usize = 10;
+            const STEPS: usize = 7;
+            // Each crack's kinked path, out from the middle.
+            let point = |k: usize, j: usize| -> (f32, f32) {
+                let base = k as f32 * PI * 2.0 / N as f32 + (rnd(k as u32, 3) - 0.5) * 0.4;
+                let mut ang = base;
+                for s in 1..=j {
+                    ang += (rnd((k * 31 + s) as u32, 4) - 0.5) * 0.32;
+                }
+                let rr = 0.06 + j as f32 * (0.94 / STEPS as f32) * (0.88 + 0.12 * rnd(k as u32, 5));
+                (ang.cos() * rr, ang.sin() * rr)
+            };
+            let mut d = f32::MAX;
+            for k in 0..N {
+                let len = STEPS - (rnd(k as u32, 6) * 2.5) as usize;
+                for j in 0..len {
+                    let (a, b) = (point(k, j), point(k, j + 1));
+                    let w = 0.013 * (1.0 - j as f32 / STEPS as f32 * 0.55);
+                    d = d.min(seg(x, y, a.0, a.1, b.0, b.1) - w);
+                }
+                // A short branch off the middle of it.
+                let (bx, by) = point(k, 3);
+                let ang = by.atan2(bx) + (rnd(k as u32, 7) - 0.5) * 1.6;
+                d = d.min(seg(x, y, bx, by, bx + ang.cos() * 0.22, by + ang.sin() * 0.22) - 0.009);
+            }
+            // Rings: straight chords between neighbouring cracks, some missing.
+            for ring in [1usize, 3, 5] {
+                for k in 0..N {
+                    if rnd((k * 7 + ring) as u32, 8) < 0.72 {
+                        let (a, b) = (point(k, ring), point((k + 1) % N, ring));
+                        d = d.min(seg(x, y, a.0, a.1, b.0, b.1) - 0.011 * (1.0 - ring as f32 * 0.1));
+                    }
+                }
+            }
+            // The crushed centre: a dark chip of glass.
+            d = d.min(r - 0.05);
+            grey(1.0, smooth(d, aa * 1.2) * smooth(r - 0.98, 0.05))
+        }
         Shape::Ring => {
             // A shock ring: a bright thin edge fading inward.
             let r = (x * x + y * y).sqrt();
@@ -843,8 +887,8 @@ thread_local! {
     /// Places Garchomp can perch, as last drawn: the selection, the title, the chips.
     static LAST_SEL: RefCell<Option<(f32, f32, f32, f32, f32)>> = const { RefCell::new(None) };
     static LAST_TITLE: RefCell<Option<(f32, f32, f32, f32)>> = const { RefCell::new(None) };
-    static CHIPS_NOW: RefCell<Vec<(f32, f32, f32)>> = const { RefCell::new(Vec::new()) };
-    static CHIPS_LAST: RefCell<Vec<(f32, f32, f32)>> = const { RefCell::new(Vec::new()) };
+    static CHIPS_NOW: RefCell<Vec<(f32, f32, f32, f32)>> = const { RefCell::new(Vec::new()) };
+    static CHIPS_LAST: RefCell<Vec<(f32, f32, f32, f32)>> = const { RefCell::new(Vec::new()) };
     /// Every library card as last drawn: game index → (x, y, w, h, when).
     static CARDS: RefCell<HashMap<usize, (f32, f32, f32, f32, f32)>> = RefCell::new(HashMap::new());
 }
@@ -901,6 +945,13 @@ fn flying_img() -> Option<RgbaImage> {
 /// right. False if there isn't one.
 #[allow(clippy::too_many_arguments)]
 fn silhouette(gfx: &mut Gfx, which: usize, cx: f32, bottom: f32, size: f32, ws: f32, hs: f32, deg: f32, c: Color, flip: bool) -> bool {
+    silhouette_at(gfx, which, cx, bottom, size, ws, hs, deg, c, flip, false)
+}
+
+/// As `silhouette`, turning `deg` about its top centre when `from_top` (hanging and
+/// swinging from its claws) instead of its middle.
+#[allow(clippy::too_many_arguments)]
+fn silhouette_at(gfx: &mut Gfx, which: usize, cx: f32, bottom: f32, size: f32, ws: f32, hs: f32, deg: f32, c: Color, flip: bool, from_top: bool) -> bool {
     if size < 1.0 || c.a == 0 {
         return true;
     }
@@ -920,7 +971,9 @@ fn silhouette(gfx: &mut Gfx, which: usize, cx: f32, bottom: f32, size: f32, ws: 
         t.set_alpha_mod(c.a);
         // The flying picture climbs nose-up; level it most of the way.
         let deg = if which == 1 { deg + if flip { 15.0 } else { -15.0 } } else { deg };
-        let _ = gfx.canvas.copy_ex(t, None, gfx.r(cx - w / 2.0, bottom - h, w, h), deg as f64, None, flip, false);
+        let r = gfx.r(cx - w / 2.0, bottom - h, w, h);
+        let pivot = from_top.then(|| sdl2::rect::Point::new(r.width() as i32 / 2, 0));
+        let _ = gfx.canvas.copy_ex(t, None, r, deg as f64, pivot, flip, false);
         true
     })
 }
@@ -978,13 +1031,33 @@ fn perch_at(p: Perch, t: f32, lw: f32) -> Option<(f32, f32)> {
         Perch::Chip(n) => CHIPS_LAST.with(|c| {
             let c = c.borrow();
             (!c.is_empty()).then(|| {
-                let (x, y, w) = c[n % c.len()];
+                let (x, y, w, _) = c[n % c.len()];
                 (x + w / 2.0, y + 2.0)
             })
         }),
         Perch::Card(i) => CARDS.with(|c| c.borrow().get(&i).copied()).filter(|v| t - v.4 < 0.5).map(|(x, y, w, _, _)| (x + w / 2.0, y + 6.0)),
         Perch::Off(left) => Some((if left { -200.0 } else { lw + 200.0 }, 250.0)),
     }
+}
+
+/// A button hint for Garchomp to fly to: random, or LANTERN_TEST_CHOMP_CHIP=n (a
+/// test hook).
+fn pick_chip(seed: u32) -> Perch {
+    if let Some(n) = std::env::var("LANTERN_TEST_CHOMP_CHIP").ok().and_then(|v| v.parse().ok()) {
+        return Perch::Chip(n);
+    }
+    let chips = CHIPS_LAST.with(|c| c.borrow().len()).max(1);
+    Perch::Chip((rnd(seed, 93) * chips as f32) as usize)
+}
+
+/// A button hint too near the top of the screen to stand on: Garchomp hangs from it
+/// instead. Its (x, y, w, h) if so.
+fn hang_from(p: Perch) -> Option<(f32, f32, f32, f32)> {
+    let Perch::Chip(n) = p else { return None };
+    CHIPS_LAST.with(|c| {
+        let c = c.borrow();
+        (!c.is_empty()).then(|| c[n % c.len()]).filter(|ch| ch.1 < 140.0)
+    })
 }
 
 /// What Garchomp is doing.
@@ -1008,6 +1081,9 @@ struct Chomp {
     passes: u32,
     /// Take-offs, for their dust and sonic boom: (x, bottom, when).
     booms: Vec<(f32, f32, f32)>,
+    /// Cracks its claws left in a hint it hung from: (x, y, size, when it grabbed,
+    /// when it let go, the hint's rect to keep them inside).
+    cracks: Vec<(f32, f32, f32, f32, Option<f32>, (f32, f32, f32, f32))>,
 }
 
 thread_local! {
@@ -1041,10 +1117,17 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
         }
         silhouette(gfx, which, x, b, size, ws, hs, deg, tint, flip);
     };
+    // Hanging: the same, swinging from its top.
+    let hang = |gfx: &mut Gfx, x: f32, b: f32, ws: f32, hs: f32, deg: f32, flip: bool| {
+        for (ox, oy) in [(-1.6, 0.0), (1.6, 0.0), (0.0, -1.6), (0.0, 1.6)] {
+            silhouette_at(gfx, 0, x + ox, b + oy, TALL, ws, hs, deg, fade(glow, 0.6), flip, true);
+        }
+        silhouette_at(gfx, 0, x, b, TALL, ws, hs, deg, tint, flip, true);
+    };
     CHOMP.with(|c| {
         let mut c = c.borrow_mut();
         // First seen: away for a few seconds.
-        let ch = c.get_or_insert_with(|| Chomp { doing: Doing::Away(t + 4.0), plan: Vec::new(), exit_left: false, passes: 0, booms: Vec::new() });
+        let ch = c.get_or_insert_with(|| Chomp { doing: Doing::Away(t + 4.0), plan: Vec::new(), exit_left: false, passes: 0, booms: Vec::new(), cracks: Vec::new() });
         // Time can jump back if Motion changes; start over then.
         if let Doing::Away(until) = ch.doing {
             if until - t > GAP + 5.0 {
@@ -1068,6 +1151,9 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
             if boom {
                 ch.booms.push((from.0, from.1, t));
             }
+            for c in ch.cracks.iter_mut().filter(|c| c.4.is_none()) {
+                c.4 = Some(t);
+            }
             let dur = if matches!(to, Perch::Off(_)) { EDGE } else { HOP };
             ch.doing = Doing::Flying { from, to, since: t, dur };
         };
@@ -1078,8 +1164,7 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
                     ch.passes += 1;
                     let from_left = ch.passes % 2 == 1;
                     ch.exit_left = !from_left;
-                    let chips = CHIPS_LAST.with(|c| c.borrow().len()).max(1);
-                    let chip = Perch::Chip((rnd(ch.passes, 77) * chips as f32) as usize);
+                    let chip = pick_chip(ch.passes * 7 + 1);
                     let mut plan = vec![Perch::Title, Perch::Sel, chip];
                     let r = (rnd(ch.passes, 5) * 3.0) as usize % 3;
                     plan.rotate_left(r);
@@ -1103,6 +1188,12 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
                             // Landing on the selected game: hold on to that card.
                             let on = if to == Perch::Sel { selected_card(t).map(Perch::Card).unwrap_or(to) } else { to };
                             let landed = perch_at(on, t, lw).unwrap_or(at);
+                            // Hanging from a hint: its claws dig in, cracking it.
+                            if let Some(r) = hang_from(on) {
+                                for side in [-1.0f32, 1.0] {
+                                    ch.cracks.push((landed.0 + side * r.3 * 0.38, r.1 + r.3 * 0.7, r.3 * 2.2, t, None, r));
+                                }
+                            }
                             ch.doing = Doing::Perched { on, since: t, landed, right: at.0 > from.0 };
                         }
                         // Its perch went away mid-flight: on to the next.
@@ -1130,8 +1221,7 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
                     _ => false,
                 };
                 if shifted {
-                    let chips = CHIPS_LAST.with(|c| c.borrow().len()).max(1);
-                    ch.plan.insert(0, Perch::Chip((rnd((t * 1000.0) as u32, 93) * chips as f32) as usize));
+                    ch.plan.insert(0, pick_chip((t * 1000.0) as u32));
                     let from = here.unwrap_or(landed);
                     launch(ch, from, t, true);
                 } else if here.is_none() || t - since >= STAY {
@@ -1161,6 +1251,51 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
                 if since > lag && k < 1.0 {
                     let w = 30.0 + 220.0 * (1.0 - (1.0 - k).powi(2));
                     sprite(gfx, Shape::Ring, fx, fy - 30.0, w, w * 0.42, 0.0, fade(rgba(235, 240, 255, 255), (1.0 - k) * a));
+                }
+            }
+        }
+        // Cracks: spread fast as the claws dig in, fade a second after it lets go.
+        ch.cracks.retain(|c| c.4.is_none_or(|l| t - l < 1.2));
+        for &(cx, cy, size, at, left, (rx, ry, rw, rh)) in &ch.cracks {
+            // Only on the hint itself, like cracked glass.
+            gfx.canvas.set_clip_rect(Some(gfx.r(rx, ry, rw, rh)));
+            let grow = ((t - at) / 0.15).clamp(0.0, 1.0);
+            let a = left.map(|l| 1.0 - (t - l) / 1.2).unwrap_or(1.0).clamp(0.0, 1.0);
+            let sz = size * (0.3 + 0.7 * grow);
+            let spin = rnd((cx * 7.0) as u32, 9) * 360.0;
+            // A pale edge under a dark line, so it shows on light and dark hints.
+            sprite(gfx, Shape::Crack, cx + 0.8, cy + 0.8, sz, sz, spin, fade(rgba(255, 255, 255, 255), a * 0.55));
+            sprite(gfx, Shape::Crack, cx, cy, sz, sz, spin, fade(rgba(16, 14, 22, 255), a * 0.9));
+            gfx.canvas.set_clip_rect(None);
+            // Falling glass: a burst as the claws dig in, a shard now and then while it
+            // hangs, a last few as it lets go; each tumbles, glints and fades.
+            let mut drops: Vec<(f32, u32)> = (0..6).map(|j| (at, j)).collect();
+            let end = left.unwrap_or(t);
+            let mut k = 1;
+            while at + k as f32 * 0.7 < end {
+                drops.push((at + k as f32 * 0.7, 100 + k));
+                k += 1;
+            }
+            if let Some(l) = left {
+                drops.extend((0..4).map(|j| (l, 200 + j)));
+            }
+            for (born, j) in drops {
+                let age = t - born;
+                if !(0.0..1.4).contains(&age) {
+                    continue;
+                }
+                let seed = j + (cx * 3.0) as u32;
+                let vx = (rnd(seed, 11) - 0.5) * 90.0;
+                let x = cx + (rnd(seed, 12) - 0.5) * size * 0.4 + vx * age;
+                let y = cy + 10.0 * age + 0.5 * 900.0 * age * age;
+                let sz = 5.0 + rnd(seed, 13) * 7.0;
+                let spin = rnd(seed, 14) * 360.0 + age * (rnd(seed, 15) - 0.5) * 900.0;
+                let fadeout = (1.0 - age / 1.4).clamp(0.0, 1.0);
+                sprite(gfx, Shape::Shard, x, y, sz * 0.5, sz, spin, fade(rgba(230, 236, 245, 255), fadeout));
+                // A glint as it turns.
+                let gl = ((age * 14.0 + rnd(seed, 16) * 6.0).sin()).max(0.0).powi(8);
+                if gl > 0.1 {
+                    sprite(gfx, Shape::Spark, x, y, sz * 1.8 * gl, sz * 1.8 * gl, 0.0, fade(rgba(255, 255, 255, 255), fadeout));
                 }
             }
         }
@@ -1213,7 +1348,18 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
                 let turn = ((clock - 1.6) / 0.5).clamp(0.0, 1.0);
                 let facing = if right == next_right || turn < 0.5 { right } else { next_right };
                 let ws = if right == next_right { 1.0 } else { 0.45 + 0.55 * (turn * PI).cos().abs() };
-                draw(gfx, 0, x, b, ws, 1.0 + breathe - land - crouch, 0.0, facing);
+                if let Some((_, cy, _, chh)) = hang_from(on) {
+                    // Hanging: claws dug into the hint's lower edge, body dangling below
+                    // it and swinging from its grip like a pendulum — a big swing as it
+                    // catches hold, settling into a gentle sway; a pull-up before it
+                    // lets go.
+                    let swing = (16.0 * (-clock * 1.3).exp() + 5.0) * (clock * 2.4).sin();
+                    let pull = crouch * 2.0 * TALL * 0.15;
+                    let bottom = cy + chh * 0.72 + TALL * (1.0 + breathe) - pull;
+                    hang(gfx, x, bottom, ws, 1.0 + breathe, swing * (1.0 - crouch * 6.0).max(0.0), facing);
+                } else {
+                    draw(gfx, 0, x, b, ws, 1.0 + breathe - land - crouch, 0.0, facing);
+                }
             }
         }
     });
@@ -1704,7 +1850,7 @@ pub fn underline(gfx: &mut Gfx, x: f32, y: f32, w: f32) {
 
 /// Draws a button chip's shape. False for the plain round chip (the caller draws it).
 pub fn chip(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, fill: Color) -> bool {
-    CHIPS_NOW.with(|c| c.borrow_mut().push((x, y, w)));
+    CHIPS_NOW.with(|c| c.borrow_mut().push((x, y, w, h)));
     let c = look().chip;
     if c == Chip::Pill {
         return false;
@@ -1999,6 +2145,16 @@ mod sheet {
         let mut sc = RgbaImage::from_pixel(560, 200, Rgba([34, 36, 44, 255]));
         image::imageops::overlay(&mut sc, &build(Shape::Scale, 128, 160), 10, 20);
         image::imageops::overlay(&mut sc, &build(Shape::ScaleChip, 260, 100), 180, 50);
+        let mut cr = RgbaImage::from_pixel(260, 260, Rgba([240, 240, 240, 255]));
+        let crack = build(Shape::Crack, 240, 240);
+        for (x, y, p) in crack.enumerate_pixels() {
+            let a = p.0[3] as f32 / 255.0;
+            let q = cr.get_pixel_mut(x + 10, y + 10);
+            for k in 0..3 {
+                q.0[k] = (q.0[k] as f32 * (1.0 - a) + 20.0 * a) as u8;
+            }
+        }
+        cr.save(out.replace(".png", "-crack.png")).unwrap();
         sc.save(out.replace(".png", "-scale.png")).unwrap();
     }
 }
