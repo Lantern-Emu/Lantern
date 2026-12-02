@@ -2766,6 +2766,10 @@ fn button_kind(btn: &str, xbox: bool) -> ButtonKind {
     if !btn.is_empty() && btn.chars().all(|c| arrow(c) != 0 || c == ' ') {
         return ButtonKind::Icon(PadIcon::Dpad(btn.chars().fold(0, |m, c| m | arrow(c))));
     }
+    // Stick clicks: round, like the stick.
+    if matches!(btn, "L3" | "R3") {
+        return ButtonKind::Face;
+    }
     let fam = if controls::pad_name().is_some() { controls::pad_family() } else { Family::Xbox };
     match hint_pad(btn, xbox) {
         Some(PadB::South | PadB::East | PadB::West | PadB::North) => ButtonKind::Face,
@@ -2790,7 +2794,7 @@ fn button_kind(btn: &str, xbox: bool) -> ButtonKind {
 }
 
 /// A hint's button chip width at height `ph`.
-fn button_w(gfx: &mut Gfx, btn: &str, ph: f32, xbox: bool) -> f32 {
+pub fn button_w(gfx: &mut Gfx, btn: &str, ph: f32, xbox: bool) -> f32 {
     let text = || chip_face(btn, xbox).0;
     match button_kind(btn, xbox) {
         ButtonKind::Face | ButtonKind::Icon(_) => ph,
@@ -2803,10 +2807,30 @@ fn button_w(gfx: &mut Gfx, btn: &str, ph: f32, xbox: bool) -> f32 {
 /// buttons round, bumpers as bars, triggers rounded on top, Menu / View / + / − /
 /// Share / Home as icons, arrows as a d-pad, keyboard keys as keycaps; a themed chip
 /// shape (leaves, flames…) replaces the outline. Returns its width.
-fn draw_button(gfx: &mut Gfx, btn: &str, x: f32, y: f32, ph: f32, xbox: bool) -> f32 {
+pub fn draw_button(gfx: &mut Gfx, btn: &str, x: f32, y: f32, ph: f32, xbox: bool) -> f32 {
     let (shown, fill, ink) = chip_face(btn, xbox);
     let kind = button_kind(btn, xbox);
     let pw = button_w(gfx, btn, ph, xbox);
+    draw_chip(gfx, &shown, fill, ink, kind, x, y, pw, ph);
+    pw
+}
+
+/// A keyboard key's keycap width at height `ph` (always the key, even with a pad in).
+pub fn keycap_w(gfx: &mut Gfx, key: &str, ph: f32) -> f32 {
+    (gfx.measure(key, ph * 0.53, true).0 + ph * 0.6).max(ph)
+}
+
+/// Draws a keyboard key as a keycap, like the hints draw keys, whatever pad is
+/// connected (the Guide page names keys and pad buttons side by side). Returns its width.
+pub fn draw_keycap(gfx: &mut Gfx, key: &str, x: f32, y: f32, ph: f32) -> f32 {
+    let (fill, ink) = plain_chip_colors();
+    let pw = keycap_w(gfx, key, ph);
+    draw_chip(gfx, key, fill, ink, ButtonKind::Key, x, y, pw, ph);
+    pw
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_chip(gfx: &mut Gfx, shown: &str, fill: Color, ink: Color, kind: ButtonKind, x: f32, y: f32, pw: f32, ph: f32) {
     if !deco::chip(gfx, x, y, pw, ph, fill) {
         match kind {
             ButtonKind::Face | ButtonKind::Icon(_) => gfx.pill(x, y, pw, ph, fill),
@@ -2829,9 +2853,17 @@ fn draw_button(gfx: &mut Gfx, btn: &str, x: f32, y: f32, ph: f32, xbox: bool) ->
     let cy = if kind == ButtonKind::Key { cy - ph * 0.05 } else { cy };
     match kind {
         ButtonKind::Icon(icon) if deco::pad_icon(gfx, icon, cx, cy, ph * 0.6, ink) => {}
-        _ => gfx.text_centered(&shown, ph * 0.53 * glyph_scale(&shown), true, cx, cy, ink),
+        _ => gfx.text_centered(shown, ph * 0.53 * glyph_scale(shown), true, cx, cy, ink),
     }
-    pw
+}
+
+/// The fill and ink of a chip that isn't a coloured face button (Settings → Button Chips).
+fn plain_chip_colors() -> (Color, Color) {
+    match settings::get().chip_style.as_str() {
+        "dark" => (rgba(62, 66, 78, 255), rgba(255, 255, 255, 255)),
+        "black" => (rgba(0, 0, 0, 255), rgba(255, 255, 255, 255)),
+        _ => (rgba(244, 245, 248, 255), rgba(12, 14, 20, 255)),
+    }
 }
 
 /// PlayStation's symbols are small in the font; draw them larger.
@@ -2848,11 +2880,7 @@ pub fn glyph_scale(t: &str) -> f32 {
 pub fn chip_face(btn: &str, xbox: bool) -> (String, Color, Color) {
     use controls::{Family, PadB};
     let style = settings::get().chip_style;
-    let (plain_fill, plain_ink) = match style.as_str() {
-        "dark" => (rgba(62, 66, 78, 255), rgba(255, 255, 255, 255)),
-        "black" => (rgba(0, 0, 0, 255), rgba(255, 255, 255, 255)),
-        _ => (rgba(244, 245, 248, 255), rgba(12, 14, 20, 255)),
-    };
+    let (plain_fill, plain_ink) = plain_chip_colors();
     let plain = (hint_label(btn, xbox), plain_fill, plain_ink);
     let Some(b) = hint_pad(btn, xbox) else { return plain };
     // Without a controller the hints use Xbox letters, so use Xbox colours too.
