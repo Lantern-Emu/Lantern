@@ -82,6 +82,15 @@ impl Osk {
         self.shift_on || self.shift_held
     }
 
+    /// A real keyboard has its own Shift: its first key drops the controller's toggle so
+    /// the keys shown match what it types. Lantern's own stand-in events (held D-pad,
+    /// clicks) have timestamp 0 and don't count.
+    fn from_keyboard(&mut self, timestamp: u32) {
+        if timestamp != 0 {
+            self.shift_on = false;
+        }
+    }
+
     /// Typing ended: forget a held Shift (its key-up may go elsewhere).
     pub fn reset(&mut self) {
         self.shift_held = false;
@@ -157,7 +166,7 @@ impl Osk {
     /// typed text and keys).
     pub fn event(&mut self, ev: &Event, xbox: bool, nav_dir: Option<(i32, i32)>) -> Vec<Event> {
         match ev {
-            Event::KeyDown { keycode: Some(k), .. } => match *k {
+            Event::KeyDown { keycode: Some(k), timestamp, .. } => match { self.from_keyboard(*timestamp); *k } {
                 Keycode::Left => self.step(-1, 0),
                 Keycode::Right => self.step(1, 0),
                 Keycode::Up => self.step(0, -1),
@@ -169,7 +178,8 @@ impl Osk {
                 }
             },
             Event::KeyUp { keycode: Some(Keycode::LShift | Keycode::RShift), .. } => self.shift_held = false,
-            Event::TextInput { text, .. } => {
+            Event::TextInput { text, timestamp, .. } => {
+                self.from_keyboard(*timestamp);
                 if let Some(i) = keys().iter().position(|(key, ..)| matches!(key, K::Ch(a, b) if a == text || b == text)) {
                     self.sel = i;
                 }
