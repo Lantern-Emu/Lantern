@@ -70,11 +70,7 @@ fn source(g: &Game) -> Option<Source> {
         // Only Gen 4 cartridges (by the game code in the ROM header; hacks keep it):
         // Diamond ADA, Pearl APA, Platinum CPU, HeartGold IPK, SoulSilver IPG.
         "nds" => {
-            let mut code = [0u8; 3];
-            let mut f = std::fs::File::open(&path).ok()?;
-            use std::io::{Read, Seek, SeekFrom};
-            f.seek(SeekFrom::Start(0x0C)).ok()?;
-            f.read_exact(&mut code).ok()?;
+            let code = nds_code(&path)?;
             if [b"ADA", b"APA", b"CPU", b"IPK", b"IPG"].contains(&&code) {
                 Some(Source::Gen4(path))
             } else if [b"IRB", b"IRA", b"IRE", b"IRD"].contains(&&code) {
@@ -90,6 +86,31 @@ fn source(g: &Game) -> Option<Source> {
         }
         _ => None,
     }
+}
+
+/// A DS ROM's game code (header 0x0C), remembered per file (and its size and time) so
+/// the ROM isn't opened again on every sprite lookup.
+fn nds_code(path: &Path) -> Option<[u8; 3]> {
+    type Codes = HashMap<PathBuf, (Option<std::time::SystemTime>, u64, Option<[u8; 3]>)>;
+    static CODES: Mutex<Option<Codes>> = Mutex::new(None);
+    let meta = std::fs::metadata(path).ok()?;
+    let (mtime, len) = (meta.modified().ok(), meta.len());
+    if let Some((t, l, c)) = CODES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(path) {
+        if *t == mtime && *l == len {
+            return *c;
+        }
+    }
+    let read = || -> Option<[u8; 3]> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut code = [0u8; 3];
+        let mut f = std::fs::File::open(path).ok()?;
+        f.seek(SeekFrom::Start(0x0C)).ok()?;
+        f.read_exact(&mut code).ok()?;
+        Some(code)
+    };
+    let code = read();
+    CODES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(path.to_path_buf(), (mtime, len, code));
+    code
 }
 
 /// Highest National Dex number a source's game could have a sprite for.
@@ -108,6 +129,28 @@ fn reach(s: &Source) -> u16 {
 /// own species). Without PokéSprite: the game's sprite, else another game's copy of the
 /// species (official games first). None until the scan has made one.
 pub fn find(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
+    // Screens ask for every visible sprite each frame; the answer is remembered for a
+    // moment so that isn't several file checks per sprite per frame. Short enough that a
+    // sprite decoded in the background shows up almost at once.
+    type Found = HashMap<(String, Want), (std::time::Instant, Option<PathBuf>)>;
+    static FOUND: Mutex<Option<Found>> = Mutex::new(None);
+    let key = (title.to_string(), w.clone());
+    if let Some((at, p)) = FOUND.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(&key) {
+        if at.elapsed().as_millis() < 1500 {
+            return p.clone();
+        }
+    }
+    let p = find_now(lib, title, w);
+    let mut c = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+    let c = c.get_or_insert_with(HashMap::new);
+    if c.len() > 20_000 {
+        c.clear();
+    }
+    c.insert(key, (std::time::Instant::now(), p.clone()));
+    p
+}
+
+fn find_now(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
     if let Some(p) = gen8_icon(w.national, &w.species, w.form, w.shiny) {
         return Some(p);
     }
@@ -171,6 +214,20 @@ pub fn gen8_icon(national: Option<u16>, name: &str, form: u8, shiny: bool) -> Op
 /// A species' megas and regional forms that PokéSprite has pictures of: (label, usual
 /// picture, shiny picture), e.g. ("Mega X", …), ("Alolan", …), ("Galarian Zen", …).
 pub fn variants(national: u16) -> Vec<(String, PathBuf, Option<PathBuf>)> {
+    // Asked for every frame the Pokédex shows a species: kept for a moment.
+    type Kept = Option<(u16, std::time::Instant, Vec<(String, PathBuf, Option<PathBuf>)>)>;
+    static KEPT: Mutex<Kept> = Mutex::new(None);
+    if let Some((n, at, v)) = KEPT.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if *n == national && at.elapsed().as_millis() < 1500 {
+            return v.clone();
+        }
+    }
+    let v = variants_now(national);
+    *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some((national, std::time::Instant::now(), v.clone()));
+    v
+}
+
+fn variants_now(national: u16) -> Vec<(String, PathBuf, Option<PathBuf>)> {
     let Some(slug) = crate::bank::dex::dex().species.get(&national).map(|s| s.slug.clone()) else { return Vec::new() };
     if slug.is_empty() {
         return Vec::new();
