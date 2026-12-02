@@ -838,26 +838,139 @@ fn build(s: Shape, w: u32, h: u32) -> RgbaImage {
 thread_local! {
     static SPRITES: RefCell<HashMap<(Shape, u32, u32), Texture>> = RefCell::new(HashMap::new());
     /// When each selection (by its rounded rect) first showed, and when last drawn.
-    static GROWN: RefCell<HashMap<(i32, i32, i32, i32), (f32, f32)>> = RefCell::new(HashMap::new());
+    /// Decorations growing in: (centre x, centre y, w, h as last drawn, started, last drawn).
+    static GROWN: RefCell<Vec<(f32, f32, f32, f32, f32, f32)>> = const { RefCell::new(Vec::new()) };
+}
+
+// ---- building sprites in the background -----------------------------------------
+//
+// Rendering a sprite takes a few milliseconds to tens of them (the cracks, the
+// silhouettes), too long for one frame: a worker thread builds them, urgent requests
+// first, then a warm-up of every shape at the usual sizes; the main thread only
+// uploads what's finished. Until then a sprite is skipped (a chip falls back to its
+// plain round shape).
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Job {
+    Sprite(Shape, u32, u32),
+    /// Garchomp: 0 standing, 1 flying.
+    Silhouette(usize),
+}
+
+enum Done {
+    Sprite((Shape, u32, u32), RgbaImage),
+    Silhouette(usize, Option<RgbaImage>),
+}
+
+struct Worker {
+    jobs: std::sync::Mutex<std::collections::VecDeque<Job>>,
+    ready: std::sync::Condvar,
+    done: std::sync::Mutex<Vec<Done>>,
+}
+
+fn worker() -> &'static Worker {
+    static W: OnceLock<&'static Worker> = OnceLock::new();
+    W.get_or_init(|| {
+        let w: &'static Worker = Box::leak(Box::new(Worker { jobs: Default::default(), ready: Default::default(), done: Default::default() }));
+        std::thread::Builder::new()
+            .name("lantern-deco".into())
+            .spawn(move || loop {
+                let job = {
+                    let mut q = w.jobs.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        if let Some(j) = q.pop_front() {
+                            break j;
+                        }
+                        q = w.ready.wait(q).unwrap_or_else(|e| e.into_inner());
+                    }
+                };
+                let out = match job {
+                    Job::Sprite(s, pw, ph) => Done::Sprite((s, pw, ph), build(s, pw, ph)),
+                    Job::Silhouette(0) => Done::Silhouette(0, silhouette_img()),
+                    Job::Silhouette(_) => Done::Silhouette(1, flying_img()),
+                };
+                w.done.lock().unwrap_or_else(|e| e.into_inner()).push(out);
+            })
+            .ok();
+        w
+    })
+}
+
+thread_local! {
+    /// Jobs asked for and not back yet.
+    static PENDING: RefCell<std::collections::HashSet<Job>> = RefCell::new(std::collections::HashSet::new());
+}
+
+/// Asks the worker for a job (once); `urgent` ones jump the queue.
+fn request(job: Job, urgent: bool) {
+    let new = PENDING.with(|p| p.borrow_mut().insert(job));
+    if new {
+        let w = worker();
+        let mut q = w.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        if urgent {
+            q.push_front(job);
+        } else {
+            q.push_back(job);
+        }
+        w.ready.notify_one();
+    }
+}
+
+/// Uploads whatever the worker has finished. The first time, also queues a warm-up
+/// of every shape at its usual sizes and both silhouettes.
+fn collect(gfx: &mut Gfx) {
+    static WARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !WARMED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        request(Job::Silhouette(1), false);
+        request(Job::Silhouette(0), false);
+        use Shape::*;
+        for s in [Disc, Glow, Leaf, Flower, Bud, Curl, Flame, Bubble, Spark, Flake, Shard, Wisp, Ghost, LinkFace, LinkEdge, Nut, Heart, Bow, Petal, Scale, Rock, Ring, Crack] {
+            for side in [64, 128] {
+                request(Job::Sprite(s, sprite_dims(s, side).0, sprite_dims(s, side).1), false);
+            }
+        }
+    }
+    let done = std::mem::take(&mut *worker().done.lock().unwrap_or_else(|e| e.into_inner()));
+    for d in done {
+        match d {
+            Done::Sprite(key, img) => {
+                PENDING.with(|p| p.borrow_mut().remove(&Job::Sprite(key.0, key.1, key.2)));
+                if let Some(t) = crate::gfx::texture_from_rgba(&gfx.tc, &img) {
+                    SPRITES.with(|m| m.borrow_mut().insert(key, t));
+                }
+            }
+            Done::Silhouette(which, img) => {
+                PENDING.with(|p| p.borrow_mut().remove(&Job::Silhouette(which)));
+                let tex = img.and_then(|i| crate::gfx::texture_from_rgba(&gfx.tc, &i));
+                SILHOUETTES.with(|m| m.borrow_mut()[which] = Some(tex));
+            }
+        }
+    }
+}
+
+/// A (non-chip) sprite's pixel size for a given side.
+fn sprite_dims(s: Shape, side: u32) -> (u32, u32) {
+    match s {
+        Shape::LinkFace => (side, side * 2 / 3),
+        Shape::LinkEdge => (side, side / 3),
+        Shape::Shard => (side / 2, side),
+        Shape::Wisp => (side, side / 2),
+        _ => (side, side),
+    }
 }
 
 /// Draws sprite `s` centred at (cx, cy), size w×h (logical), turned `deg`, tinted `c`.
+/// False if it isn't built yet (it's been asked for).
 #[allow(clippy::too_many_arguments)]
-fn sprite(gfx: &mut Gfx, s: Shape, cx: f32, cy: f32, w: f32, h: f32, deg: f32, c: Color) {
+fn sprite(gfx: &mut Gfx, s: Shape, cx: f32, cy: f32, w: f32, h: f32, deg: f32, c: Color) -> bool {
     if w < 0.6 || h < 0.6 || c.a == 0 {
-        return;
+        return true;
     }
+    collect(gfx);
     let (pw, ph) = if s.is_chip() {
         (((w * gfx.s).round() as u32).max(4), ((h * gfx.s).round() as u32).max(4))
     } else {
-        let side = if w.max(h) * gfx.s > 48.0 { 128 } else { 64 };
-        match s {
-            Shape::LinkFace => (side, side * 2 / 3),
-            Shape::LinkEdge => (side, side / 3),
-            Shape::Shard => (side / 2, side),
-            Shape::Wisp => (side, side / 2),
-            _ => (side, side),
-        }
+        sprite_dims(s, if w.max(h) * gfx.s > 48.0 { 128 } else { 64 })
     };
     let add = glows(s) && !crate::settings::light().is_some();
     let r = gfx.rf(cx - w / 2.0, cy - h / 2.0, w, h);
@@ -867,18 +980,20 @@ fn sprite(gfx: &mut Gfx, s: Shape, cx: f32, cy: f32, w: f32, h: f32, deg: f32, c
             m.retain(|k, _| !k.0.is_chip());
         }
         let key = (s, pw, ph);
-        if !m.contains_key(&key) {
-            if let Some(t) = crate::gfx::texture_from_rgba(&gfx.tc, &build(s, pw, ph)) {
-                m.insert(key, t);
+        match m.get_mut(&key) {
+            Some(t) => {
+                t.set_blend_mode(if add { BlendMode::Add } else { BlendMode::Blend });
+                t.set_color_mod(c.r, c.g, c.b);
+                t.set_alpha_mod(c.a);
+                let _ = gfx.canvas.copy_ex_f(t, None, r, deg as f64, None, false, false);
+                true
+            }
+            None => {
+                request(Job::Sprite(s, pw, ph), true);
+                false
             }
         }
-        if let Some(t) = m.get_mut(&key) {
-            t.set_blend_mode(if add { BlendMode::Add } else { BlendMode::Blend });
-            t.set_color_mod(c.r, c.g, c.b);
-            t.set_alpha_mod(c.a);
-            let _ = gfx.canvas.copy_ex_f(t, None, r, deg as f64, None, false, false);
-        }
-    });
+    })
 }
 
 thread_local! {
@@ -950,11 +1065,12 @@ fn silhouette_at(gfx: &mut Gfx, which: usize, cx: f32, bottom: f32, size: f32, w
     if size < 1.0 || c.a == 0 {
         return true;
     }
+    collect(gfx);
     SILHOUETTES.with(|m| {
         let mut m = m.borrow_mut();
         if m[which].is_none() {
-            let img = if which == 0 { silhouette_img() } else { flying_img() };
-            m[which] = Some(img.and_then(|i| crate::gfx::texture_from_rgba(&gfx.tc, &i)));
+            request(Job::Silhouette(which), true);
+            return false;
         }
         let Some(Some(t)) = m[which].as_mut() else { return false };
         let q = t.query();
@@ -1003,6 +1119,10 @@ fn selected_card(t: f32) -> Option<usize> {
     })
 }
 
+/// Garchomp's standing height and its length in flight (the same Garchomp, side on).
+const TALL: f32 = 84.0;
+const LONG: f32 = 124.0;
+
 /// Somewhere Garchomp can perch.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Perch {
@@ -1026,8 +1146,9 @@ fn perch_at(p: Perch, t: f32, lw: f32) -> Option<(f32, f32)> {
         Perch::Chip(n) => CHIPS_LAST.with(|c| {
             let c = c.borrow();
             (!c.is_empty()).then(|| {
-                let (x, y, w, _) = c[n % c.len()];
-                (x + w / 2.0, y + 2.0)
+                let (x, y, w, h) = c[n % c.len()];
+                // A top hint: where its body hangs below (it flies straight there).
+                if y < 140.0 { (x + w / 2.0, y + h * 0.72 + TALL) } else { (x + w / 2.0, y + 2.0) }
             })
         }),
         Perch::Card(i) => CARDS.with(|c| c.borrow().get(&i).copied()).filter(|v| t - v.4 < 0.5).map(|(x, y, w, _, _)| (x + w / 2.0, y + 6.0)),
@@ -1076,6 +1197,8 @@ struct Chomp {
     passes: u32,
     /// Take-offs, for their dust and sonic boom: (x, bottom, when).
     booms: Vec<(f32, f32, f32)>,
+    /// Set while flying off a hint it hung from (its pose fades out hanging).
+    from_hang: bool,
     /// Cracks its claws left in a hint it hung from: (x, y, size, when it grabbed,
     /// when it let go, the hint's rect to keep them inside).
     cracks: Vec<(f32, f32, f32, f32, Option<f32>, (f32, f32, f32, f32))>,
@@ -1098,8 +1221,6 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
     const EDGE: f32 = 0.85; // flying in or out
     const STAY: f32 = 3.6; // seconds on a perch
     const GAP: f32 = 22.0; // seconds away between passes
-    const TALL: f32 = 84.0; // standing height
-    const LONG: f32 = 124.0; // length in flight: the same Garchomp, side on
     let th = crate::settings::theme();
     let deep = |a: u8, b: u8| ((a as f32) * 0.72 + (b as f32) * 0.28) as u8;
     let tint = if crate::settings::light().is_some() { rgba(40, 36, 80, 200) } else { rgba(deep(th.bg.r, th.accent.r), deep(th.bg.g, th.accent.g), deep(th.bg.b, th.accent.b), 240) };
@@ -1120,7 +1241,7 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
     CHOMP.with(|c| {
         let mut c = c.borrow_mut();
         // First seen: away for a few seconds.
-        let ch = c.get_or_insert_with(|| Chomp { doing: Doing::Away(t + 4.0), plan: Vec::new(), exit_left: false, passes: 0, booms: Vec::new(), cracks: Vec::new() });
+        let ch = c.get_or_insert_with(|| Chomp { doing: Doing::Away(t + 4.0), plan: Vec::new(), exit_left: false, passes: 0, booms: Vec::new(), cracks: Vec::new(), from_hang: false });
         // Time can jump back if Motion changes; start over then.
         if let Doing::Away(until) = ch.doing {
             if until - t > GAP + 5.0 {
@@ -1148,6 +1269,7 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
                 c.4 = Some(t);
             }
             let dur = if matches!(to, Perch::Off(_)) { EDGE } else { HOP };
+            ch.from_hang = false;
             ch.doing = Doing::Flying { from, to, since: t, dur };
         };
         match ch.doing {
@@ -1213,12 +1335,20 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
                     },
                     _ => false,
                 };
+                let hung = hang_from(on);
                 if shifted {
                     ch.plan.insert(0, pick_chip((t * 1000.0) as u32));
                     let from = here.unwrap_or(landed);
                     launch(ch, from, t, true);
                 } else if here.is_none() || t - since >= STAY {
                     launch(ch, here.unwrap_or(landed), t, true);
+                }
+                // Off a hint it hung from: the dust and boom come from its claws.
+                if let (Some(r), Doing::Flying { .. }) = (hung, ch.doing) {
+                    ch.from_hang = true;
+                    if let Some(b) = ch.booms.last_mut() {
+                        b.1 = r.1 + r.3;
+                    }
                 }
             }
         }
@@ -1262,15 +1392,15 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
             gfx.canvas.set_clip_rect(None);
             // Falling glass: a burst as the claws dig in, a shard now and then while it
             // hangs, a last few as it lets go; each tumbles, glints and fades.
-            let mut drops: Vec<(f32, u32)> = (0..6).map(|j| (at, j)).collect();
+            let mut drops: Vec<(f32, u32)> = (0..3).map(|j| (at, j)).collect();
             let end = left.unwrap_or(t);
             let mut k = 1;
-            while at + k as f32 * 0.7 < end {
-                drops.push((at + k as f32 * 0.7, 100 + k));
+            while at + k as f32 * 1.8 < end {
+                drops.push((at + k as f32 * 1.8, 100 + k));
                 k += 1;
             }
             if let Some(l) = left {
-                drops.extend((0..4).map(|j| (l, 200 + j)));
+                drops.extend((0..2).map(|j| (l, 200 + j)));
             }
             for (born, j) in drops {
                 let age = t - born;
@@ -1322,9 +1452,9 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
                 }
                 let since_off = t - since;
                 let blend = (since_off / BLEND).clamp(0.0, 1.0);
-                // (Not from off screen, and not from a top hint, where it hung.)
-                if blend < 1.0 && from.0 > -100.0 && from.0 < lw + 100.0 && from.1 > 140.0 {
-                    draw_a(gfx, 0, from.0, from.1, 1.0, 1.0, 0.0, right, 1.0 - blend, false);
+                // (Not from off screen; from a top hint, the hanging pose.)
+                if blend < 1.0 && from.0 > -100.0 && from.0 < lw + 100.0 {
+                    draw_a(gfx, 0, from.0, from.1, 1.0, 1.0, 0.0, right, 1.0 - blend, ch.from_hang);
                 }
                 draw_a(gfx, 1, x, y + 12.0, 1.0, 1.0, deg, right, blend.max(0.25), false);
             }
@@ -1436,13 +1566,21 @@ fn growth(x: f32, y: f32, w: f32, h: f32, secs: f32) -> f32 {
         return 1.0;
     }
     let t = now();
-    let key = ((x / 8.0) as i32, (y / 8.0) as i32, (w / 8.0) as i32, (h / 8.0) as i32);
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
     GROWN.with(|g| {
         let mut g = g.borrow_mut();
-        g.retain(|_, v| t - v.1 < 0.3);
-        let e = g.entry(key).or_insert((t, t));
-        e.1 = t;
-        ((t - e.0) / secs).clamp(0.0, 1.0)
+        g.retain(|v| t - v.5 < 0.3);
+        // The same decoration as last frame if it's only moved a little: a title
+        // sliding in or a card zooming keeps growing instead of starting over. A jump
+        // (another card, a new title's width) starts fresh.
+        let i = g.iter().position(|v| (v.0 - cx).abs() < 40.0 && (v.1 - cy).abs() < 40.0 && (v.2 - w).abs() < 12.0 && (v.3 - h).abs() < 12.0);
+        let i = i.unwrap_or_else(|| {
+            g.push((cx, cy, w, h, t, t));
+            g.len() - 1
+        });
+        let e = &mut g[i];
+        *e = (cx, cy, w, h, e.4, t);
+        ((t - e.4) / secs).clamp(0.0, 1.0)
     })
 }
 
@@ -1864,47 +2002,49 @@ pub fn chip(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, fill: Color) -> bool 
     let fill = crate::settings::adapt(fill);
     let t = now();
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    // False until the shaped chip is built: the caller draws a plain one meanwhile.
+    let mut drawn = true;
     match c {
         Chip::Pill => {}
         Chip::Leaf => {
             let (lw, lh) = (w * 1.25 + h * 0.3, h * 1.15);
             let sway = (t * 1.4 + x * 0.05).sin() * 3.0;
             sprite(gfx, Shape::Curl, x - h * 0.05, cy + h * 0.35, h * 0.45, h * 0.45, 200.0, rgba(60, 120, 50, 255));
-            sprite(gfx, Shape::LeafChip, cx, cy, lw, lh, -5.0 + sway, fill);
+            drawn = sprite(gfx, Shape::LeafChip, cx, cy, lw, lh, -5.0 + sway, fill);
         }
         Chip::Flame => {
             let flick = (t * 8.0 + x * 0.1).sin() * 0.04;
             sprite(gfx, Shape::Glow, cx, cy, w * 1.6, h * 1.8, 0.0, fade(fill, 0.35));
-            sprite(gfx, Shape::FlameChip, cx, cy - h * 0.2, w * 1.1, h * (1.4 + flick), 0.0, fill);
+            drawn = sprite(gfx, Shape::FlameChip, cx, cy - h * 0.2, w * 1.1, h * (1.4 + flick), 0.0, fill);
         }
-        Chip::Bubble => sprite(gfx, Shape::BubbleChip, cx, cy, w * 1.06, h * 1.06, 0.0, fill),
+        Chip::Bubble => drawn = sprite(gfx, Shape::BubbleChip, cx, cy, w * 1.06, h * 1.06, 0.0, fill),
         Chip::Bolt => {
-            sprite(gfx, Shape::BoltChip, cx, cy, w * 1.15, h, 0.0, fill);
+            drawn = sprite(gfx, Shape::BoltChip, cx, cy, w * 1.15, h, 0.0, fill);
             if rnd(x as u32, (t * 6.0) as u32) < 0.18 {
                 sprite(gfx, Shape::Spark, x + w * 1.05, y + 2.0, h * 0.7, h * 0.7, 0.0, rgba(255, 245, 150, 255));
             }
         }
         Chip::Crystal => {
-            sprite(gfx, Shape::CrystalChip, cx, cy, w * 1.12, h, 0.0, fill);
+            drawn = sprite(gfx, Shape::CrystalChip, cx, cy, w * 1.12, h, 0.0, fill);
             let tw = ((t * 1.1 + x * 0.03).sin() * 0.5 + 0.5).powi(6);
             sprite(gfx, Shape::Spark, x + w * 0.85, y + h * 0.15, h * 0.7 * tw, h * 0.7 * tw, 0.0, rgba(255, 255, 255, 255));
         }
-        Chip::Ghost => sprite(gfx, Shape::GhostChip, cx, cy + chip_bob(x) + h * 0.06, w * 1.05, h * 1.18, 0.0, fade(fill, 0.92)),
-        Chip::Plate => sprite(gfx, Shape::PlateChip, cx, cy, w * 1.12, h * 1.02, 0.0, fill),
+        Chip::Ghost => drawn = sprite(gfx, Shape::GhostChip, cx, cy + chip_bob(x) + h * 0.06, w * 1.05, h * 1.18, 0.0, fade(fill, 0.92)),
+        Chip::Plate => drawn = sprite(gfx, Shape::PlateChip, cx, cy, w * 1.12, h * 1.02, 0.0, fill),
         Chip::Puffy => {
             // A puffy round chip with a little heart pinned to its corner.
-            sprite(gfx, Shape::BubbleChip, cx, cy, w * 1.08, h * 1.08, 0.0, fill);
+            drawn = sprite(gfx, Shape::BubbleChip, cx, cy, w * 1.08, h * 1.08, 0.0, fill);
             let beat = 1.0 + ((t * 3.0 + x * 0.02).sin().max(0.0)).powi(4) * 0.3;
             sprite(gfx, Shape::Heart, x + w + h * 0.02, y + h * 0.08, h * 0.42 * beat, h * 0.42 * beat, 15.0, rgba(255, 110, 170, 255));
         }
-        Chip::Scale => sprite(gfx, Shape::ScaleChip, cx, cy, w * 1.1, h * 1.04, 0.0, fill),
+        Chip::Scale => drawn = sprite(gfx, Shape::ScaleChip, cx, cy, w * 1.1, h * 1.04, 0.0, fill),
         Chip::Lace => {
-            sprite(gfx, Shape::LaceChip, cx, cy, w * 1.18, h * 1.12, 0.0, fill);
+            drawn = sprite(gfx, Shape::LaceChip, cx, cy, w * 1.18, h * 1.12, 0.0, fill);
             let tw = ((t * 1.7 + x * 0.05).sin() * 0.5 + 0.5).powi(4);
             sprite(gfx, Shape::Spark, x + w * 0.92, y + h * 0.1, h * 0.6 * tw, h * 0.6 * tw, 0.0, rgba(255, 200, 235, 255));
         }
     }
-    true
+    drawn
 }
 
 /// How far a chip's letters move with it this frame (ghost chips bob).

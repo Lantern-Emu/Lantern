@@ -2869,6 +2869,8 @@ fn run() -> Result<(), String> {
 
     let debug = std::env::var_os("LANTERN_DEBUG").is_some();
     let (mut fps_frames, mut fps_t) = (0u32, Instant::now());
+    // The slowest frame in each second, in ms (a hitch shows here, not in the average).
+    let (mut frame_t, mut worst_ms) = (Instant::now(), 0.0f32);
     // Test hook: LANTERN_TEST_EXT="cmd" runs it as an external game 3 s in; quits at 15 s.
     let mut test_ext = std::env::var("LANTERN_TEST_EXT").ok();
 
@@ -2876,7 +2878,11 @@ fn run() -> Result<(), String> {
         xbox = controls::by_letter(&app.lib.button_layout, controls::pad_family());
         if debug {
             fps_frames += 1;
+            worst_ms = worst_ms.max(frame_t.elapsed().as_secs_f32() * 1000.0);
+            frame_t = Instant::now();
             if fps_t.elapsed() >= Duration::from_secs(1) {
+                eprint!("lantern: slowest frame {:.1} ms; ", worst_ms);
+                worst_ms = 0.0;
                 eprintln!("lantern: {} fps ({})", fps_frames, match mode { Mode::Library => "library", Mode::Playing(_) => "playing", Mode::External { .. } => "external", Mode::Bank(_) => "bank", Mode::Add(_) => "add", Mode::Settings(_) => "settings", Mode::Controls(_) => "controls", Mode::Saves(_) => "saves", Mode::Route(_) => "route" });
                 fps_frames = 0;
                 fps_t = Instant::now();
