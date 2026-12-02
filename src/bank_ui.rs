@@ -450,7 +450,25 @@ impl BankView {
         out
     }
 
-    /// Opens or closes the filter panel (View / V).
+    pub fn filter_open(&self) -> bool {
+        self.filter_sel.is_some()
+    }
+
+    /// Switches between the list and tiles (View on a controller, V on a keyboard).
+    pub fn toggle_tiles(&mut self) {
+        if self.menu.is_some() || self.confirm.is_some() || self.filter_sel.is_some() {
+            return;
+        }
+        let tiles = self.tiles();
+        self.filter.retain(|w| w != "tiles");
+        if !tiles {
+            self.filter.push("tiles".into());
+        }
+        self.scroll = 0.0;
+        self.save_filter();
+    }
+
+    /// Opens or closes the filter panel (Menu / Start on a controller, S or F1 on a keyboard).
     pub fn toggle_filter(&mut self) {
         if self.menu.is_some() || self.confirm.is_some() {
             return;
@@ -1110,7 +1128,7 @@ impl BankView {
                     f = format!("{} filters on", self.filters_on());
                 }
                 let fw = gfx.text(&format!("·  Filter: {f}"), 20.0, true, m + w + 16.0, 140.0, crate::settings::with_alpha(th.accent, 255), Align::Left);
-                gfx.hit(m + w + 6.0, 134.0, fw + 20.0, 34.0, Hit::Key(sdl2::keyboard::Keycode::V));
+                gfx.hit(m + w + 6.0, 134.0, fw + 20.0, 34.0, Hit::Key(sdl2::keyboard::Keycode::F1));
             }
         } else if self.filtering() {
             // The filter in use; a click opens the panel.
@@ -1118,9 +1136,9 @@ impl BankView {
             if f.chars().count() > 80 {
                 f = format!("{} filters on", self.filters_on());
             }
-            let t = format!("Filter: {f}  ·  View to change");
+            let t = format!("Filter: {f}  ·  Menu to change");
             let w = gfx.text(&t, 20.0, true, m, 140.0, crate::settings::with_alpha(th.accent, 255), Align::Left);
-            gfx.hit(m - 10.0, 134.0, w + 20.0, 34.0, Hit::Key(sdl2::keyboard::Keycode::V));
+            gfx.hit(m - 10.0, 134.0, w + 20.0, 34.0, Hit::Key(sdl2::keyboard::Keycode::F1));
         } else {
             gfx.text(
                 "Pick a Pokémon and press A to copy or move it. Every save is backed up before it's read or written.",
@@ -1374,18 +1392,18 @@ impl BankView {
                 Some(FLine::Clear) => "Clear",
                 _ => "Tick / untick",
             };
-            crate::hints(gfx, &[("A", a), ("View", "Done"), ("B", "Done")], xbox);
+            crate::hints(gfx, &[("A", a), ("Start", "Done"), ("B", "Done")], xbox);
         } else if self.confirm.is_some() {
             crate::hints(gfx, &[("A", "Confirm"), ("B", "Cancel")], xbox);
         } else if self.menu.is_some() {
             crate::hints(gfx, &[("A", "Choose"), ("B", "Close")], xbox);
         } else if self.right {
-            crate::hints(gfx, &[("A", "Actions"), ("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("LB", "Search"), ("RB", "Pokédex"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("A", "Actions"), ("X", "Rescan"), ("Y", "Force rescan"), ("View", if self.tiles() { "List" } else { "Tiles" }), ("Start", "Filter"), ("LB", "Search"), ("RB", "Pokédex"), ("B", "Back")], xbox);
         } else if let Some(o) = self.head {
             let what = if self.closed.contains(&o) { "Open" } else { "Close" };
-            crate::hints(gfx, &[("A", what), ("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("LB", "Search"), ("RB", "Pokédex"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("A", what), ("X", "Rescan"), ("Y", "Force rescan"), ("View", if self.tiles() { "List" } else { "Tiles" }), ("Start", "Filter"), ("LB", "Search"), ("RB", "Pokédex"), ("B", "Back")], xbox);
         } else {
-            crate::hints(gfx, &[("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("LB", "Search"), ("RB", "Pokédex"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("X", "Rescan"), ("Y", "Force rescan"), ("View", if self.tiles() { "List" } else { "Tiles" }), ("Start", "Filter"), ("LB", "Search"), ("RB", "Pokédex"), ("B", "Back")], xbox);
         }
     }
 
