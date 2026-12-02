@@ -133,12 +133,12 @@ impl SettingsView {
             Item {
                 label: "Theme…",
                 value: Some(format!("{} · {}", crate::deco::preset_name(&s), s.theme)),
-                desc: "Themes after Pokémon types, and your own mix: what grows round the game or Pokémon you pick (vines, flames, chains, hearts…), what runs under the title, the shape and colours of the button hints, the palette, the Poké Bank and Pokédex pictures, and what drifts in the background. With a live preview.",
+                desc: "Pokémon-type themes, or mix your own: decorations, button hints, palette, background. Live preview.",
             },
             Item {
                 label: "Fast-forward speed",
                 value: Some(ff_label(s.ff_speed)),
-                desc: "How fast games run with fast-forward (hold Tab, or the hotkey you set in Controls). Max runs as fast as your computer can; sound is muted meanwhile.",
+                desc: "Speed while fast-forwarding (hold Tab, or your hotkey). Max is as fast as your computer can; sound is muted.",
             },
             Item {
                 label: "Face buttons",
@@ -147,70 +147,70 @@ impl SettingsView {
                     "nintendo" => "By position".into(),
                     _ => format!("Auto ({})", if crate::controls::by_letter("auto", fam) { "by letter" } else { "by position" }),
                 }),
-                desc: "By letter: the button marked A is A (Xbox-style pads). By position: the right-hand face button is A, as on the DS, 3DS and GBA. Auto picks for the controller you plug in.",
+                desc: "By letter: the button marked A is A (Xbox). By position: the right-hand button is A, like the DS. Auto picks per controller.",
             },
             Item {
                 label: "DS screens",
                 value: Some(if lib.ds_screens == "stacked" { "Stacked".into() } else { "Side by side".into() }),
-                desc: "Side by side makes both screens as big as possible on a wide monitor; Stacked keeps them one above the other like the real console.",
+                desc: "Side by side: biggest on a wide screen. Stacked: one above the other, like the console.",
             },
             Item {
                 label: "Route guide panel",
                 value: Some(if s.route_hud { "Shown".into() } else { "Hidden".into() }),
-                desc: "The panel beside the game: where you are, your party, and every wild Pokémon that can appear there. Its hotkey (H / right-stick click) shows / hides it while playing.",
+                desc: "The panel beside the game: your place, party and its wild Pokémon. H or R3 toggles it while playing.",
             },
             Item {
                 label: "Poké Bank pictures",
                 value: Some(if crate::sprites::pokesprite_first() { "PokéSprite gen 8".into() } else { "From your games".into() }),
-                desc: "With your PokéSprite zip imported (Import console files…), the Poké Bank and Pokédex show its gen 8 icons for every Pokémon and form, all at one scale. Without it, sprites are read from your games. A fan game's own Pokémon always use the game's sprite.",
+                desc: "With PokéSprite imported (Import console files…), its icons are used for every Pokémon. Otherwise sprites come from your games. Fan games' own Pokémon keep theirs.",
             },
             Item {
                 label: "Save backups kept",
                 value: Some(s.backups_kept.to_string()),
-                desc: "How many save backups per game stay as plain files. Older ones are compressed into older-backups.zip in the same folder (~/.local/share/lantern/bank/backups), never deleted.",
+                desc: "Backups per game kept as files; older ones go into older-backups.zip, never deleted.",
             },
             Item {
                 label: "Discord status",
                 value: Some(crate::discord::LEVELS.iter().find(|l| l.0 == s.discord_presence).map(|l| l.1).unwrap_or("Off").to_string()),
-                desc: "Shows what you're playing on your Discord profile, like Minecraft mods do: the game, and if you like where you are, your battles, Nuzlocke run and team. Lantern only talks to the Discord app on this computer. Needs the Discord app ID below (docs/DISCORD.md). Applies from the next game you start.",
+                desc: "Shows your game (and optionally place, battles, Nuzlocke and team) on Discord. Local Discord app only; needs the app ID below. From the next game.",
             },
             Item {
                 label: "Discord app ID",
                 value: Some(if has_key(Svc::Discord) { "Added ✓".into() } else { "Not added".into() }),
-                desc: "Make a Discord application once at discord.com/developers/applications (New Application, name it Lantern) and copy its Application ID here. Its name is what Discord shows after \"Playing\". The ID isn't a secret. Stored only on this computer.",
+                desc: "Make an application named Lantern at discord.com/developers/applications and paste its Application ID. Not a secret; stored locally.",
             },
             Item {
                 label: "SteamGridDB key",
                 value: Some(if has_key(Svc::SteamGridDb) { "Added ✓".into() } else { "Not added".into() }),
-                desc: "Optional. With a free key from steamgriddb.com (Preferences → API), Add Game's online search also finds covers, backgrounds and logos for fan games and ROM hacks. Stored only on this computer.",
+                desc: "Optional free key (steamgriddb.com → Preferences → API): finds art for fan games and ROM hacks. Stored locally.",
             },
             Item {
                 label: "TheGamesDB key",
                 value: Some(if has_key(Svc::TheGamesDb) { "Added ✓".into() } else { "Not added".into() }),
-                desc: "Optional. With a free API key from TheGamesDB (request one at thegamesdb.net), Add Game's online search and Fetch Art also find box art, backgrounds and logos for console games. Stored only on this computer.",
+                desc: "Optional free key (thegamesdb.net): finds box art and logos for console games. Stored locally.",
             },
             Item {
                 label: update_label(),
                 value: None,
-                desc: "Lantern never updates on its own. Press A to check GitHub for a new version, then again to update now; it's installed only if it's signed with Lantern's release key. Your library, saves and settings are kept.",
+                desc: "Never automatic. A checks GitHub, A again updates (signed releases only). Library, saves and settings are kept.",
             },
-            Item { label: "Controls…", value: None, desc: "Keyboard and controller buttons for games, Lantern's hotkeys (fast-forward, soft reset, save states…), and controls for single games." },
+            Item { label: "Controls…", value: None, desc: "Game buttons and Lantern's hotkeys, for all games or one." },
             Item {
                 label: "Import console files…",
                 value: None,
-                desc: "Your own 3DS keys (aes_keys.txt), seeddb.bin, boot9 / boot11, DS bios7 / bios9 / firmware and GBA BIOS: pick a zip, 7z, folder or single file. Each file is checked, then copied into Lantern and its System Files folder (~/Games/Lantern/System Files, or ~/Games/System Files on the old layout); anything it replaces is kept as .old.",
+                desc: "3DS keys, seeddb, DS / GBA BIOS, or a PokéSprite zip: pick a zip, 7z, folder or file. Checked, copied to System Files; replaced files kept as .old.",
             },
             Item {
                 label: "Lantern folder",
                 value: Some(if crate::lanternfolder::can_move() { "Old layout (~/Games)".into() } else { "~/Games/Lantern ✓".into() }),
                 desc: if crate::lanternfolder::can_move() {
-                    "Your games, patches, art and console files are loose in ~/Games, as older versions kept them. Press A to move them into their own folder, ~/Games/Lantern (renamed, never copied or deleted; your library and Steam shortcuts are updated to match)."
+                    "Your files are loose in ~/Games (old layout). A moves them into ~/Games/Lantern: renamed, never copied or deleted; library and Steam shortcuts follow."
                 } else {
-                    "Everything Lantern uses is kept together in ~/Games/Lantern: ROMs, Fan Games, Patches, Gifts, Game Art, System Files, Imports."
+                    "Everything Lantern uses is in ~/Games/Lantern."
                 },
             },
-            Item { label: "Guide…", value: None, desc: "How to use Lantern, and where it keeps your games, saves, backups and settings." },
-            Item { label: "Back", value: None, desc: "Return to the library. Settings are saved as you change them." },
+            Item { label: "Guide…", value: None, desc: "Controls, and where Lantern keeps everything." },
+            Item { label: "Back", value: None, desc: "Back to the library. Changes save as you go." },
         ]
     }
 
@@ -227,26 +227,26 @@ impl SettingsView {
             Item {
                 label: "Preset",
                 value: Some(crate::deco::preset_name(&s).to_string()),
-                desc: "A whole theme at once, with its palette: Grass, Fire, Water, Electric, Ice, Ghost, Steel and Fairy, or Classic for none. Change any part below to make your own (Custom).",
+                desc: "A whole theme at once (or Classic for none). Change any part below for Custom.",
             },
-            Item { label: "Palette", value: Some(s.theme.clone()), desc: "Colours for Lantern's menus and backgrounds. Retro is a white console with classic red, yellow, green and blue; Blossom is pale pink. Both are light." },
-            Item { label: "Around the selection", value: Some(name(&e, &sel)), desc: "What grows round the game card, Pokémon or row you've picked: vines with leaves and flowers, flickering flames, rising bubbles, crackling lightning, frost crystals, ghostly wisps, steel chains, a ring of hearts with a bow, or sparkles." },
-            Item { label: "Under the title", value: Some(name(&e, &title)), desc: "What runs under the selected game's title in the library." },
-            Item { label: "Button hint shape", value: Some(name(&c, &chip)), desc: "The shape of the button hints: round, leaves, flames, bubbles, pointed lightning chips, ice crystals, bobbing ghosts, riveted steel plates, puffy chips with a heart, or lace." },
+            Item { label: "Palette", value: Some(s.theme.clone()), desc: "Menu and background colours. Retro and Blossom are light." },
+            Item { label: "Around the selection", value: Some(name(&e, &sel)), desc: "What surrounds the game, Pokémon or row you've picked." },
+            Item { label: "Under the title", value: Some(name(&e, &title)), desc: "What runs under the selected game's title." },
+            Item { label: "Button hint shape", value: Some(name(&c, &chip)), desc: "The shape around button hints." },
             Item {
                 label: "Button hint colours",
                 value: Some(CHIP_STYLES.iter().find(|c| c.0 == s.chip_style).map(|c| c.1).unwrap_or(CHIP_STYLES[0].1).to_string()),
-                desc: "Controller colours: each face button in your pad's own colours. Monochrome: white. Dark: dark, with white letters. Black: black, with only the letter coloured.",
+                desc: "Controller colours, Monochrome (white), Dark, or Black with a coloured letter.",
             },
             Item {
                 label: "Menu buttons",
                 value: Some(if s.menu_pictures { "Pictures".into() } else { "Words".into() }),
-                desc: "Pictures shows the Poké Bank as a box and the Pokédex as a Pokédex, drawn to match your theme and palette (Retro: a red Pokédex and a plain white box; Fairy: pink, with a smile). Words shows their names.",
+                desc: "Pictures: a themed box and Pokédex in place of the words Poké Bank and Pokédex. Words: the names.",
             },
-            Item { label: "Background", value: Some(name(&b, &back)), desc: "What drifts across the background: falling leaves, embers, bubbles, sparks, snow, fog, glinting steel, hearts, or blossom petals." },
-            Item { label: "Amount", value: Some(name(&AMOUNTS, if s.fx_amount.is_empty() { "normal" } else { &s.fx_amount })), desc: "How many leaves, sparkles and drifting things there are." },
-            Item { label: "Motion", value: Some(name(&MOTIONS, &s.fx_motion)), desc: "How fast it all moves. Still keeps everything in place (vines are fully grown)." },
-            Item { label: "Back", value: None, desc: "Back to Settings. Changes are saved as you make them." },
+            Item { label: "Background", value: Some(name(&b, &back)), desc: "What drifts across the background." },
+            Item { label: "Amount", value: Some(name(&AMOUNTS, if s.fx_amount.is_empty() { "normal" } else { &s.fx_amount })), desc: "How much decoration there is." },
+            Item { label: "Motion", value: Some(name(&MOTIONS, &s.fx_motion)), desc: "How fast it moves. Still keeps it all in place." },
+            Item { label: "Back", value: None, desc: "Back to Settings. Changes save as you go." },
         ]
     }
 
