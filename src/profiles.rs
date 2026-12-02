@@ -21,6 +21,9 @@ struct Store {
 struct Entry {
     #[serde(default)]
     favorite: Option<String>,
+    /// The save picked to play (LB / RB, the game menu, or the last one launched).
+    #[serde(default)]
+    current: Option<String>,
     /// Profiles created empty (no save file yet).
     #[serde(default)]
     extra: Vec<String>,
@@ -164,7 +167,24 @@ pub fn favorite(g: &Game) -> String {
 
 pub fn set_favorite(g: &Game, p: &str) -> Result<(), String> {
     let mut s = load();
-    s.games.entry(g.title.clone()).or_default().favorite = Some(p.to_string());
+    let e = s.games.entry(g.title.clone()).or_default();
+    e.favorite = Some(p.to_string());
+    e.current = Some(p.to_string());
+    save(&s)
+}
+
+/// The save this game plays and the Bank shows: the one last picked, else the favorite.
+pub fn current(g: &Game) -> String {
+    let cur = load().games.get(&g.title).and_then(|e| e.current.clone());
+    match cur {
+        Some(c) if list(g).contains(&c) => c,
+        _ => favorite(g),
+    }
+}
+
+pub fn set_current(g: &Game, p: &str) -> Result<(), String> {
+    let mut s = load();
+    s.games.entry(g.title.clone()).or_default().current = Some(p.to_string());
     save(&s)
 }
 
@@ -230,6 +250,9 @@ pub fn delete(g: &Game, p: &str) -> Result<(), String> {
         e.extra.retain(|x| x != p);
         if e.favorite.as_deref() == Some(p) {
             e.favorite = None;
+        }
+        if e.current.as_deref() == Some(p) {
+            e.current = None;
         }
     }
     save(&s)

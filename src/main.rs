@@ -1352,8 +1352,6 @@ struct App {
     /// Automatic setup running in the background (decrypting new games…).
     auto_rx: Option<std::sync::mpsc::Receiver<auto::Msg>>,
     auto_checked: Instant,
-    /// Save profile chosen on the library for each game (else its favorite).
-    profile: std::collections::HashMap<String, String>,
     /// The pop-up on the selected game (A / click): Play, Save, Misc, Manage.
     game_menu: Option<game_menu::GameMenu>,
     /// Where the selected card was drawn (x, y, w, h), for placing that pop-up.
@@ -1463,11 +1461,7 @@ impl App {
     }
 
     fn profile_of(&self, g: &Game) -> String {
-        let list = profiles::list(g);
-        match self.profile.get(&g.title) {
-            Some(p) if list.contains(p) => p.clone(),
-            _ => profiles::favorite(g),
-        }
+        profiles::current(g)
     }
 
     fn cycle_profile(&mut self, forward: bool) {
@@ -1484,7 +1478,9 @@ impl App {
         let i = list.iter().position(|p| *p == cur).unwrap_or(0);
         let n = list.len();
         let j = if forward { (i + 1) % n } else { (i + n - 1) % n };
-        self.profile.insert(g.title.clone(), list[j].clone());
+        if let Err(e) = profiles::set_current(&g, &list[j]) {
+            self.toast(e);
+        }
     }
 
     /// Mouse click on a card: select it without jumping the scroll.
@@ -1645,10 +1641,7 @@ impl App {
         if profiles::supported(&g) {
             let list = profiles::list(&g);
             if list.len() > 1 {
-                let cur = match self.profile.get(&g.title) {
-                    Some(p) if list.contains(p) => p.clone(),
-                    _ => profiles::favorite(&g),
-                };
+                let cur = profiles::current(&g);
                 let fav = profiles::favorite(&g);
                 let pos = list.iter().position(|p| *p == cur).unwrap_or(0) + 1;
                 let label = format!("Save: {}{}   ·   {} of {}   ·   LB / RB to switch", if cur == fav { "★ " } else { "" }, cur, pos, list.len());
@@ -2472,7 +2465,6 @@ fn run() -> Result<(), String> {
         art_dirty: false,
         auto_rx: None,
         auto_checked: Instant::now() - Duration::from_secs(120), // check right away
-        profile: std::collections::HashMap::new(),
         game_menu: None,
         sel_card: (0.0, 0.0, 0.0, 0.0),
         osk: osk::Osk::default(),
@@ -3049,7 +3041,6 @@ fn run() -> Result<(), String> {
                             if let Err(e) = profiles::set_favorite(&game, &p) {
                                 app.toast(e);
                             }
-                            app.profile.insert(game.title.clone(), p.clone());
                             app.toast(format!("{}: playing save “{p}”", game.title));
                         }
                         Pick::ProfilesScreen => {

@@ -371,12 +371,12 @@ pub fn list(g: &Game) -> Vec<Gift> {
     v
 }
 
-/// The save file for this game (its favorited profile; Azahar's save for 3DS games).
+/// The save file for this game (the profile it plays; Azahar's save for 3DS games).
 fn save_path(g: &Game) -> PathBuf {
     if let Some(l) = crate::routes::version_for(g).and_then(crate::bank::gen67::layout) {
         return crate::bank::gen67::save_path(&l);
     }
-    crate::profiles::sram_path(g, &crate::profiles::favorite(g))
+    crate::profiles::sram_path(g, &crate::profiles::current(g))
 }
 
 /// Sends a gift into the game's save. Backs the save up first; checks the edited save
