@@ -71,6 +71,36 @@ pub(crate) fn trim(img: &image::RgbaImage) -> image::RgbaImage {
     image::imageops::crop_imm(img, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image()
 }
 
+/// A Pokémon sprite ready to draw in a `size` box: (texture, drawn width, height).
+/// PokéSprite's gen 8 icons share one 68×56 canvas, so the whole canvas is drawn at the
+/// same scale for every species: a Charmander stays smaller than a Charizard. Other
+/// pictures (a fan game's own Pokémon) are brought to the same canvas height. Enlarged
+/// without smoothing first, so the pixels stay crisp; `grey` dims it to a silhouette.
+pub(crate) fn sprite_texture(gfx: &Gfx, path: &std::path::Path, size: f32, grey: bool) -> Option<(sdl2::render::Texture, f32, f32)> {
+    let img = image::open(path).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    // The canvas is drawn wider than the box: icons have wide margins all round.
+    let f = size * 1.6 / 68.0 * 56.0 / h.max(1) as f32;
+    let k = f.ceil().max(1.0) as u32;
+    let mut big = image::imageops::resize(&img, w * k, h * k, image::imageops::FilterType::Nearest);
+    if grey {
+        for p in big.pixels_mut() {
+            let l = (p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000;
+            let v = (60 + l * 70 / 255) as u8;
+            *p = image::Rgba([v, v, v, (p[3] as u32 * 150 / 255) as u8]);
+        }
+    }
+    let t = crate::gfx::texture_from_rgba(&gfx.tc, &big)?;
+    Some((t, w as f32 * f, h as f32 * f))
+}
+
+/// Draws a sprite from `sprite_texture` standing on the bottom of the `size` box at
+/// (x, y), centred across it: every Pokémon on the same ground line.
+pub(crate) fn draw_sprite_at(gfx: &mut Gfx, t: &mut sdl2::render::Texture, w: f32, h: f32, x: f32, y: f32, size: f32, alpha: u8) {
+    t.set_alpha_mod(alpha);
+    let _ = gfx.canvas.copy(t, None, gfx.r(x + (size - w) / 2.0, y + size - h, w, h));
+}
+
 /// A type badge: a rounded chip in the type's colour with its name, dark text on the
 /// light colours. Returns its width.
 pub(crate) fn type_badge(gfx: &mut Gfx, t: usize, x: f32, y: f32) -> f32 {
@@ -170,7 +200,7 @@ pub struct BankView {
     renaming: Option<(usize, usize, String)>,
     pub typing: bool,
     /// Sprites loaded for the detail panel (None = the file couldn't be read).
-    sprite_tex: std::collections::HashMap<std::path::PathBuf, Option<sdl2::render::Texture>>,
+    sprite_tex: std::collections::HashMap<std::path::PathBuf, Option<(sdl2::render::Texture, f32, f32)>>,
     /// The Pokédex screen, while it's open.
     pub dex: Option<Box<crate::dex_ui::DexView>>,
 }
@@ -1460,19 +1490,9 @@ impl BankView {
         let (title, mon) = (&self.reports[ri].title, &self.reports[ri].mons[mi]);
         let want = crate::sprites::Want { national: mon.national, species: mon.species.clone(), shiny: mon.shiny, form: mon.form };
         let Some(path) = crate::sprites::find(&self.lib, title, &want) else { return };
-        let tex = self.sprite_tex.entry(path.clone()).or_insert_with(|| {
-            let img = image::open(&path).ok()?.to_rgba8();
-            // Every source frames its art differently (box icons are small in a wide
-            // box, battle sprites fill theirs): cut the see-through margins, then scale
-            // up by the largest whole step that fits, without smoothing, so all of
-            // them show at about the same size and stay crisp.
-            let img = trim(&img);
-            let k = (size as u32 / img.width().max(img.height()).max(1)).max(1);
-            let big = image::imageops::resize(&img, img.width() * k, img.height() * k, image::imageops::FilterType::Nearest);
-            crate::gfx::texture_from_rgba(&gfx.tc, &big)
-        });
-        if let Some(t) = tex {
-            gfx.image_fit(t, x, y, size, size, 255);
+        let tex = self.sprite_tex.entry(path.clone()).or_insert_with(|| sprite_texture(gfx, &path, size, false));
+        if let Some((t, w, h)) = tex {
+            draw_sprite_at(gfx, t, *w, *h, x, y, size, 255);
         }
     }
 

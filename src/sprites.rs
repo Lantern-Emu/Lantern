@@ -101,47 +101,70 @@ fn reach(s: &Source) -> u16 {
     }
 }
 
-/// The sprite to show for a Pokémon from `title`: its own game's, else another game's
-/// copy of the species (official games first). None until the scan has made one.
-/// The order follows Settings → Poké Bank pictures: the game's sprite or the
-/// PokéSprite icon first; a copy borrowed from another game always comes last.
+/// The sprite to show for a Pokémon from `title`. Once PokéSprite is imported, its gen 8
+/// icon, always (they share one canvas, so every species keeps its size relative to the
+/// others); a game's own sprite only for species PokéSprite has no icon of (fan games'
+/// own species). Without PokéSprite: the game's sprite, else another game's copy of the
+/// species (official games first). None until the scan has made one.
 pub fn find(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
-    // A form: PokéSprite's picture of it, else the usual form's sprite.
-    if w.form > 0 {
-        if let Some(n) = w.national {
-            if let Some((_, suffix)) = crate::bank::dex::form_name(n, w.form) {
-                let icon = pokesprite_dir().join(if w.shiny { "shiny" } else { "regular" }).join(format!("{n:04}-{suffix}.png"));
-                if icon.exists() {
-                    return Some(icon);
-                }
-            }
-        }
-        return find(lib, title, &Want { form: 0, ..w.clone() });
-    }
-    let own = cached(title, w);
-    let icon = w.national.map(|n| pokesprite_dir().join(if w.shiny { "shiny" } else { "regular" }).join(format!("{n:04}.png")));
-    let order = if pokesprite_first() { [icon, Some(own)] } else { [Some(own), icon] };
-    if let Some(p) = order.into_iter().flatten().find(|p| p.exists()) {
+    if let Some(p) = gen8_icon(w.national, &w.species, w.form, w.shiny) {
         return Some(p);
     }
+    // Older imports (Lantern-numbered files).
+    if let Some(n) = w.national {
+        let kind = if w.shiny { "shiny" } else { "regular" };
+        let suffix = (w.form > 0).then(|| crate::bank::dex::form_name(n, w.form).map(|f| f.1)).flatten();
+        for name in [suffix.map(|s| format!("{n:04}-{s}.png")), Some(format!("{n:04}.png"))].into_iter().flatten() {
+            let p = pokesprite_dir().join(kind).join(name);
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    let own = cached(title, &Want { form: 0, ..w.clone() });
+    if own.exists() {
+        return Some(own);
+    }
     w.national?;
-    fallbacks(lib, title).into_iter().map(|t| cached(&t, w)).find(|p| p.exists())
+    fallbacks(lib, title).into_iter().map(|t| cached(&t, &Want { form: 0, ..w.clone() })).find(|p| p.exists())
 }
 
 // ---- PokéSprite (the player's own copy) -------------------------------------
 
-/// Do PokéSprite's (gen 8) icons come before the games' own sprites? The player's
-/// choice in Settings; until they make one, yes once PokéSprite is imported.
-pub fn pokesprite_first() -> bool {
-    match crate::settings::get().sprite_source.as_deref() {
-        Some("pokesprite") => true,
-        Some("games") => false,
-        _ => pokesprite_dir().join("regular").is_dir(),
-    }
-}
-
 fn pokesprite_dir() -> PathBuf {
     data_dir().join("pokesprite")
+}
+
+/// The gen 8 icons, as imported: gen8/regular/<name>.png, gen8/shiny/…, and female
+/// variants in …/female/.
+fn gen8_dir() -> PathBuf {
+    pokesprite_dir().join("gen8")
+}
+
+/// Is PokéSprite imported (so its icons are used)?
+pub fn pokesprite_first() -> bool {
+    gen8_dir().join("regular").is_dir() || pokesprite_dir().join("regular").is_dir()
+}
+
+/// PokéSprite's gen 8 icon for a species (and form), by PokéSprite's own file names
+/// ("charizard", "raichu-alola"); species without a number are tried by name.
+pub fn gen8_icon(national: Option<u16>, name: &str, form: u8, shiny: bool) -> Option<PathBuf> {
+    let dir = gen8_dir().join(if shiny { "shiny" } else { "regular" });
+    let slug = match national {
+        Some(n) => crate::bank::dex::dex().species.get(&n)?.slug.clone(),
+        None => name.trim().to_lowercase().replace(['.', '\'', '’', ':'], "").replace(' ', "-").replace('♀', "-f").replace('♂', "-m"),
+    };
+    if slug.is_empty() {
+        return None;
+    }
+    if let Some((_, suffix)) = national.filter(|_| form > 0).and_then(|n| crate::bank::dex::form_name(n, form)) {
+        let p = dir.join(format!("{slug}-{suffix}.png"));
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    let p = dir.join(format!("{slug}.png"));
+    p.exists().then_some(p)
 }
 
 /// Is this zip the PokéSprite collection?
@@ -152,32 +175,31 @@ pub fn is_pokesprite(zip: &Path) -> bool {
         .is_some_and(|z| z.file_names().any(|n| n.contains("pokemon-gen8/regular/")))
 }
 
-/// Imports the Pokémon box icons (normal and shiny) from the player's PokéSprite zip.
-/// Only PNGs in pokemon-gen8/regular and /shiny named after a species are taken; each
-/// is decoded and saved again under Lantern's own name (0025.png), so nothing in the
-/// zip decides where a file goes.
+/// Imports the whole pokemon-gen8 folder of the player's PokéSprite zip: every species
+/// and form, usual and shiny, and the female variants, under PokéSprite's own names.
+/// Only PNGs with plain names (a–z, 0–9, -) are taken, each decoded and saved again, so
+/// nothing in the zip decides where a file goes. Icons from an older import are removed.
 pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
     let f = std::fs::File::open(zip).map_err(|e| format!("couldn't open {}: {e}", zip.display()))?;
     let mut z = zip::ZipArchive::new(f).map_err(|e| format!("not a zip file: {e}"))?;
-    // "raichu" -> 0026.png; "raichu-alola" -> 0026-alola.png (forms Lantern names).
-    let mut by_slug: HashMap<String, String> = HashMap::new();
-    for (&n, s) in &crate::bank::dex::dex().species {
-        by_slug.insert(s.slug.clone(), format!("{n:04}"));
-        for f in 1..=28u8 {
-            if let Some((_, suffix)) = crate::bank::dex::form_name(n, f) {
-                by_slug.insert(format!("{}-{suffix}", s.slug), format!("{n:04}-{suffix}"));
-            }
-        }
-    }
-    let dir = pokesprite_dir();
-    let (mut regular, mut shiny, mut bad) = (0, 0, 0);
+    let dir = gen8_dir();
+    let tmp = pokesprite_dir().join("gen8.importing");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let (mut regular, mut shiny, mut female, mut bad) = (0, 0, 0, 0);
     for i in 0..z.len() {
         let Ok(mut e) = z.by_index(i) else { continue };
         let name = e.name().to_string();
         let Some(rest) = name.split_once("pokemon-gen8/").map(|(_, r)| r) else { continue };
-        let Some((kind, file)) = rest.split_once('/') else { continue };
-        let (Some(stem), false) = (file.strip_suffix(".png"), file.contains('/')) else { continue };
-        let (true, Some(n)) = (kind == "regular" || kind == "shiny", by_slug.get(stem)) else { continue };
+        let parts: Vec<&str> = rest.split('/').collect();
+        let (kind, fem, file) = match parts.as_slice() {
+            [k, f] => (*k, false, *f),
+            [k, "female", f] => (*k, true, *f),
+            _ => continue,
+        };
+        let Some(stem) = file.strip_suffix(".png") else { continue };
+        if !(kind == "regular" || kind == "shiny") || stem.is_empty() || !stem.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') {
+            continue;
+        }
         if e.size() > 256 * 1024 {
             bad += 1;
             continue;
@@ -191,15 +213,29 @@ pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
             bad += 1;
             continue;
         };
-        let out = dir.join(kind);
+        let mut out = tmp.join(kind);
+        if fem {
+            out = out.join("female");
+        }
         std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-        img.to_rgba8().save(out.join(format!("{n}.png"))).map_err(|e| e.to_string())?;
-        if kind == "shiny" { shiny += 1 } else { regular += 1 }
+        img.to_rgba8().save(out.join(format!("{stem}.png"))).map_err(|e| e.to_string())?;
+        match (kind, fem) {
+            (_, true) => female += 1,
+            ("shiny", _) => shiny += 1,
+            _ => regular += 1,
+        }
     }
     if regular == 0 {
+        let _ = std::fs::remove_dir_all(&tmp);
         return Err("no Pokémon icons found in this zip (expected PokéSprite's pokemon-gen8 folder)".into());
     }
-    let _ = std::fs::write(dir.join("SOURCE.txt"), format!("Imported from {} on {}\nPokéSprite images are © Nintendo/Creatures Inc./GAME FREAK Inc. For your own use; Lantern doesn't ship them.\n", zip.display(), chrono::Local::now().format("%Y-%m-%d")));
+    // Swap the new set in; drop the old one and an older import's numbered files.
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::rename(&tmp, &dir).map_err(|e| e.to_string())?;
+    for old in ["regular", "shiny"] {
+        let _ = std::fs::remove_dir_all(pokesprite_dir().join(old));
+    }
+    let _ = std::fs::write(pokesprite_dir().join("SOURCE.txt"), format!("Imported from {} on {}\nPokéSprite images are © Nintendo/Creatures Inc./GAME FREAK Inc. For your own use; Lantern doesn't ship them.\n", zip.display(), chrono::Local::now().format("%Y-%m-%d")));
     // Keep the zip itself in ~/Games/Imports, so clearing Downloads doesn't lose it and
     // it can be imported again later.
     let keep = crate::addgame::games_dir().join("Imports/PokéSprite");
@@ -209,11 +245,7 @@ pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
             let _ = std::fs::copy(zip, keep.join(name));
         }
     }
-    // Its icons are the pictures to use from now on (Settings can change it back).
-    let mut s = crate::settings::get();
-    s.sprite_source = None;
-    crate::settings::save(&s);
-    let mut msg = format!("✓ PokéSprite: {regular} Pokémon icons and {shiny} shiny ones imported; the Bank and Pokédex use them first");
+    let mut msg = format!("✓ PokéSprite gen 8: {regular} icons (species and forms), {shiny} shiny and {female} female ones imported; the Bank and Pokédex use them");
     if bad > 0 {
         msg += &format!(" ({bad} files skipped: not readable images)");
     }
@@ -306,7 +338,7 @@ pub fn warm_wants(lib: &Library, wants: Vec<(String, Want)>) -> Option<std::thre
     for (title, w) in wants {
         let w = Want { form: 0, ..w };
         // PokéSprite's icon is used first: no need to decode the game's.
-        if icons_first && w.national.is_some_and(|n| pokesprite_dir().join(if w.shiny { "shiny" } else { "regular" }).join(format!("{n:04}.png")).exists()) {
+        if icons_first && gen8_icon(w.national, &w.species, 0, w.shiny).is_some() {
             continue;
         }
         if lib.games.iter().any(|g| g.title == title && source(g).is_some()) {

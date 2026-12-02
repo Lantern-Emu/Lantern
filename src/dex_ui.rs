@@ -12,7 +12,7 @@
 //! its Pokédex entry and moves (LB / RB), and a collapsible, scrollable move list.
 
 use crate::bank::GameReport;
-use crate::bank_ui::{scroll_bar, trim, type_badge, DEX_MAX, TYPES, TYPE_COLORS};
+use crate::bank_ui::{draw_sprite_at, scroll_bar, sprite_texture, type_badge, DEX_MAX, TYPES, TYPE_COLORS};
 use crate::config::Library;
 use crate::dexdata::{self, GameDex, Species, FAKEMON};
 use crate::gfx::{Align, Gfx, Hit};
@@ -215,7 +215,7 @@ pub struct DexView {
     moves_scroll: usize,
     panel_scroll: f32,
     panel_h: f32,
-    tex: HashMap<(PathBuf, bool, u32), Option<sdl2::render::Texture>>,
+    tex: HashMap<(PathBuf, bool, u32), Option<(sdl2::render::Texture, f32, f32)>>,
     /// Triggers held (left, right), to turn one page per pull.
     trig: [bool; 2],
     pub toast: Option<String>,
@@ -792,25 +792,9 @@ impl DexView {
         };
         let want = crate::sprites::Want { national: (k < FAKEMON).then_some(k as u16), species: self.name(k), shiny, form: 0 };
         let Some(path) = crate::sprites::find(&self.lib, &title, &want) else { return false };
-        let tex = self.tex.entry((path.clone(), grey, size as u32)).or_insert_with(|| {
-            let img = trim(&image::open(&path).ok()?.to_rgba8());
-            let k = (size as u32 / img.width().max(img.height()).max(1)).max(1);
-            let mut big = image::imageops::resize(&img, img.width() * k, img.height() * k, image::imageops::FilterType::Nearest);
-            if grey {
-                for p in big.pixels_mut() {
-                    let l = (p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000;
-                    let v = (60 + l * 70 / 255) as u8;
-                    *p = image::Rgba([v, v, v, (p[3] as u32 * 150 / 255) as u8]);
-                }
-            }
-            crate::gfx::texture_from_rgba(&gfx.tc, &big)
-        });
-        let Some(t) = tex else { return false };
-        let q = t.query();
-        let sc = (size / q.width as f32).min(size / q.height as f32).min(1.0);
-        let (w, h) = (q.width as f32 * sc, q.height as f32 * sc);
-        t.set_alpha_mod(alpha);
-        let _ = gfx.canvas.copy(t, None, gfx.r(x + (size - w) / 2.0, y + (size - h) / 2.0, w, h));
+        let tex = self.tex.entry((path.clone(), grey, size as u32)).or_insert_with(|| sprite_texture(gfx, &path, size, grey));
+        let Some((t, w, h)) = tex else { return false };
+        draw_sprite_at(gfx, t, *w, *h, x, y, size, alpha);
         true
     }
 
@@ -918,12 +902,13 @@ impl DexView {
                     gfx.hit(x, y, cell - 8.0, cell - 8.0, Hit::Item(GRID, i));
                 }
                 let shiny = self.shiny && i == self.sel;
-                if !self.sprite(gfx, k, shiny, !have, x + 10.0, y + 4.0, 72.0, 255) {
-                    gfx.text("?", 28.0, true, x + (cell - 8.0) / 2.0, y + 22.0, rgba(255, 255, 255, if sel { 0 } else { 60 }), Align::Center);
-                }
+                // The number in the corner, the Pokémon standing on the cell's floor.
                 let nc = if sel { rgba(12, 14, 20, 200) } else { rgba(255, 255, 255, if have { 170 } else { 70 }) };
                 let label = if k < FAKEMON { format!("{k:04}") } else { self.name(k).chars().take(10).collect() };
-                gfx.text(&label, 13.0, true, x + (cell - 8.0) / 2.0, y + cell - 26.0, nc, Align::Center);
+                gfx.text(&label, 12.0, true, x + 7.0, y + 4.0, nc, Align::Left);
+                if !self.sprite(gfx, k, shiny, !have, x + 10.0, y + 10.0, 72.0, 255) {
+                    gfx.text("?", 28.0, true, x + (cell - 8.0) / 2.0, y + 28.0, rgba(255, 255, 255, if sel { 0 } else { 60 }), Align::Center);
+                }
             }
             gfx.canvas.set_clip_rect(None);
             if rows > visible {
