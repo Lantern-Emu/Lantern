@@ -21,6 +21,7 @@ mod ctr3ds;
 mod gfx;
 mod cutecharm;
 mod gifts;
+mod hunt;
 mod ndscrypt;
 mod patch;
 mod patchset;
@@ -409,6 +410,16 @@ struct Session {
     browse: Option<(usize, usize)>,
     /// The location picked in the guide, for games Lantern can't follow live.
     pinned: Option<usize>,
+    /// Shiny-hunt grid: copies of this game running beside it (see hunt.rs).
+    hunt: Option<hunt::Hunt>,
+    /// How to start those copies; None for cores that can't have any (3DS).
+    hunt_src: Option<hunt::Source>,
+    /// The copies' textures and their sizes.
+    hunt_tex: Vec<(Option<Texture>, (u32, u32, bool))>,
+    /// DS: show only the top screen of each game in the grid.
+    hunt_top_only: bool,
+    /// A message for the caller to show (from pause-menu choices).
+    note: Option<String>,
 }
 
 
@@ -483,7 +494,18 @@ impl Session {
         )?;
         audio.resume();
         eprintln!("lantern: {} running {} at {:.2} fps, {} Hz", core.name, game.title, core.av.timing.fps, rate);
+        let hunt_src = core.hw.is_none().then(|| hunt::Source {
+            core_path: core_path.clone(),
+            rom: rom.clone(),
+            sys_dir: sys_dir.clone(),
+            overrides: lib.core_options.clone(),
+        });
         Ok(Session {
+            hunt: None,
+            hunt_src,
+            hunt_tex: Vec::new(),
+            hunt_top_only: game.system == "nds",
+            note: None,
             imported_from,
             core,
             gl,
@@ -552,10 +574,66 @@ impl Session {
 
     fn load_state(&mut self) -> String {
         match std::fs::read(&self.state_path) {
-            Ok(d) if self.core.load_state(&d) => "State loaded".into(),
+            Ok(d) if self.core.load_state(&d) => {
+                if let Some(h) = &mut self.hunt {
+                    h.load_state(&d);
+                }
+                "State loaded".into()
+            }
             Ok(_) => "State could not be loaded".into(),
             Err(_) => "No saved state yet".into(),
         }
+    }
+
+    /// Soft reset: the game and every shiny-hunt copy.
+    fn reset(&mut self) {
+        self.core.reset();
+        if let Some(h) = &mut self.hunt {
+            h.reset();
+        }
+    }
+
+    /// Starts the shiny-hunt grid with `total` games on screen (this one included).
+    fn start_hunt(&mut self, total: usize) -> Result<(), String> {
+        let src = self.hunt_src.clone().ok_or("Shiny hunt copies aren't available for this system")?;
+        self.hunt = None;
+        let state = self.core.save_state().ok_or("This core cannot save states, which copies need")?;
+        let sram = self.core.sram().map(|s| s.to_vec());
+        let h = hunt::Hunt::start(&src, total.saturating_sub(1), state, sram)?;
+        self.hunt_tex = (1..h.size()).map(|_| (None, (0, 0, false))).collect();
+        self.hunt = Some(h);
+        Ok(())
+    }
+
+    /// Ends the hunt, carrying copy `keep` (1 = this game, 2.. = the copies) over.
+    fn stop_hunt(&mut self, keep: usize) -> String {
+        let Some(mut h) = self.hunt.take() else { return String::new() };
+        let msg = if keep >= 2 {
+            match h.snapshot(keep - 2) {
+                Some((state, sram)) => {
+                    if let (Some(dst), Some(src)) = (self.core.sram(), sram) {
+                        let n = src.len().min(dst.len());
+                        dst[..n].copy_from_slice(&src[..n]);
+                    }
+                    if self.core.load_state(&state) {
+                        format!("Kept game {keep}")
+                    } else {
+                        format!("Game {keep} could not be carried over")
+                    }
+                }
+                None => format!("Game {keep} could not be carried over"),
+            }
+        } else {
+            "Shiny hunt stopped".into()
+        };
+        drop(h);
+        for (t, _) in self.hunt_tex.drain(..) {
+            if let Some(t) = t {
+                unsafe { t.destroy() };
+            }
+        }
+        self.mapper.resync();
+        msg
     }
 
     /// Reads the keyboard and controllers for the game. Returns the Lantern hotkeys
@@ -633,6 +711,7 @@ impl Session {
             }
             _ => None,
         };
+        let input = retro::with_host(|h| hunt::Input { buttons: h.buttons, analog: h.analog, pointer: h.pointer }).unwrap_or_default();
         let mut n = 0;
         loop {
             match (speed, paced) {
@@ -654,6 +733,9 @@ impl Session {
             }
             self.core.run();
             n += 1;
+            if let Some(h) = &mut self.hunt {
+                h.push(input);
+            }
             let samples = retro::with_host(|h| std::mem::take(&mut h.audio)).unwrap_or_default();
             if speed.is_none() || self.audio.size() < target / 2 {
                 if speed.is_none() {
@@ -670,11 +752,33 @@ impl Session {
         if speed.is_some() {
             self.audio.clear(); // muted while fast-forwarding
         }
+        if let Some(h) = &mut self.hunt {
+            h.run(n as usize);
+        }
         self.flush_sram(false);
         n
     }
 
     fn upload(&mut self, gfx: &mut Gfx) {
+        if let Some(h) = &mut self.hunt {
+            for (i, (tex, tsize)) in self.hunt_tex.iter_mut().enumerate() {
+                let (Some(f), true) = h.frame(i) else { continue };
+                let size = (f.w, f.h, f.is32);
+                if tex.is_none() || *tsize != size {
+                    if let Some(t) = tex.take() {
+                        unsafe { t.destroy() };
+                    }
+                    sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "0");
+                    let fmt = if f.is32 { PixelFormatEnum::ARGB8888 } else { PixelFormatEnum::RGB565 };
+                    *tex = gfx.tc.create_texture_streaming(fmt, f.w, f.h).ok();
+                    sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "1");
+                    *tsize = size;
+                }
+                if let Some(t) = tex {
+                    let _ = t.update(None, &f.data, f.w as usize * if f.is32 { 4 } else { 2 });
+                }
+            }
+        }
         retro::with_host(|h| {
             if !h.frame_dirty || h.frame_w == 0 {
                 return;
@@ -721,9 +825,11 @@ impl Session {
         let (fw, fh, _) = self.tex_size;
         self.views.clear();
         // The route guide takes a column on the right; the game fits in the rest.
-        let hud_on = self.hud && self.menu.is_none() && self.guide.has_panel();
+        let hud_on = self.hud && self.menu.is_none() && self.guide.has_panel() && self.hunt.is_none();
         let panel_px = if hud_on { (HUD_W * oh as f32 / 1080.0).round() as u32 } else { 0 };
-        if fw > 0 {
+        if self.hunt.is_some() {
+            self.draw_hunt(gfx, ow, oh);
+        } else if fw > 0 {
             use sdl2::rect::Rect;
             let (owf, ohf) = ((ow - panel_px.min(ow / 2)) as f32, oh as f32);
             // DS with the core's stacked layout: both screens sit in a column in the
@@ -806,6 +912,10 @@ impl Session {
                 let label = match *item {
                     "Speed" => format!("{item}: {}", self.ff.map(settings::ff_label).unwrap_or_else(|| "Normal".into())),
                     "Route guide" if self.guide.has_panel() => format!("{item}: panel {}", if self.hud { "shown" } else { "hidden" }),
+                    "Shiny hunt" => match &self.hunt {
+                        Some(h) => format!("{item}: {} games", h.size()),
+                        None => format!("{item}: off"),
+                    },
                     "Screens" => format!(
                         "{item}: {}",
                         if self.ds_side_by_side == Some(true) { "Side by side" } else { "Stacked" }
@@ -858,8 +968,67 @@ impl Session {
         }
     }
 
+    /// The shiny-hunt grid: the game and its copies in tiles, as large as they fit.
+    fn draw_hunt(&mut self, gfx: &mut Gfx, ow: u32, oh: u32) {
+        use sdl2::rect::Rect;
+        let ds = self.ds_side_by_side.is_some();
+        let top_only = self.hunt_top_only;
+        // The part of a frame shown in a tile.
+        let crop = |fw: u32, fh: u32| -> Rect {
+            let stacked_w = fh * 2 / 3;
+            if ds && stacked_w <= fw && fh % 2 == 0 {
+                let sx = ((fw - stacked_w) / 2) as i32;
+                Rect::new(sx, 0, stacked_w, if top_only { fh / 2 } else { fh })
+            } else {
+                Rect::new(0, 0, fw.max(1), fh.max(1))
+            }
+        };
+        let main = self.tex_size;
+        let n = self.hunt_tex.len() + 1;
+        let shape = crop(main.0.max(1), main.1.max(1));
+        let (sw, sh) = if main.0 > 0 { (shape.width() as f32, shape.height() as f32) } else { (256.0, 192.0) };
+        // Columns that make the tiles largest.
+        let (owf, ohf) = (ow as f32, oh as f32);
+        let gap = (ohf * 0.012).round().max(2.0);
+        let (mut best, mut cols) = (0.0f32, 1usize);
+        for c in 1..=n {
+            let r = n.div_ceil(c);
+            let sc = ((owf - gap * (c as f32 + 1.0)) / c as f32 / sw).min((ohf - gap * (r as f32 + 1.0)) / r as f32 / sh);
+            if sc > best {
+                best = sc;
+                cols = c;
+            }
+        }
+        let rows = n.div_ceil(cols);
+        let (tw, th) = (sw * best, sh * best);
+        let x0 = (owf - (cols as f32 * tw + (cols as f32 - 1.0) * gap)) / 2.0;
+        let y0 = (ohf - (rows as f32 * th + (rows as f32 - 1.0) * gap)) / 2.0;
+        let s = gfx.s;
+        for i in 0..n {
+            let (c, r) = (i % cols, i / cols);
+            let (x, y) = (x0 + c as f32 * (tw + gap), y0 + r as f32 * (th + gap));
+            let dst = Rect::new(x as i32, y as i32, tw as u32, th as u32);
+            let (tex, size) = if i == 0 { (&self.tex, main) } else { (&self.hunt_tex[i - 1].0, self.hunt_tex[i - 1].1) };
+            if let (Some(t), true) = (tex, size.0 > 0) {
+                let src = crop(size.0, size.1);
+                let _ = gfx.canvas.copy(t, src, dst);
+                if i == 0 && !(ds && top_only) {
+                    self.views.push((src, dst));
+                }
+            }
+            // Which game this is: 1 is the one you hear and that saves.
+            let label = if i == 0 { "1 · main".to_string() } else { (i + 1).to_string() };
+            let (lw, _) = gfx.measure(&label, 20.0, true);
+            gfx.pill(x / s + 8.0, y / s + 8.0, lw + 24.0, 32.0, rgba(0, 0, 0, 170));
+            gfx.text(&label, 20.0, true, x / s + 20.0, y / s + 12.0, WHITE, Align::Left);
+        }
+    }
+
     fn menu_items(&self) -> Vec<&'static str> {
         let mut v = vec!["Resume", "Save state", "Load state", "Speed"];
+        if self.hunt_src.is_some() {
+            v.push("Shiny hunt");
+        }
         if !self.guide.locs().is_empty() || self.guide.has_panel() {
             v.push("Route guide");
         }
@@ -891,6 +1060,17 @@ impl Session {
                 }
                 Some((o, 0))
             }
+            "Shiny hunt" => Some(match &self.hunt {
+                None => (hunt::SIZES.iter().map(|n| format!("Run {n} games at once")).collect(), 0),
+                Some(h) => {
+                    let mut o: Vec<String> = (2..=h.size()).map(|k| format!("Keep game {k} and stop")).collect();
+                    o.push("Stop (keep game 1)".into());
+                    if self.ds_side_by_side.is_some() {
+                        o.push(if self.hunt_top_only { "Show both screens".into() } else { "Show the top screen only".into() });
+                    }
+                    (o, 0)
+                }
+            }),
             "Screens" => Some((
                 vec!["Side by side".into(), "Stacked".into(), "Swap the two screens".into()],
                 if self.ds_side_by_side == Some(true) { 0 } else { 1 },
@@ -909,6 +1089,19 @@ impl Session {
             }
             ("Route guide", "Open the full guide") => self.open_browse(),
             ("Route guide", _) => self.toggle_hud(),
+            ("Shiny hunt", c) if c.starts_with("Run ") => {
+                let total = c.split(' ').nth(1).and_then(|v| v.parse().ok()).unwrap_or(4);
+                self.note = Some(match self.start_hunt(total) {
+                    Ok(()) => format!("Shiny hunt: {total} games, each a little behind the one before"),
+                    Err(e) => format!("Couldn't start the shiny hunt: {e}"),
+                });
+            }
+            ("Shiny hunt", c) if c.starts_with("Keep game ") => {
+                let k = c.split(' ').nth(2).and_then(|v| v.parse().ok()).unwrap_or(1);
+                self.note = Some(self.stop_hunt(k));
+            }
+            ("Shiny hunt", "Stop (keep game 1)") => self.note = Some(self.stop_hunt(1)),
+            ("Shiny hunt", _) => self.hunt_top_only = !self.hunt_top_only,
             ("Screens", "Side by side") => self.ds_side_by_side = self.ds_side_by_side.map(|_| true),
             ("Screens", "Stacked") => self.ds_side_by_side = self.ds_side_by_side.map(|_| false),
             ("Screens", _) => self.ds_swap = !self.ds_swap,
@@ -1290,6 +1483,7 @@ fn describe_option(item: &str, era: &str) -> String {
         "Set as artwork" => "Saves what's on screen right now as this game's cover and background in the library. Works offline; title screens make great covers.".into(),
         "Route guide" => "Every wild Pokémon in every place in this game: grass, caves, surfing, fishing, gifts and one-time encounters, with levels and how often each appears; it opens on where you are. The panel beside the game shows where you are, your party and what can appear there, and follows you as you walk in most GBA and DS games (and hacks built on them). Panel shortcut: H, or click the right stick (left stick on a Steam Deck). Works offline.".into(),
         "Screens" => "DS only: the two screens side by side (biggest on a wide monitor) or stacked like the console, and which one comes first. Swap shortcut: F3, or click the left stick.".into(),
+        "Shiny hunt" => format!("Runs 2, 4, 6 or 9 copies of this game side by side, all following your buttons, so each soft reset checks several Pokémon at once. Each copy gets your input a few frames later than the one before, so it lands on a different random number and a different Pokémon. Best for soft-reset hunts (starters, legendaries, gifts): save in-game in front of the Pokémon, start the hunt, and Reset until one game shows a shiny. Then pick Keep game N here to carry that game into this one; save in-game to keep it. Only game 1 plays sound and writes your save. Copies can drift apart while walking around. Needs a fast computer for many DS games.{}", rng_note),
         "Reset" => format!("Restarts the game like turning the console off and on. Anything since your last in-game save is lost; your in-game save is kept. This is the classic soft reset for shiny hunting: save in-game right before the encounter, check it, Reset if it isn't shiny.{}", rng_note),
         "Quit to library" => "Leaves the game. Your in-game save is kept and written to disk; progress since your last in-game save is lost unless you made a Save state.".into(),
         _ => String::new(),
@@ -3751,7 +3945,7 @@ fn run() -> Result<(), String> {
                                 }
                             }
                             "Reset" => {
-                                s.core.reset();
+                                s.reset();
                                 s.close_menu();
                             }
                             _ => next = Some(Mode::Library),
@@ -3888,6 +4082,23 @@ fn run() -> Result<(), String> {
                         s.audio.pause();
                     }
                 }
+                // Test hooks: LANTERN_TEST_HUNT="games@seconds" starts a shiny hunt;
+                // LANTERN_TEST_HUNT_KEEP="game@seconds" keeps one of its games.
+                for (var, start) in [("LANTERN_TEST_HUNT", true), ("LANTERN_TEST_HUNT_KEEP", false)] {
+                    let Some((n, at)) = std::env::var(var).ok().and_then(|v| {
+                        let (n, at) = v.split_once('@')?;
+                        Some((n.parse::<usize>().ok()?, at.parse::<f32>().ok()?))
+                    }) else { continue };
+                    if t0.elapsed().as_secs_f32() >= at {
+                        std::env::remove_var(var);
+                        let msg = if start {
+                            s.start_hunt(n).map(|_| format!("hunt started: {n}")).unwrap_or_else(|e| e)
+                        } else {
+                            s.stop_hunt(n)
+                        };
+                        eprintln!("lantern: {msg}");
+                    }
+                }
                 if s.menu.is_none() {
                     // The game is laid out in output pixels; on a scaled display (HiDPI)
                     // the mouse comes in window coordinates, so convert it first.
@@ -3911,7 +4122,7 @@ fn run() -> Result<(), String> {
                                 });
                             }
                             "reset" => {
-                                s.core.reset();
+                                s.reset();
                                 app.toast("Soft reset");
                             }
                             "save_state" => {
@@ -3939,6 +4150,9 @@ fn run() -> Result<(), String> {
                     for m in retro::with_host(|h| std::mem::take(&mut h.messages)).unwrap_or_default() {
                         app.toast(m);
                     }
+                }
+                if let Some(t) = s.note.take() {
+                    app.toast(t);
                 }
                 s.upload(&mut app.gfx);
                 let title = app.lib.games[s.idx].title.clone();

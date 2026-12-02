@@ -18,6 +18,7 @@ Last updated: 2026-11-30
 | Pause menu: save/load state, reset, set as artwork | ✅ | |
 | Fast-forward (2×, 3×, 4×, 8×, Max; hold Tab) | ✅ | |
 | Option descriptions with shiny-hunting notes | ✅ | |
+| Shiny hunt: 2, 4, 6 or 9 copies of the game at once (Pause → Shiny hunt) | 🟡 | Each copy runs its own copy of the core on its own thread and gets your buttons 7 frames later than the one before, so resets land on different random numbers. Copies start from a snapshot, never write your save and play no sound; "Keep game N" carries a copy into the real game. DS shows top screens only (toggle). Not for 3DS. Tested: 9 HeartGold copies run and keeping game 3 works; not yet tried on a real shiny hunt |
 | Save profiles (several saves per game, ★ favorite) | ✅ | |
 | Long messages shown in a box until dismissed | ✅ | |
 | Controller hold-to-repeat in menus | 🟡 | Not tried with a real controller yet |
