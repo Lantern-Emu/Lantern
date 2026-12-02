@@ -137,8 +137,8 @@ impl SettingsView {
             },
             Item {
                 label: "Poké Bank pictures",
-                value: Some(if s.pokesprite_first { "PokéSprite icons first".into() } else { "From your games first".into() }),
-                desc: "Which picture the Poké Bank shows when there's more than one: the sprite read from the Pokémon's own game, or the PokéSprite box icon (if you've imported your PokéSprite zip). Whichever isn't there, the other is used.",
+                value: Some(if crate::sprites::pokesprite_first() { "PokéSprite icons first".into() } else { "From your games first".into() }),
+                desc: "Which picture the Poké Bank and Pokédex show when there's more than one: the PokéSprite (gen 8) box icon, or the sprite read from the Pokémon's own game. Importing your PokéSprite zip makes its icons the default. Whichever isn't there, the other is used.",
             },
             Item {
                 label: "Save backups kept",
@@ -187,7 +187,7 @@ impl SettingsView {
             ),
             3 => (vec!["Side by side".into(), "Stacked".into()], (lib.ds_screens == "stacked") as usize),
             4 => (vec!["Shown".into(), "Hidden".into()], (!s.route_hud) as usize),
-            5 => (vec!["From your games first".into(), "PokéSprite icons first".into()], s.pokesprite_first as usize),
+            5 => (vec!["From your games first".into(), "PokéSprite icons first".into()], crate::sprites::pokesprite_first() as usize),
             6 => (BACKUPS.iter().map(|n| n.to_string()).collect(), BACKUPS.iter().position(|n| *n == s.backups_kept).unwrap_or(1)),
             7 | 8 => (vec!["Paste key from clipboard".into(), "Type the key".into(), "Remove key".into()], 0),
             _ => return None,
@@ -222,7 +222,7 @@ impl SettingsView {
                 settings::save(&s);
             }
             5 => {
-                s.pokesprite_first = k == 1;
+                s.sprite_source = Some(if k == 1 { "pokesprite" } else { "games" }.into());
                 settings::save(&s);
             }
             6 => {

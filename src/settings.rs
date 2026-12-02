@@ -24,10 +24,11 @@ pub struct Settings {
     /// Which dropdowns of the Poké Bank filter panel are open.
     #[serde(default)]
     pub bank_filter_open: Vec<String>,
-    /// Poké Bank pictures: true = the player's imported PokéSprite icons come before
-    /// the sprites read from their games.
+    /// Poké Bank / Pokédex pictures: "pokesprite" = the player's imported PokéSprite
+    /// (gen 8) icons come before the sprites read from their games, "games" = the
+    /// other way round. Unset: PokéSprite once it's imported (see sprites::pokesprite_first).
     #[serde(default)]
-    pub pokesprite_first: bool,
+    pub sprite_source: Option<String>,
     /// Save backups kept as plain files per game; older ones go into older-backups.zip.
     #[serde(default = "d_backups")]
     pub backups_kept: u32,
@@ -50,7 +51,7 @@ fn d_ff() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), pokesprite_first: false, backups_kept: d_backups() }
+        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), sprite_source: None, backups_kept: d_backups() }
     }
 }
 
