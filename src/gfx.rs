@@ -36,6 +36,8 @@ pub struct Gfx {
     /// needs it (None inside: looked for, not there). Lantern doesn't ship one.
     cjk: Option<Option<fontdue::Font>>,
     text: HashMap<(String, u32, bool), Texture>,
+    /// Where each rendered text's ink sits in its texture (x0, y0, x1, y1), pixels.
+    ink: HashMap<(String, u32, bool), (u32, u32, u32, u32)>,
     grad_v: Texture,
     grad_h: Texture,
     circle: Texture,
@@ -123,7 +125,7 @@ impl Gfx {
             image::Rgba([255, 255, 255, (a * 255.0) as u8])
         });
         let circle = texture_from_rgba(&tc, &circle_img).ok_or("texture")?;
-        let mut g = Gfx { hits: Vec::new(), field: None, canvas, tc, regular, bold, fallback, cjk: None, text: HashMap::new(), grad_v, grad_h, circle, s: 1.0 };
+        let mut g = Gfx { hits: Vec::new(), field: None, canvas, tc, regular, bold, fallback, cjk: None, text: HashMap::new(), ink: HashMap::new(), grad_v, grad_h, circle, s: 1.0 };
         g.update_scale();
         Ok(g)
     }
@@ -296,6 +298,7 @@ impl Gfx {
                 + 2;
             let h = layout.height().ceil().max(1.0) as u32 + 2;
             let mut img = RgbaImage::from_pixel(w, h, image::Rgba([255, 255, 255, 0]));
+            let mut ink = (u32::MAX, u32::MAX, 0u32, 0u32);
             for g in glyphs {
                 if g.width == 0 {
                     continue;
@@ -307,6 +310,10 @@ impl Gfx {
                         let y = g.y as i32 + gy as i32;
                         if x >= 0 && y >= 0 && (x as u32) < w && (y as u32) < h {
                             let a = cov[gy * g.width + gx];
+                            if a > 40 {
+                                let (x, y) = (x as u32, y as u32);
+                                ink = (ink.0.min(x), ink.1.min(y), ink.2.max(x + 1), ink.3.max(y + 1));
+                            }
                             let p = img.get_pixel_mut(x as u32, y as u32);
                             p.0[3] = p.0[3].max(a);
                         }
@@ -314,6 +321,17 @@ impl Gfx {
                 }
             }
             let t = texture_from_rgba(&self.tc, &img)?;
+            if self.ink.len() > 2000 {
+                self.ink.clear();
+            }
+            // Centre on the part above the baseline, so descenders (p, g) don't lift a word.
+            let base = layout.lines().and_then(|l| l.first().map(|l| l.baseline_y.ceil() as u32));
+            if let Some(b) = base {
+                if ink.3 > b && ink.1 < b {
+                    ink.3 = b;
+                }
+            }
+            self.ink.insert(key.clone(), if ink.0 == u32::MAX { (0, 0, w, h) } else { ink });
             self.text.insert(key.clone(), t);
         }
         self.text.get(&key)
@@ -329,6 +347,21 @@ impl Gfx {
             }
             None => (0.0, 0.0),
         }
+    }
+
+    /// Draws text with the middle of its ink (not its line box) at (cx, cy), so short
+    /// labels and symbols sit exactly in the centre of a chip.
+    pub fn text_centered(&mut self, s: &str, px: f32, bold: bool, cx: f32, cy: f32, c: Color) {
+        let sc = self.s;
+        if self.text_tex(s, px, bold).is_none() {
+            return;
+        }
+        let size = (px * sc).round().max(4.0) as u32;
+        let key = (s.to_string(), size, bold);
+        let Some(&(x0, y0, x1, y1)) = self.ink.get(&key) else { return };
+        let x = cx - (x0 + x1) as f32 / 2.0 / sc;
+        let y = cy - (y0 + y1) as f32 / 2.0 / sc;
+        self.text(s, px, bold, x, y, c, Align::Left);
     }
 
     /// Draws text with its top edge at y. Returns the drawn width.

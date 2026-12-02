@@ -1,6 +1,7 @@
 mod add_ui;
 mod addgame;
 mod art;
+mod balls;
 mod sprites;
 mod auto;
 mod bank;
@@ -217,6 +218,8 @@ fn nav_from_event(ev: &Event, pads: &mut Pads, xbox: bool) -> Option<Nav> {
 
 struct Art {
     card: Option<Texture>,
+    /// The card is a default Poké Ball cover; the title goes on it in this colour.
+    ball_ink: Option<Color>,
     backdrop: Option<Texture>,
     hero: Option<Texture>,
     logo: Option<Texture>,
@@ -251,7 +254,21 @@ fn load_art(gfx: &Gfx, g: &Game) -> Art {
         gfx::round_corners(&mut img, 26.0);
         img
     });
-    let back_src = hero.as_ref().or(cover.as_ref());
+    // No cover: a Poké Ball styled after the title's colour.
+    let ball = cover.is_none().then(|| balls::pick(&g.title));
+    let card = card.or_else(|| {
+        ball.map(|b| {
+            let mut img = balls::cover(b, 480, 720);
+            gfx::round_corners(&mut img, 26.0);
+            img
+        })
+    });
+    let ball_ink = ball.map(|b| {
+        let c = balls::title_ink(b);
+        rgba(c[0], c[1], c[2], 255)
+    });
+    let ball_img = (hero.is_none() && cover.is_none()).then(|| ball.map(|b| balls::cover(b, 480, 720))).flatten();
+    let back_src = hero.as_ref().or(cover.as_ref()).or(ball_img.as_ref());
     let backdrop = back_src.map(gfx::backdrop);
     let hero = hero.map(|h| {
         // Wide art across the top, fading out toward its bottom edge.
@@ -267,7 +284,7 @@ fn load_art(gfx: &Gfx, g: &Game) -> Art {
         img
     });
     let tex = |i: Option<image::RgbaImage>| i.and_then(|i| gfx::texture_from_rgba(&gfx.tc, &i));
-    Art { card: tex(card), backdrop: tex(backdrop), hero: tex(hero), logo: tex(logo) }
+    Art { card: tex(card), ball_ink, backdrop: tex(backdrop), hero: tex(hero), logo: tex(logo) }
 }
 
 // ---- playing a libretro game ----------------------------------------------
@@ -1343,8 +1360,7 @@ pub fn button_chip(gfx: &mut Gfx, btn: &str, label: &str, x: f32, y: f32, size: 
     let ph = size * 1.5;
     let pw = (bw + size * 0.8).max(ph);
     gfx.pill(x, y, pw, ph, fill);
-    let gs = size * 0.8 * glyph_scale(&shown);
-    gfx.text(&shown, gs, true, x + pw / 2.0, y + (ph - gs * 1.36) / 2.0, ink, Align::Center);
+    gfx.text_centered(&shown, size * 0.8 * glyph_scale(&shown), true, x + pw / 2.0, y + ph / 2.0, ink);
     let lw = if label.is_empty() {
         0.0
     } else {
@@ -1399,8 +1415,7 @@ fn hints(gfx: &mut Gfx, items: &[(&str, &str)], xbox: bool) {
             let (lw2, _) = gfx.measure(label, 24.0, false);
             gfx.hit(x - pw - 6.0, y - 8.0, pw + lw2 + 26.0, 50.0, Hit::Key(k));
         }
-        let gs = 18.0 * glyph_scale(btn);
-        gfx.text(btn, gs, true, x - pw / 2.0, y - 1.0 + (36.0 - gs * 1.36) / 2.0, ink, Align::Center);
+        gfx.text_centered(btn, 18.0 * glyph_scale(btn), true, x - pw / 2.0, y + 17.0, ink);
         x -= pw + 40.0;
     }
 }
@@ -1806,10 +1821,20 @@ impl App {
                     rounded_rect(gfx, cx - pad, cy - pad, w + pad * 2.0, h + pad * 2.0, 17.0, rgba(255, 255, 255, (a as f32 * 0.92) as u8));
                 }
                 let game = &self.lib.games[i];
+                let ball_ink = self.arts[i].ball_ink;
                 match &mut self.arts[i].card {
                     Some(t) => {
                         t.set_alpha_mod(a);
                         let _ = gfx.canvas.copy(t, None, gfx.r(cx, cy, w, h));
+                        if let Some(ink) = ball_ink {
+                            // The title on the ball's lower half, under the button.
+                            let lines = wrap(gfx, &game.title, 22.0 * z, w - 28.0);
+                            let n = lines.len().min(3);
+                            let top = cy + h * 0.78 - n as f32 * 14.0 * z;
+                            for (li, l) in lines.iter().take(3).enumerate() {
+                                gfx.text(l, 22.0 * z, true, cx + w / 2.0, top + li as f32 * 28.0 * z, rgba(ink.r, ink.g, ink.b, a), Align::Center);
+                            }
+                        }
                     }
                     None => {
                         let c = accent(&game.system);
@@ -1988,11 +2013,24 @@ pub fn glyph_scale(t: &str) -> f32 {
 /// colours (and PlayStation its symbols); everything else is a white chip.
 pub fn chip_face(btn: &str, xbox: bool) -> (String, Color, Color) {
     use controls::{Family, PadB};
-    let plain = (hint_label(btn, xbox), rgba(255, 255, 255, 235), rgba(12, 14, 20, 255));
+    let style = settings::get().chip_style;
+    let (plain_fill, plain_ink) = match style.as_str() {
+        "dark" => (rgba(62, 66, 78, 255), rgba(255, 255, 255, 255)),
+        "black" => (rgba(0, 0, 0, 255), rgba(255, 255, 255, 255)),
+        _ => (rgba(255, 255, 255, 235), rgba(12, 14, 20, 255)),
+    };
+    let plain = (hint_label(btn, xbox), plain_fill, plain_ink);
     let Some(b) = hint_pad(btn, xbox) else { return plain };
     // Without a controller the hints use Xbox letters, so use Xbox colours too.
     let fam = if controls::pad_name().is_some() { controls::pad_family() } else { Family::Xbox };
     let Some((fill, ink)) = b.colors(fam) else { return plain };
+    let (fill, ink) = match style.as_str() {
+        "mono" | "dark" => (plain_fill, plain_ink),
+        // Black chips, only the letter in the button's colour (the fill, unless the
+        // fill is a dark PlayStation / Deck button whose symbol carries the colour).
+        "black" => (plain_fill, if fill.r as u32 + fill.g as u32 + fill.b as u32 > 300 { fill } else { ink }),
+        _ => (fill, ink),
+    };
     let text = match (fam, b) {
         (Family::PlayStation, PadB::South) => "×".to_string(),
         (Family::PlayStation, PadB::East) => "○".to_string(),

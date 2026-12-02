@@ -2,7 +2,7 @@
 
 use crate::config::{config_dir, write_atomic, Library};
 use crate::gfx::{Align, Gfx, Hit};
-use crate::settings::{self, ff_label, with_alpha, FF_SPEEDS, THEMES};
+use crate::settings::{self, ff_label, with_alpha, CHIP_STYLES, FF_SPEEDS, THEMES};
 use crate::ui::{self, Popup};
 use crate::update::{self, State as Upd};
 use sdl2::event::Event;
@@ -110,7 +110,12 @@ impl SettingsView {
         let s = settings::get();
         let fam = crate::controls::pad_family();
         vec![
-            Item { label: "Theme", value: Some(s.theme.clone()), desc: "Colour palette for Lantern's menus and backgrounds." },
+            Item { label: "Theme", value: Some(s.theme.clone()), desc: "Colour palette for Lantern's menus and backgrounds. Retro is the green of an old handheld's screen." },
+            Item {
+                label: "Button chips",
+                value: Some(CHIP_STYLES.iter().find(|c| c.0 == s.chip_style).map(|c| c.1).unwrap_or(CHIP_STYLES[0].1).to_string()),
+                desc: "How button hints look. Controller colours: each face button in your pad's own colours. Monochrome: white chips. Dark: dark chips, white letters. Black: black chips with only the letter coloured.",
+            },
             Item {
                 label: "Fast-forward speed",
                 value: Some(ff_label(s.ff_speed)),
@@ -176,8 +181,9 @@ impl SettingsView {
         let s = settings::get();
         Some(match i {
             0 => (THEMES.iter().map(|t| t.name.to_string()).collect(), THEMES.iter().position(|t| t.name == s.theme).unwrap_or(0)),
-            1 => (FF_SPEEDS.iter().map(|v| ff_label(*v)).collect(), FF_SPEEDS.iter().position(|v| *v == s.ff_speed).unwrap_or(0)),
-            2 => (
+            1 => (CHIP_STYLES.iter().map(|c| c.1.to_string()).collect(), CHIP_STYLES.iter().position(|c| c.0 == s.chip_style).unwrap_or(0)),
+            2 => (FF_SPEEDS.iter().map(|v| ff_label(*v)).collect(), FF_SPEEDS.iter().position(|v| *v == s.ff_speed).unwrap_or(0)),
+            3 => (
                 vec!["Auto (match my controller)".into(), "By letter".into(), "By position".into()],
                 match lib.button_layout.as_str() {
                     "xbox" => 1,
@@ -185,10 +191,10 @@ impl SettingsView {
                     _ => 0,
                 },
             ),
-            3 => (vec!["Side by side".into(), "Stacked".into()], (lib.ds_screens == "stacked") as usize),
-            4 => (vec!["Shown".into(), "Hidden".into()], (!s.route_hud) as usize),
-            6 => (BACKUPS.iter().map(|n| n.to_string()).collect(), BACKUPS.iter().position(|n| *n == s.backups_kept).unwrap_or(1)),
-            7 | 8 => (vec!["Paste key from clipboard".into(), "Type the key".into(), "Remove key".into()], 0),
+            4 => (vec!["Side by side".into(), "Stacked".into()], (lib.ds_screens == "stacked") as usize),
+            5 => (vec!["Shown".into(), "Hidden".into()], (!s.route_hud) as usize),
+            7 => (BACKUPS.iter().map(|n| n.to_string()).collect(), BACKUPS.iter().position(|n| *n == s.backups_kept).unwrap_or(1)),
+            8 | 9 => (vec!["Paste key from clipboard".into(), "Type the key".into(), "Remove key".into()], 0),
             _ => return None,
         })
     }
@@ -201,35 +207,39 @@ impl SettingsView {
                 settings::save(&s);
             }
             1 => {
-                s.ff_speed = FF_SPEEDS[k.min(FF_SPEEDS.len() - 1)];
+                s.chip_style = CHIP_STYLES[k.min(CHIP_STYLES.len() - 1)].0.into();
                 settings::save(&s);
             }
             2 => {
+                s.ff_speed = FF_SPEEDS[k.min(FF_SPEEDS.len() - 1)];
+                settings::save(&s);
+            }
+            3 => {
                 if let Err(e) = set_library_value("button_layout", ["auto", "xbox", "nintendo"][k.min(2)]) {
                     self.toast = Some(e);
                 }
                 self.reload = true;
             }
-            3 => {
+            4 => {
                 if let Err(e) = set_library_value("ds_screens", if k == 1 { "stacked" } else { "side_by_side" }) {
                     self.toast = Some(e);
                 }
                 self.reload = true;
             }
-            4 => {
+            5 => {
                 s.route_hud = k == 0;
                 settings::save(&s);
             }
-            6 => {
+            7 => {
                 s.backups_kept = BACKUPS[k.min(BACKUPS.len() - 1)];
                 settings::save(&s);
                 crate::bank::tidy_backups();
             }
-            7 | 8 => {
-                self.key_for = if row == 7 { Svc::SteamGridDb } else { Svc::TheGamesDb };
+            8 | 9 => {
+                self.key_for = if row == 8 { Svc::SteamGridDb } else { Svc::TheGamesDb };
                 match k {
                     0 => self.want_paste = true,
-                    1 => {
+                    2 => {
                         self.typing = true;
                         self.typed.clear();
                     }
@@ -594,7 +604,7 @@ impl SettingsView {
                         } else {
                             gfx.rounded(x, y + 3.0, bw, 22.0, 5.0, fill);
                         }
-                        gfx.text(&label, 13.0, true, x + bw / 2.0, y + 6.0, ink, Align::Center);
+                        gfx.text_centered(&label, 13.0 * crate::glyph_scale(&label), true, x + bw / 2.0, y + 14.0, ink);
                     }
                 }
                 x += tw;
