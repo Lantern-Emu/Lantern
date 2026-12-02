@@ -1337,13 +1337,14 @@ fn hint_key(btn: &str) -> Option<Keycode> {
 /// click does). Returns the width drawn.
 #[allow(clippy::too_many_arguments)]
 pub fn button_chip(gfx: &mut Gfx, btn: &str, label: &str, x: f32, y: f32, size: f32, xbox: bool, hit: Option<Hit>) -> f32 {
-    let shown = hint_label(btn, xbox);
+    let (shown, fill, ink) = chip_face(btn, xbox);
     let label = title_case(label);
     let (bw, _) = gfx.measure(&shown, size * 0.8, true);
     let ph = size * 1.5;
     let pw = (bw + size * 0.8).max(ph);
-    gfx.pill(x, y, pw, ph, rgba(255, 255, 255, 235));
-    gfx.text(&shown, size * 0.8, true, x + pw / 2.0, y + size * 0.22, rgba(12, 14, 20, 255), Align::Center);
+    gfx.pill(x, y, pw, ph, fill);
+    let gs = size * 0.8 * glyph_scale(&shown);
+    gfx.text(&shown, gs, true, x + pw / 2.0, y + (ph - gs * 1.36) / 2.0, ink, Align::Center);
     let lw = if label.is_empty() {
         0.0
     } else {
@@ -1361,7 +1362,7 @@ pub fn button_chip(gfx: &mut Gfx, btn: &str, label: &str, x: f32, y: f32, size: 
 
 /// The width `button_chip` would draw.
 pub fn button_chip_width(gfx: &mut Gfx, btn: &str, label: &str, size: f32, xbox: bool) -> f32 {
-    let (bw, _) = gfx.measure(&hint_label(btn, xbox), size * 0.8, true);
+    let (bw, _) = gfx.measure(&chip_face(btn, xbox).0, size * 0.8, true);
     let pw = (bw + size * 0.8).max(size * 1.5);
     let label = title_case(label);
     pw + if label.is_empty() { 0.0 } else { gfx.measure(&label, size, false).0 + size * 0.5 }
@@ -1386,19 +1387,20 @@ fn hints(gfx: &mut Gfx, items: &[(&str, &str)], xbox: bool) {
     for (btn, label) in items.iter().rev() {
         // With a controller connected, name its own buttons (Circle, +, Home…).
         let orig: &str = btn;
-        let shown = hint_label(btn, xbox);
+        let (shown, fill, ink) = chip_face(btn, xbox);
         let btn = &shown.as_str();
         let label = &title_case(label);
         let w = gfx.text(label, 24.0, false, x, y, rgba(255, 255, 255, 210), Align::Right);
         x -= w + 14.0;
         let (bw, _) = gfx.measure(btn, 18.0, true);
         let pw = (bw + 20.0).max(36.0);
-        gfx.pill(x - pw, y - 1.0, pw, 36.0, rgba(255, 255, 255, 235));
+        gfx.pill(x - pw, y - 1.0, pw, 36.0, fill);
         if let Some(k) = hint_key(orig) {
             let (lw2, _) = gfx.measure(label, 24.0, false);
             gfx.hit(x - pw - 6.0, y - 8.0, pw + lw2 + 26.0, 50.0, Hit::Key(k));
         }
-        gfx.text(btn, 18.0, true, x - pw / 2.0, y + 4.0, rgba(12, 14, 20, 255), Align::Center);
+        let gs = 18.0 * glyph_scale(btn);
+        gfx.text(btn, gs, true, x - pw / 2.0, y - 1.0 + (36.0 - gs * 1.36) / 2.0, ink, Align::Center);
         x -= pw + 40.0;
     }
 }
@@ -1948,22 +1950,57 @@ fn feed_text(mode: &mut Mode, ev: &Event) {
     }
 }
 
-fn hint_label(btn: &str, xbox: bool) -> String {
+/// The physical pad button a hint names (hints use Xbox names).
+fn hint_pad(btn: &str, xbox: bool) -> Option<controls::PadB> {
     use controls::PadB;
+    Some(match btn {
+        "A" => if xbox { PadB::South } else { PadB::East },
+        "B" => if xbox { PadB::East } else { PadB::South },
+        "X" => PadB::West,
+        "Y" => PadB::North,
+        "View" => PadB::Back,
+        "Start" => PadB::Start,
+        "LB" => PadB::LB,
+        "RB" => PadB::RB,
+        "LT" => PadB::LT,
+        "RT" => PadB::RT,
+        _ => return None,
+    })
+}
+
+fn hint_label(btn: &str, xbox: bool) -> String {
     if controls::pad_name().is_none() {
         return btn.to_string();
     }
-    let fam = controls::pad_family();
-    let b = match btn {
-        "A" => Some(if xbox { PadB::South } else { PadB::East }),
-        "B" => Some(if xbox { PadB::East } else { PadB::South }),
-        "X" => Some(PadB::West),
-        "Y" => Some(PadB::North),
-        "View" => Some(PadB::Back),
-        "Start" => Some(PadB::Start),
-        _ => None,
+    hint_pad(btn, xbox).map(|b| b.label(controls::pad_family()).to_string()).unwrap_or_else(|| btn.to_string())
+}
+
+/// PlayStation's symbols are small in the font; draw them larger.
+pub fn glyph_scale(t: &str) -> f32 {
+    match t {
+        "×" => 1.9,
+        "○" | "□" | "△" => 1.45,
+        _ => 1.0,
+    }
+}
+
+/// How a hint's button chip looks: (text, fill, ink). Face buttons take their pad's
+/// colours (and PlayStation its symbols); everything else is a white chip.
+pub fn chip_face(btn: &str, xbox: bool) -> (String, Color, Color) {
+    use controls::{Family, PadB};
+    let plain = (hint_label(btn, xbox), rgba(255, 255, 255, 235), rgba(12, 14, 20, 255));
+    let Some(b) = hint_pad(btn, xbox) else { return plain };
+    // Without a controller the hints use Xbox letters, so use Xbox colours too.
+    let fam = if controls::pad_name().is_some() { controls::pad_family() } else { Family::Xbox };
+    let Some((fill, ink)) = b.colors(fam) else { return plain };
+    let text = match (fam, b) {
+        (Family::PlayStation, PadB::South) => "×".to_string(),
+        (Family::PlayStation, PadB::East) => "○".to_string(),
+        (Family::PlayStation, PadB::West) => "□".to_string(),
+        (Family::PlayStation, PadB::North) => "△".to_string(),
+        _ => plain.0,
     };
-    b.map(|b| b.label(fam).to_string()).unwrap_or_else(|| btn.to_string())
+    (text, fill, ink)
 }
 
 fn rounded_rect(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) {

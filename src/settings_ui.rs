@@ -559,7 +559,7 @@ impl SettingsView {
             for p in pieces(text) {
                 let (label, pad) = match &p {
                     Piece::Word(s) => (s.clone(), None),
-                    Piece::Pad(b) => (crate::hint_label(b, xbox), Some(true)),
+                    Piece::Pad(b) => (crate::chip_face(b, xbox).0, Some(true)),
                     Piece::Key(k) => (k.clone(), Some(false)),
                 };
                 let lead = label.len() - label.trim_start().len();
@@ -582,7 +582,9 @@ impl SettingsView {
                     Some(is_pad) => {
                         let bw = tw - 3.0;
                         let (fill, ink) = if is_pad {
-                            (Color::RGBA(255, 255, 255, 235), Color::RGBA(12, 14, 20, 255))
+                            let Piece::Pad(b) = &p else { unreachable!() };
+                            let (_, f, i) = crate::chip_face(b, xbox);
+                            (f, i)
                         } else {
                             (Color::RGBA(70, 74, 86, 255), WHITE)
                         };
