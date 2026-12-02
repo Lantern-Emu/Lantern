@@ -14,3 +14,12 @@ the docs in the same commit:
 
 Check button and key names against the code (`nav_from_event` in `src/main.rs`, each
 screen's hints) rather than older docs.
+
+Keep the docs concise: one line per point, tables over prose, no repeated detail across
+files (FEATURES holds status and testing; the guides hold how-to).
+
+## Screenshots
+
+`LANTERN_SHOT=out.png LANTERN_SHOT_SECS=n` saves a frame; `LANTERN_TEST_INPUT="1.5:S;2.0:Down;2.5:Return"`
+sends keys at times; `LANTERN_SHOT_GAME=0` selects a game (needed for the shot to save).
+Bank / Pokédex hooks: `LANTERN_SHOT_BANK=game,row`, `LANTERN_SHOT_BANK_DEX=1`.
