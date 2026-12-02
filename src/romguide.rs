@@ -190,6 +190,13 @@ impl Nds {
         Some(Nds { f, fat, files })
     }
 
+    /// Every file's path.
+    pub(crate) fn names(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.files.keys().cloned().collect();
+        v.sort();
+        v
+    }
+
     pub(crate) fn file(&mut self, name: &str) -> Option<Vec<u8>> {
         let id = *self.files.get(name)? as u64;
         let mut e = [0u8; 8];

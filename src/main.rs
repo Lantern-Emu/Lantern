@@ -2876,7 +2876,7 @@ fn run() -> Result<(), String> {
                 (Hit::Item(route_ui::LIST, i), Mode::Route(v)) => v.hover(i),
                 (Hit::Item(0, i), Mode::Bank(v)) => v.click_game(i),
                 (Hit::Item(4, o), Mode::Bank(v)) => v.click_head(o),
-                (Hit::Item(l @ (dex_ui::GRID | dex_ui::BAR | dex_ui::PANEL), i), Mode::Bank(v)) if v.dex.is_some() => {
+                (Hit::Item(l @ (dex_ui::GRID | dex_ui::BAR | dex_ui::PANEL | dex_ui::TABS | dex_ui::MOVES), i), Mode::Bank(v)) if v.dex.is_some() => {
                     if v.dex.as_mut().is_some_and(|d| d.click(l, i)) {
                         extra.push(key(Keycode::Return, false));
                     }
@@ -3246,11 +3246,18 @@ fn run() -> Result<(), String> {
                     let dex_key = matches!(&ev, Event::KeyDown { keycode: Some(Keycode::D), repeat: false, .. }) || nav == Some(Nav::NextSave);
                     if let Some(d) = view.dex.as_mut() {
                         use dex_ui::In;
-                        let search = matches!(&ev, Event::KeyDown { keycode: Some(Keycode::F | Keycode::Slash), repeat: false, .. });
+                        let key_is = |k: Keycode| matches!(&ev, Event::KeyDown { keycode: Some(x), .. } if *x == k);
+                        let close = key_is(Keycode::D);
+                        let trig = d.trigger(&ev);
                         let input = match nav {
-                            _ if dex_key => None,
-                            _ if search => Some(In::Search),
-                            Some(Nav::PrevSave) => Some(In::Search),
+                            _ if close => None,
+                            _ if trig.is_some() => trig,
+                            _ if key_is(Keycode::F) || key_is(Keycode::Slash) => Some(In::Search),
+                            _ if key_is(Keycode::PageUp) => Some(In::PageUp),
+                            _ if key_is(Keycode::PageDown) => Some(In::PageDown),
+                            Some(Nav::PrevSave) => Some(In::TabPrev),
+                            Some(Nav::NextSave) => Some(In::TabNext),
+                            Some(Nav::Saves) => Some(In::Filters),
                             Some(Nav::Up) => Some(In::Up),
                             Some(Nav::Down) => Some(In::Down),
                             Some(Nav::Left) => Some(In::Left),
@@ -3263,7 +3270,7 @@ fn run() -> Result<(), String> {
                         };
                         let act = match input {
                             Some(i) => d.input(i),
-                            None if dex_key => dex_ui::Act::Close,
+                            None if close => dex_ui::Act::Close,
                             None => dex_ui::Act::None,
                         };
                         if let Some(t) = d.toast.take() {
