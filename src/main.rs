@@ -1759,7 +1759,7 @@ impl App {
         }
 
         if n == 0 {
-            gfx.text("No games yet", 60.0, true, MARGIN, 300.0, WHITE, Align::Left);
+            gfx.text("No Games Yet", 60.0, true, MARGIN, 300.0, WHITE, Align::Left);
             gfx.text(
                 &format!("Add games to {}", Library::path().display()),
                 26.0,

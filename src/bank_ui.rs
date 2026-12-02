@@ -869,7 +869,7 @@ impl BankView {
                 // Action chosen: now which game.
                 let parent = std::mem::replace(&mut m.items, sub);
                 m.parent = Some((parent, m.sel));
-                m.heading = Some(format!("{} — pick the game", e.plan.label.trim_end_matches('…')));
+                m.heading = Some(format!("{} — Pick a Game", e.plan.label.trim_end_matches('…')));
                 m.sel = m.items.iter().position(|x| x.plan.blocked.is_none()).unwrap_or(0);
                 self.menu_scroll = 0.0;
                 return true;

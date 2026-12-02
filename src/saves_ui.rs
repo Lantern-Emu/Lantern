@@ -630,20 +630,20 @@ impl SavesView {
         gfx.text("SAVES", 20.0, true, m, 50.0, with_alpha(WHITE, 170), Align::Left);
         let (h, d) = match &self.page {
             Page::Home => ("Saves".to_string(), "Profiles, export and import. Lantern never overwrites a save when importing.".to_string()),
-            Page::Profiles => (format!("Save profiles · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")), "★ marks the favorite, which the library launches by default.".into()),
+            Page::Profiles => (format!("Save Profiles · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")), "★ marks the favorite, which the library launches by default.".into()),
             Page::ProfileActions(p) => (format!("Profile “{p}”"), String::new()),
-            Page::Browse { dir, .. } => ("Import saves from…".into(), dir.display().to_string()),
+            Page::Browse { dir, .. } => ("Import Saves From…".into(), dir.display().to_string()),
             Page::Working(l, _) => (l.clone(), String::new()),
             Page::Exporting(_) => ("Exporting…".into(), String::new()),
-            Page::Pick(_) => ("Saves found (newest first)".into(), "Choose one to import as a new profile.".into()),
-            Page::Target(f) => (format!("Import “{}” into…", f.name), "It becomes a new profile; the game's other saves are untouched.".into()),
+            Page::Pick(_) => ("Saves Found".into(), "Newest first. Choose one to import as a new profile.".into()),
+            Page::Target(f) => (format!("Import “{}” Into…", f.name), "It becomes a new profile; the game's other saves are untouched.".into()),
             Page::Msg(t) => ("Saves".into(), t.clone()),
             Page::Gifts(list, _) => (
-                format!("Event gifts · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")),
+                format!("Event Gifts · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")),
                 format!("{} Wonder Cards this game can receive (★ unlocks a special event). From PKHeX's event database and your ~/Games/Gifts folder.", list.len()),
             ),
             Page::CuteCharm(st, _) => (
-                format!("Cute Charm shinies · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")),
+                format!("Cute Charm Shinies · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")),
                 match st {
                     Ok(_) => "Generation IV's Cute Charm glitch: with a Cute Charm Pokémon first in your party, wild Pokémon get one of 25 fixed personality values. Lantern sets your save's hidden Secret ID so a group of those comes out shiny. Pick the natures you want; your Trainer ID stays the same.".into(),
                     Err(e) => format!("Can't set this up: {e}."),
