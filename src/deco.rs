@@ -7,7 +7,7 @@
 //! - what drifts across the background (`Back`: falling leaves, embers, snow…),
 //! - how much of it there is, and how fast it moves.
 //!
-//! Presets (Grass, Fire, Water, Electric, Ice, Ghost, Steel, Fairy) set all of them
+//! Presets (Grass, Fire, Water, Electric, Ice, Ghost, Steel, Fairy, Dragon) set all of them
 //! with a matching palette (`settings.style`); changing a part makes the theme Custom,
 //! and the parts are kept in `settings.fx_*`.
 //!
@@ -41,6 +41,7 @@ pub enum Edge {
     Chains,
     Hearts,
     Sparkles,
+    Scales,
 }
 
 /// Button-chip shapes.
@@ -56,6 +57,7 @@ pub enum Chip {
     Plate,
     Puffy,
     Lace,
+    Scale,
 }
 
 /// What drifts across the background.
@@ -71,10 +73,11 @@ pub enum Back {
     Glints,
     Hearts,
     Petals,
+    Dragon,
 }
 
 /// (setting value, name shown, part).
-pub const EDGES: [(&str, &str, Edge); 10] = [
+pub const EDGES: [(&str, &str, Edge); 11] = [
     ("none", "Nothing", Edge::None),
     ("vines", "Vines", Edge::Vines),
     ("flames", "Flames", Edge::Flames),
@@ -85,9 +88,10 @@ pub const EDGES: [(&str, &str, Edge); 10] = [
     ("chains", "Chains", Edge::Chains),
     ("hearts", "Hearts and a bow", Edge::Hearts),
     ("sparkles", "Sparkles", Edge::Sparkles),
+    ("scales", "Dragon scales", Edge::Scales),
 ];
 
-pub const CHIPS: [(&str, &str, Chip); 10] = [
+pub const CHIPS: [(&str, &str, Chip); 11] = [
     ("pill", "Round", Chip::Pill),
     ("leaf", "Leaves", Chip::Leaf),
     ("flame", "Flames", Chip::Flame),
@@ -98,9 +102,10 @@ pub const CHIPS: [(&str, &str, Chip); 10] = [
     ("plate", "Riveted steel", Chip::Plate),
     ("puffy", "Puffy, with a heart", Chip::Puffy),
     ("lace", "Lace", Chip::Lace),
+    ("scale", "Dragon scales", Chip::Scale),
 ];
 
-pub const BACKS: [(&str, &str, Back); 10] = [
+pub const BACKS: [(&str, &str, Back); 11] = [
     ("none", "Nothing", Back::None),
     ("leaves", "Falling leaves", Back::Leaves),
     ("embers", "Embers", Back::Embers),
@@ -111,6 +116,7 @@ pub const BACKS: [(&str, &str, Back); 10] = [
     ("glints", "Metal glints", Back::Glints),
     ("hearts", "Hearts and sparkles", Back::Hearts),
     ("petals", "Blossom petals", Back::Petals),
+    ("dragon", "A dragon in flight", Back::Dragon),
 ];
 
 /// (setting value, name shown).
@@ -133,7 +139,7 @@ const fn pre(id: &'static str, name: &'static str, palette: &'static str, select
 }
 
 /// The presets, then Custom (shown when the parts match none of them).
-pub const PRESETS: [Preset; 11] = [
+pub const PRESETS: [Preset; 12] = [
     pre("classic", "Classic", "", "none", "none", "pill", "none"),
     pre("grass", "Grass", "Forest", "vines", "vines", "leaf", "leaves"),
     pre("fire", "Fire", "Ember", "flames", "flames", "flame", "embers"),
@@ -143,6 +149,7 @@ pub const PRESETS: [Preset; 11] = [
     pre("ghost", "Ghost", "Grape", "wisps", "wisps", "ghost", "fog"),
     pre("steel", "Steel", "Steel", "chains", "chains", "plate", "glints"),
     pre("fairy", "Fairy", "Blossom", "hearts", "hearts", "puffy", "hearts"),
+    pre("dragon", "Dragon", "Dragon", "scales", "scales", "scale", "dragon"),
     pre("custom", "Custom", "", "", "", "", ""),
     // Older settings files named the theme by type only; these keep them working.
     pre("", "Classic", "", "none", "none", "pill", "none"),
@@ -160,6 +167,7 @@ pub enum Kind {
     Ghost,
     Steel,
     Fairy,
+    Dragon,
 }
 
 /// The preset (or the custom parts) in effect.
@@ -219,6 +227,7 @@ pub fn current() -> Kind {
         "ghost" => Kind::Ghost,
         "steel" | "plate" => Kind::Steel,
         "fairy" | "puffy" | "lace" => Kind::Fairy,
+        "dragon" | "scale" => Kind::Dragon,
         _ => Kind::Classic,
     }
 }
@@ -410,6 +419,8 @@ pub(crate) enum Shape {
     Heart,
     Bow,
     Petal,
+    Scale,
+    Rock,
     // Chip shapes, made at the chip's own size.
     LeafChip,
     FlameChip,
@@ -419,11 +430,12 @@ pub(crate) enum Shape {
     GhostChip,
     PlateChip,
     LaceChip,
+    ScaleChip,
 }
 
 impl Shape {
     fn is_chip(self) -> bool {
-        matches!(self, Shape::LeafChip | Shape::FlameChip | Shape::BubbleChip | Shape::BoltChip | Shape::CrystalChip | Shape::GhostChip | Shape::PlateChip | Shape::LaceChip)
+        matches!(self, Shape::LeafChip | Shape::FlameChip | Shape::BubbleChip | Shape::BoltChip | Shape::CrystalChip | Shape::GhostChip | Shape::PlateChip | Shape::LaceChip | Shape::ScaleChip)
     }
 }
 
@@ -621,6 +633,52 @@ fn pixel(s: Shape, x: f32, y: f32, aa: f32, asp: f32) -> [f32; 4] {
             let d = lens(y, x, 0.55).max(-((x.powi(2) + (y + 1.05).powi(2)).sqrt() - 0.22));
             grey(0.8 + 0.2 * (1.0 - (y + 1.0) / 2.0), smooth(d, aa * 1.5))
         }
+        Shape::Scale => {
+            // A dragon scale pointing outward (down in the sprite): a rounded root, a
+            // pointed tip, a ridge down the middle, fine striations running to the tip,
+            // a bright rim and a dark outline.
+            let d = flame(x, -y, 0.0, 0.25, 0.66, -1.0).max(-y - 0.96);
+            let outline = smooth(d + 0.07, aa * 1.5);
+            let rim = smooth(d + 0.12, aa * 2.0);
+            let hw = if y < -0.25 { 0.66 } else { (0.66 * (1.0 - (y + 0.25) / 1.25)).max(0.04) };
+            let u = x / hw;
+            let stripe = smooth((((u * 3.0 + 0.5).rem_euclid(1.0)) - 0.5).abs() - 0.07, 0.06) * (1.0 - ((y + 1.0) / 2.0).powi(3));
+            let ridge = (1.0 - x.abs() / 0.09).clamp(0.0, 1.0) * 0.22;
+            let body = 0.42 + 0.38 * ((y + 1.0) / 2.0).powf(1.2) + ridge - stripe * 0.16;
+            let lit = if y > -0.4 { 0.88 } else { 0.6 };
+            let t = 0.2 + (lit - 0.2) * outline;
+            grey((t + (body - t) * rim).clamp(0.0, 1.0), smooth(d, aa * 1.5))
+        }
+        Shape::Rock => {
+            // A meteor's rock: lumpy, cratered, glowing hot on its leading side.
+            let th = y.atan2(x);
+            let r = (x * x + y * y).sqrt();
+            let edge = 0.8 + 0.07 * (5.0 * th).sin() + 0.05 * (3.0 * th + 1.0).cos() + 0.03 * (9.0 * th).sin();
+            let d = r - edge;
+            let mut c = mixc(c3(255, 176, 110), c3(200, 84, 44), ((x - y) * 0.5 + 0.5).clamp(0.0, 1.0));
+            for (cx, cy, cr) in [(-0.3, -0.25, 0.18), (0.25, 0.2, 0.22), (0.35, -0.35, 0.12), (-0.2, 0.4, 0.1), (0.0, 0.0, 0.08)] {
+                let dd = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt() - cr;
+                let rim = smooth(dd.abs() - 0.025, aa * 1.5);
+                c = mixc(c, c3(170, 64, 36), smooth(dd, aa * 1.5) * 0.7);
+                c = mixc(c, c3(255, 190, 130), rim * 0.5 * (cx < cy) as u8 as f32);
+            }
+            col(mixc(c3(120, 40, 24), c, smooth(d + 0.06, aa * 1.5)), smooth(d, aa * 1.5))
+        }
+        Shape::ScaleChip => {
+            // A bevelled chip covered in rows of overlapping scales.
+            let (fx, fy) = (x * asp, y);
+            let d = rbox(fx, fy, asp * 0.98, 0.96, 0.45);
+            let row = ((fy + 1.0) / 0.55).floor();
+            let off = if row as i32 % 2 == 0 { 0.0 } else { 0.3 };
+            let cx = ((fx + off) / 0.6).round() * 0.6 - off;
+            let cy = row * 0.55 - 1.0;
+            let arc = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
+            let line = smooth((arc - 0.33).abs() - 0.03, aa * 1.5) * (fy > cy) as u8 as f32;
+            let bevel = smooth(d + 0.12, aa * 2.5);
+            let lit = if fy < 0.0 { 1.0 } else { 0.72 };
+            let t = lit + (0.86 - lit) * bevel - line * 0.22 * bevel;
+            grey(t.clamp(0.0, 1.0), smooth(d, aa * asp * 1.2))
+        }
         Shape::FlameChip => {
             // A rounded chip whose top rises into tongues of flame.
             let (fx, fy) = (x * asp, y);
@@ -771,6 +829,244 @@ fn sprite(gfx: &mut Gfx, s: Shape, cx: f32, cy: f32, w: f32, h: f32, deg: f32, c
     });
 }
 
+thread_local! {
+    /// Garchomp's silhouettes: standing (from a picture of it), flying (drawn here).
+    static SILHOUETTES: RefCell<[Option<Option<Texture>>; 2]> = const { RefCell::new([None, None]) };
+    /// Places Garchomp can perch, as last drawn: the selection, the title, the chips.
+    static LAST_SEL: RefCell<Option<(f32, f32, f32, f32, f32)>> = const { RefCell::new(None) };
+    static LAST_TITLE: RefCell<Option<(f32, f32, f32, f32)>> = const { RefCell::new(None) };
+    static CHIPS_NOW: RefCell<Vec<(f32, f32, f32)>> = const { RefCell::new(Vec::new()) };
+    static CHIPS_LAST: RefCell<Vec<(f32, f32, f32)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Garchomp's silhouette, made from the biggest picture of it the player has (a
+/// sprite read from one of their games, else PokéSprite's icon): the shape enlarged,
+/// smoothed and filled white, so it can be tinted. None if there's no picture.
+fn silhouette_img() -> Option<RgbaImage> {
+    let path = crate::sprites::largest_cached(445).or_else(|| crate::sprites::gen8_icon(Some(445), "garchomp", 0, false))?;
+    let icon = image::open(path).ok()?.to_rgba8();
+    // Crop to the drawn part, with room for the blur.
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    for (x, y, p) in icon.enumerate_pixels() {
+        if p.0[3] > 40 {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+    }
+    if x0 > x1 {
+        return None;
+    }
+    let pad = 3;
+    let (w, h) = (x1 - x0 + 1 + pad * 2, y1 - y0 + 1 + pad * 2);
+    let mut a = RgbaImage::from_pixel(w, h, Rgba([255, 255, 255, 0]));
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            a.put_pixel(x - x0 + pad, y - y0 + pad, Rgba([255, 255, 255, icon.get_pixel(x, y).0[3]]));
+        }
+    }
+    let scale = (640 / w.max(h)).clamp(4, 12);
+    let big = image::imageops::resize(&a, w * scale, h * scale, image::imageops::FilterType::CatmullRom);
+    let soft = image::imageops::blur(&big, scale as f32 * 0.32);
+    // Threshold the softened alpha into a clean edge.
+    Some(RgbaImage::from_fn(soft.width(), soft.height(), |x, y| {
+        let v = soft.get_pixel(x, y).0[3] as f32 / 255.0;
+        let t = ((v - 0.38) / 0.2).clamp(0.0, 1.0);
+        let t = t * t * (3.0 - 2.0 * t);
+        Rgba([255, 255, 255, (t * 255.0) as u8])
+    }))
+}
+
+/// Garchomp gliding, side on, facing left, in a 200 × 100 box: drawn by hand from
+/// polygons (a long torpedo body, the hammer head, the tall swept dorsal fin, arm
+/// blades trailing back, legs tucked behind, the tail fin).
+fn flying_sdf(x: f32, y: f32) -> f32 {
+    let ell = |cx: f32, cy: f32, rx: f32, ry: f32| (((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2)).sqrt() * rx.min(ry) - rx.min(ry);
+    let cap = |ax: f32, ay: f32, bx: f32, by: f32, r: f32| seg(x, y, ax, ay, bx, by) - r;
+    let mut d = f32::MAX;
+    let mut add = |e: f32, k: f32| d = smin(d, e, k);
+    // Head: a long rounded snout, the skull, and the two round lobes on top sweeping
+    // back (the near one longer).
+    add(ell(22.0, 42.0, 21.0, 10.0), 1.0);
+    add(ell(36.0, 38.0, 12.0, 10.0), 4.0);
+    add(cap(30.0, 30.0, 50.0, 22.0, 6.0), 3.0);
+    add(cap(26.0, 31.0, 42.0, 26.0, 4.5), 2.0);
+    // Neck into a deep chest, the body, and the tail narrowing to its fin.
+    add(ell(50.0, 46.0, 12.0, 9.0), 6.0);
+    add(ell(78.0, 52.0, 24.0, 14.0), 8.0);
+    add(ell(118.0, 54.0, 28.0, 12.0), 10.0);
+    add(cap(140.0, 54.0, 182.0, 54.0, 5.5), 8.0);
+    add(poly(x, y, &[(150.0, 49.0), (184.0, 52.0), (184.0, 57.0), (150.0, 60.0)]), 4.0);
+    // Tail fin: a crescent, taller above than below.
+    add(poly(x, y, &[(176.0, 52.0), (190.0, 34.0), (196.0, 30.0), (194.0, 44.0), (189.0, 54.0), (195.0, 70.0), (192.0, 74.0), (178.0, 58.0)]), 2.0);
+    // Dorsal fin: big, swept back, its trailing edge curving in.
+    add(poly(x, y, &[(70.0, 42.0), (94.0, 14.0), (108.0, 2.0), (106.0, 14.0), (100.0, 30.0), (98.0, 44.0)]), 3.0);
+    // Arm fins hanging down from the shoulders, the near one bigger; claws at the
+    // elbows.
+    add(poly(x, y, &[(56.0, 54.0), (94.0, 58.0), (82.0, 80.0), (74.0, 99.0), (68.0, 96.0), (60.0, 70.0)]), 3.0);
+    add(poly(x, y, &[(46.0, 50.0), (68.0, 53.0), (58.0, 70.0), (48.0, 84.0), (46.0, 70.0)]), 2.0);
+    add(poly(x, y, &[(58.0, 58.0), (40.0, 64.0), (56.0, 64.0)]), 1.0);
+    // Legs tucked under the body: a thick thigh, a shin hanging down, claws.
+    add(ell(130.0, 63.0, 15.0, 12.0), 6.0);
+    add(cap(134.0, 68.0, 146.0, 84.0, 7.0), 4.0);
+    add(poly(x, y, &[(142.0, 88.0), (150.0, 97.0), (152.0, 86.0)]), 1.0);
+    add(poly(x, y, &[(136.0, 89.0), (138.0, 98.0), (144.0, 90.0)]), 1.0);
+    // The mouth, open a little.
+    let mouth = poly(x, y, &[(1.0, 45.0), (24.0, 45.5), (4.0, 48.5)]);
+    d.max(-mouth)
+}
+
+fn flying_img(w: u32) -> RgbaImage {
+    let h = w / 2;
+    let k = 200.0 / w as f32;
+    RgbaImage::from_fn(w, h, |px, py| {
+        let mut a = 0.0;
+        for (ox, oy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+            a += smooth(flying_sdf((px as f32 + ox) * k, (py as f32 + oy) * k), k * 1.2) * 0.25;
+        }
+        Rgba([255, 255, 255, (a * 255.0) as u8])
+    })
+}
+
+/// Draws a silhouette (0 standing, 1 flying) with its bottom centre at (cx, bottom):
+/// standing `size` tall, flying `size` long; `ws` / `hs` squash it, `flip` faces it
+/// right. False if there isn't one.
+#[allow(clippy::too_many_arguments)]
+fn silhouette(gfx: &mut Gfx, which: usize, cx: f32, bottom: f32, size: f32, ws: f32, hs: f32, deg: f32, c: Color, flip: bool) -> bool {
+    if size < 1.0 || c.a == 0 {
+        return true;
+    }
+    SILHOUETTES.with(|m| {
+        let mut m = m.borrow_mut();
+        if m[which].is_none() {
+            let img = if which == 0 { silhouette_img() } else { Some(flying_img(800)) };
+            m[which] = Some(img.and_then(|i| crate::gfx::texture_from_rgba(&gfx.tc, &i)));
+        }
+        let Some(Some(t)) = m[which].as_mut() else { return false };
+        let q = t.query();
+        let asp = q.width as f32 / q.height as f32;
+        let (w, h) = if which == 0 { (size * asp, size) } else { (size, size / asp) };
+        let (w, h) = (w * ws, h * hs);
+        t.set_blend_mode(BlendMode::Blend);
+        t.set_color_mod(c.r, c.g, c.b);
+        t.set_alpha_mod(c.a);
+        let _ = gfx.canvas.copy_ex(t, None, gfx.r(cx - w / 2.0, bottom - h, w, h), deg as f64, None, flip, false);
+        true
+    })
+}
+
+/// Where Garchomp can perch now, as (x, bottom): on the title's flourish, on top of
+/// the selected game (or Pokémon, or row), on one of the button hints.
+fn perches(t: f32) -> Vec<(f32, f32)> {
+    let mut v = Vec::new();
+    if let Some((x, y, w, at)) = LAST_TITLE.with(|l| *l.borrow()) {
+        if t - at < 0.5 {
+            v.push((x + w * 0.8, y - 2.0));
+        }
+    }
+    if let Some((x, y, w, _, at)) = LAST_SEL.with(|l| *l.borrow()) {
+        if t - at < 0.5 {
+            v.push((x + w / 2.0, y + 6.0));
+        }
+    }
+    let chips = CHIPS_LAST.with(|c| c.borrow().clone());
+    if !chips.is_empty() {
+        let (x, y, w) = chips[(rnd((t / 40.0) as u32, 77) * chips.len() as f32) as usize % chips.len()];
+        v.push((x + w / 2.0, y + 2.0));
+    }
+    v
+}
+
+/// Garchomp, every 40 s: it streaks in from one side and lands on a perch, breathes,
+/// turns to face the next one, crouches and launches there in a fast arc with speed
+/// streaks behind it, three perches in turn, then off the other way. Standing and
+/// flying are drawn at the same scale.
+fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
+    const PERIOD: f32 = 40.0;
+    const HOP: f32 = 0.9; // seconds in the air between perches
+    const STAY: f32 = 3.6; // seconds on a perch
+    // The first flight starts a few seconds after Lantern opens.
+    let tt = t - 7.3 + PERIOD - 4.0;
+    let pass = (tt / PERIOD).floor() as i64;
+    let p = tt - pass as f32 * PERIOD;
+    let spots = perches(t);
+    if spots.is_empty() {
+        return;
+    }
+    // This pass's route: off-screen, the perches in a shuffled order, off-screen.
+    let n = spots.len();
+    let start = (rnd(pass as u32, 5) * n as f32) as usize % n;
+    let from_left = pass % 2 == 0;
+    let (off_a, off_b) = if from_left { (-200.0, lw + 200.0) } else { (lw + 200.0, -200.0) };
+    let mut route: Vec<(f32, f32)> = vec![(off_a, 260.0)];
+    for k in 0..n {
+        route.push(spots[(start + k) % n]);
+    }
+    route.push((off_b, 240.0));
+    let th = crate::settings::theme();
+    let deep = |a: u8, b: u8| ((a as f32) * 0.72 + (b as f32) * 0.28) as u8;
+    let tint = if crate::settings::light().is_some() { rgba(40, 36, 80, 200) } else { rgba(deep(th.bg.r, th.accent.r), deep(th.bg.g, th.accent.g), deep(th.bg.b, th.accent.b), 240) };
+    let glow = Color::RGBA(th.accent.r, th.accent.g, th.accent.b, 150);
+    const TALL: f32 = 84.0; // standing height
+    const LONG: f32 = 104.0; // length in flight: the same Garchomp, side on
+    let draw = |gfx: &mut Gfx, which: usize, x: f32, b: f32, ws: f32, hs: f32, deg: f32, flip: bool| {
+        let size = if which == 0 { TALL } else { LONG };
+        silhouette(gfx, which, x, b + 2.0, size * 1.06, ws, hs, deg, glow, flip);
+        silhouette(gfx, which, x, b, size, ws, hs, deg, tint, flip);
+    };
+    // Where we are in the route: legs of (fly HOP, then STAY), the first leg longer.
+    let mut clock = p;
+    for leg in 0..route.len() - 1 {
+        let (a, b) = (route[leg], route[leg + 1]);
+        let fly = if leg == 0 || leg == route.len() - 2 { 1.4 } else { HOP };
+        let right = b.0 > a.0;
+        if clock < fly {
+            // In the air: a quick arc, nose along the way it's going, streaks behind.
+            let k = clock / fly;
+            let e = k * k * (3.0 - 2.0 * k);
+            let dist = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+            let lift = (40.0 + dist * 0.12).min(130.0) * (k * PI).sin();
+            let x = a.0 + (b.0 - a.0) * e;
+            let y = a.1 + (b.1 - a.1) * e - lift;
+            // Heading, from the next instant.
+            let k2 = (k + 0.02).min(1.0);
+            let e2 = k2 * k2 * (3.0 - 2.0 * k2);
+            let (x2, y2) = (a.0 + (b.0 - a.0) * e2, a.1 + (b.1 - a.1) * e2 - (40.0 + dist * 0.12).min(130.0) * (k2 * PI).sin());
+            let ang = (y2 - y).atan2((x2 - x).abs().max(0.01)).to_degrees().clamp(-35.0, 35.0);
+            let deg = if right { ang } else { -ang };
+            let speed = (k * PI).sin();
+            for st in 0..7u32 {
+                let off = (rnd(st, (t * 8.0) as u32) - 0.5) * 30.0;
+                let len = 40.0 + rnd(st + 9, (t * 8.0) as u32) * 70.0;
+                let back = if right { -1.0 } else { 1.0 };
+                let (hx, hy) = (x + back * (LONG * 0.45 + len * 0.5), y - 18.0 + off);
+                sprite(gfx, Shape::Glow, hx, hy, len, 2.4, deg, fade(rgba(230, 236, 255, 255), speed * 0.75));
+            }
+            draw(gfx, 1, x, y + 12.0, 1.0, 1.0, deg, right);
+            return;
+        }
+        clock -= fly;
+        if leg == route.len() - 2 {
+            return; // gone
+        }
+        if clock < STAY {
+            // On the perch: lands with a dip, breathes, turns to face the next perch
+            // (squashing only partway, never vanishing), crouches and springs off.
+            let next_right = route[leg + 2].0 > b.0;
+            let land = (1.0 - (clock / 0.25).min(1.0)) * 0.12;
+            let crouch = ((clock - (STAY - 0.3)) / 0.3).clamp(0.0, 1.0) * 0.12;
+            let breathe = (clock * 2.6).sin() * 0.025;
+            let turn = ((clock - 1.6) / 0.5).clamp(0.0, 1.0);
+            let facing = if right == next_right { right } else if turn < 0.5 { right } else { next_right };
+            let ws = if right == next_right { 1.0 } else { 0.45 + 0.55 * ((turn * PI).cos().abs()) };
+            draw(gfx, 0, b.0, b.1, ws, 1.0 + breathe - land - crouch, 0.0, facing);
+            return;
+        }
+        clock -= STAY;
+    }
+}
+
 // ---- paths -------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
@@ -897,7 +1193,7 @@ fn edge(gfx: &mut Gfx, e: Edge, path: &[P], closed: bool, g: f32, bounds: (f32, 
                 }
             }
             // Leaves (pairs when lush), tendrils and buds along it.
-            let every = ((20.0 / amt.max(0.4)) as usize).max(4);
+            let every = ((24.0 / amt.max(0.4)) as usize).max(4);
             for &(i, d, f) in &reach {
                 let s = if f == 0 { i } else { n - 1 - i };
                 if s % every != every / 2 {
@@ -920,10 +1216,10 @@ fn edge(gfx: &mut Gfx, e: Edge, path: &[P], closed: bool, g: f32, bounds: (f32, 
                         break;
                     }
                     let ang = ty.atan2(tx) + sd * 0.95 + (t * 1.4 + k as f32).sin() * 0.07;
-                    let len = (16.0 + rnd(k, 5 + j as u32) * 10.0) * grow;
+                    let len = (26.0 + rnd(k, 5 + j as u32) * 12.0) * grow;
                     let (lx, ly) = (p.x + ang.cos() * len * 0.48, p.y + ang.sin() * len * 0.48);
                     let tone = [rgba(96, 186, 76, 255), rgba(70, 160, 64, 255), rgba(130, 200, 90, 255)][(rnd(k, 9 + j as u32) * 2.99) as usize];
-                    sprite(gfx, Shape::Leaf, lx, ly, len, len * 0.56, ang.to_degrees(), tone);
+                    sprite(gfx, Shape::Leaf, lx, ly, len, len * 0.6, ang.to_degrees(), tone);
                 }
                 if g > 0.95 && rnd(k, 11) < 0.12 * amt {
                     sprite(gfx, Shape::Bud, p.x + p.nx * 6.0, p.y + p.ny * 6.0, 10.0, 13.0, (p.ny.atan2(p.nx) + PI / 2.0).to_degrees(), rgba(255, 255, 255, 255));
@@ -1160,6 +1456,28 @@ fn edge(gfx: &mut Gfx, e: Edge, path: &[P], closed: bool, g: f32, bounds: (f32, 
                 sprite(gfx, Shape::Spark, p.x + p.nx * 14.0, p.y + p.ny * 14.0, 18.0 * tw * g, 18.0 * tw * g, 0.0, rgba(255, 236, 160, 255));
             }
         }
+        Edge::Scales => {
+            // Two staggered rows of dragon scales, pointing outward, a shimmer passing
+            // along them; Garchomp perched on the corner once they're all in.
+            let every = 5usize;
+            let shimmer = (t * 0.3) % 1.0;
+            for row in 0..2 {
+                for &(i, _, f) in &reach {
+                    let s = if f == 0 { i } else { n - 1 - i };
+                    if (s + row * 2) % every != 0 {
+                        continue;
+                    }
+                    let p = path[i];
+                    let out = if row == 0 { 7.0 } else { 1.0 };
+                    let ang = p.ny.atan2(p.nx).to_degrees() - 90.0;
+                    let near = 1.0 - (((i as f32 / n as f32) - shimmer).abs() * 10.0).min(1.0);
+                    let base = if (s / every + row) % 2 == 0 { (70.0, 92.0, 190.0) } else { (52.0, 70.0, 160.0) };
+                    let lift = near * 70.0;
+                    let c = rgba((base.0 + lift) as u8, (base.1 + lift) as u8, (base.2 + lift * 0.6) as u8, 255);
+                    sprite(gfx, Shape::Scale, p.x + p.nx * out, p.y + p.ny * out, 17.0, 22.0, ang, c);
+                }
+            }
+        }
         Edge::Sparkles => {
             // Twinkling stars in soft colours, a glittering comet, hearts floating up.
             let colours = [rgba(255, 170, 220, 255), rgba(200, 170, 255, 255), rgba(170, 240, 220, 255), rgba(255, 240, 180, 255)];
@@ -1205,6 +1523,8 @@ pub fn selection(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, radius: f32) {
     if e == Edge::None {
         return;
     }
+    let now_t = now();
+    LAST_SEL.with(|l| *l.borrow_mut() = Some((x, y, w, h, now_t)));
     let g = ease(growth(x, y, w, h, 1.0));
     let pad = match e {
         Edge::Chains => 2.0,
@@ -1223,6 +1543,8 @@ pub fn underline(gfx: &mut Gfx, x: f32, y: f32, w: f32) {
     if e == Edge::None || w < 10.0 {
         return;
     }
+    let now_t = now();
+    LAST_TITLE.with(|l| *l.borrow_mut() = Some((x, y, w, now_t)));
     let g = ease(growth(x, y, w, 1.0, 1.2));
     let path = line_path(x, y, w, 3.0);
     edge(gfx, e, &path, false, g, (x, y, w, 0.0));
@@ -1230,6 +1552,7 @@ pub fn underline(gfx: &mut Gfx, x: f32, y: f32, w: f32) {
 
 /// Draws a button chip's shape. False for the plain round chip (the caller draws it).
 pub fn chip(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, fill: Color) -> bool {
+    CHIPS_NOW.with(|c| c.borrow_mut().push((x, y, w)));
     let c = look().chip;
     if c == Chip::Pill {
         return false;
@@ -1271,6 +1594,7 @@ pub fn chip(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, fill: Color) -> bool 
             let beat = 1.0 + ((t * 3.0 + x * 0.02).sin().max(0.0)).powi(4) * 0.3;
             sprite(gfx, Shape::Heart, x + w + h * 0.02, y + h * 0.08, h * 0.42 * beat, h * 0.42 * beat, 15.0, rgba(255, 110, 170, 255));
         }
+        Chip::Scale => sprite(gfx, Shape::ScaleChip, cx, cy, w * 1.1, h * 1.04, 0.0, fill),
         Chip::Lace => {
             sprite(gfx, Shape::LaceChip, cx, cy, w * 1.18, h * 1.12, 0.0, fill);
             let tw = ((t * 1.7 + x * 0.05).sin() * 0.5 + 0.5).powi(4);
@@ -1283,6 +1607,65 @@ pub fn chip(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, fill: Color) -> bool 
 /// How far a chip's letters move with it this frame (ghost chips bob).
 pub fn chip_bob(x: f32) -> f32 {
     if look().chip == Chip::Ghost { (now() * 2.2 + x * 0.04).sin() * 2.0 } else { 0.0 }
+}
+
+/// A meteor in slot `k`: one every five to nine seconds per slot, falling steeply
+/// across the screen in about 1.4 s with a flaming tail.
+fn meteor(gfx: &mut Gfx, t: f32, k: u32, lw: f32) {
+    let period = 5.0 + rnd(k, 31) * 4.0;
+    let n = ((t + rnd(k, 32) * period) / period).floor() as u32;
+    let p = (t + rnd(k, 32) * period) - n as f32 * period;
+    let life = 1.4;
+    if p > life || rnd(n, k + 40) < 0.35 {
+        return;
+    }
+    let f = p / life;
+    let leftward = rnd(n, k + 41) < 0.5;
+    let ang = (62.0 + rnd(n, k + 42) * 14.0).to_radians();
+    let (dx, dy) = (ang.cos() * if leftward { -1.0 } else { 1.0 }, ang.sin());
+    let sx = rnd(n, k + 43) * lw;
+    let travel = 1500.0;
+    let (x, y) = (sx - dx * 300.0 + dx * travel * f, -120.0 + dy * travel * f);
+    let size = 22.0 + rnd(n, k + 44) * 18.0;
+    // Tail: hot light, then layered flames trailing back.
+    let tail_deg = (-dx).atan2(dy).to_degrees();
+    for j in 0..26u32 {
+        let back = j as f32 * size * 0.38;
+        let (tx, ty) = (x - dx * back, y - dy * back);
+        let fd = 1.0 - j as f32 / 26.0;
+        let c = if j < 5 { rgba(255, 240, 190, 255) } else if j < 12 { rgba(255, 170, 60, 255) } else { rgba(230, 70, 40, 255) };
+        let wob = (rnd(j, (t * 20.0) as u32) - 0.5) * size * 0.3;
+        sprite(gfx, Shape::Glow, tx - dy * wob, ty + dx * wob, size * 1.6 * fd + 4.0, size * 1.6 * fd + 4.0, 0.0, fade(c, fd * 0.55));
+    }
+    for j in 0..5u32 {
+        let back = size * (0.9 + j as f32 * 0.75);
+        let wob = (rnd(j + 50, (t * 14.0) as u32) - 0.5) * size * 0.5;
+        let (tx, ty) = (x - dx * back - dy * wob, y - dy * back + dx * wob);
+        let len = size * (2.6 - j as f32 * 0.3);
+        sprite(gfx, Shape::Flame, tx, ty, len * 0.5, len, tail_deg, rgba(255, 255, 255, 230));
+    }
+    sprite(gfx, Shape::Glow, x, y, size * 3.2, size * 3.2, 0.0, rgba(255, 200, 120, 150));
+    sprite(gfx, Shape::Rock, x, y, size, size, t * 120.0 + k as f32 * 50.0, rgba(255, 255, 255, 255));
+    // Sparks shed as it goes.
+    for j in 0..6u32 {
+        let sp = (p * 3.0 + rnd(j, k + 60)) % 1.0;
+        let (ex, ey) = (x - dx * size * (1.0 + sp * 6.0) + (rnd(j, n + 61) - 0.5) * 40.0 * sp, y - dy * size * (1.0 + sp * 6.0) + (rnd(j, n + 62) - 0.5) * 40.0 * sp);
+        sprite(gfx, Shape::Disc, ex, ey, 3.0, 3.0, 0.0, fade(rgba(255, 220, 150, 255), 1.0 - sp));
+    }
+}
+
+/// Drawn in front of a screen's content, just before its button hints: Garchomp's
+/// flight, for the Dragon background.
+pub fn overlay(gfx: &mut Gfx) {
+    // Chips drawn since the last overlay are this frame's perches.
+    let chips = CHIPS_NOW.with(|c| std::mem::take(&mut *c.borrow_mut()));
+    if !chips.is_empty() {
+        CHIPS_LAST.with(|c| *c.borrow_mut() = chips);
+    }
+    if look().back == Back::Dragon {
+        let lw = gfx.lw();
+        garchomp(gfx, now(), lw);
+    }
 }
 
 /// Particles drifting across the background (behind the screen's content).
@@ -1303,7 +1686,7 @@ pub fn ambient(gfx: &mut Gfx) {
                 let life = (t * (0.03 + depth * 0.04) + a) % 1.0;
                 let x = c * lw + (t * 0.7 + i as f32).sin() * 50.0 * depth;
                 let y = life * (lh + 80.0) - 40.0;
-                let s = 12.0 + depth * 18.0;
+                let s = 20.0 + depth * 24.0;
                 // Turning over as it falls: its width squashes and returns.
                 let flip = (t * (1.0 + b) + i as f32).cos();
                 let col = [rgba(150, 196, 74, 255), rgba(86, 164, 70, 255), rgba(206, 170, 70, 255)][i as usize % 3];
@@ -1380,6 +1763,19 @@ pub fn ambient(gfx: &mut Gfx) {
                     sprite(gfx, Shape::Heart, x, y, s, s, (t * 1.3 + i as f32).sin() * 15.0, rgba(255, 140, 190, 80));
                 }
             }
+            Back::Dragon => {
+                // Draco Meteor: now and then a flaming rock streaks down the sky.
+                if i < 3 {
+                    meteor(gfx, t, i, lw);
+                }
+                // Violet embers drifting up; once, Garchomp gliding across far off.
+                let life = (t * (0.04 + depth * 0.05) + a) % 1.0;
+                let x = c * lw + (t * 1.1 + i as f32).sin() * 30.0;
+                let y = lh - life * (lh + 60.0);
+                let s = 3.0 + depth * 5.0;
+                sprite(gfx, Shape::Glow, x, y, s * 4.0, s * 4.0, 0.0, fade(rgba(140, 110, 255, 255), (1.0 - life) * 0.4));
+                sprite(gfx, Shape::Disc, x, y, s * 0.6, s * 0.6, 0.0, fade(rgba(210, 200, 255, 255), (1.0 - life) * 0.9));
+            }
             Back::Petals => {
                 let life = (t * (0.025 + depth * 0.035) + a) % 1.0;
                 let x = c * lw + (t * 0.8 + i as f32).sin() * 60.0 * depth;
@@ -1446,6 +1842,11 @@ mod sheet {
             image::imageops::overlay(&mut img, &build(*s, 64, 64), (i * 150) as i64, 268);
             image::imageops::overlay(&mut img, &build(*s, 130, 50), (i * 150) as i64, 352);
         }
-        img.save(out).unwrap();
+        img.save(&out).unwrap();
+        flying_img(800).save(out.replace(".png", "-fly.png")).unwrap();
+        let mut sc = RgbaImage::from_pixel(560, 200, Rgba([34, 36, 44, 255]));
+        image::imageops::overlay(&mut sc, &build(Shape::Scale, 128, 160), 10, 20);
+        image::imageops::overlay(&mut sc, &build(Shape::ScaleChip, 260, 100), 180, 50);
+        sc.save(out.replace(".png", "-scale.png")).unwrap();
     }
 }
