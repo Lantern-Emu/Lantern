@@ -725,7 +725,7 @@ impl DexView {
                 let mut p = Popup::new(ci, self.options(c), cur);
                 p.w = 300.0;
                 match c {
-                    Chip::Games => p.title = Some("Counted in the main Pokédex (A ticks / unticks)".into()),
+                    Chip::Games => p.title = Some("Counted in the Main Pokédex (A to Tick or Untick)".into()),
                     Chip::Type => p.colors = std::iter::once(None).chain(TYPE_COLORS.iter().map(|&(r, g, b)| Some(lift(rgba(r, g, b, 255))))).collect(),
                     _ => {}
                 }

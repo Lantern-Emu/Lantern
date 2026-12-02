@@ -1324,24 +1324,24 @@ impl AddView {
         let m = 100.0;
         gfx.text(if self.from_settings { "SETTINGS" } else if matches!(self.page, Page::Rename { .. }) { "LIBRARY" } else { "ADD GAME" }, 20.0, true, m, 50.0, rgba(255, 255, 255, 170), Align::Left);
         let (heading, desc): (String, String) = match &self.page {
-            Page::Home => ("What would you like to do?".into(), "Everything here works offline.".into()),
+            Page::Home => ("What Would You Like to Do?".into(), "Everything here works offline.".into()),
             Page::Browse { .. } => (String::new(), String::new()),
             Page::Working { label, .. } => (label.clone(), String::new()),
             Page::Confirm { det, .. } => (det.title.clone(), det.summary.clone()),
             Page::PatchPick { patches } => (
-                "Which patch?".into(),
+                "Which Patch?".into(),
                 format!("The download has {} patches (kept in ~/Games/Patches). Pick the one to use; hacks often come as a full and a clean version, or one per game.", patches.len()),
             ),
             Page::PatchTarget { patch } => (
-                "Add this patch to…".into(),
+                "Where Should This Patch Go?".into(),
                 format!("Patch: {}", patch.file_name().unwrap_or_default().to_string_lossy()),
             ),
             Page::PatchGames { patch, .. } => (
-                "Which existing title?".into(),
+                "Which Game Is It For?".into(),
                 format!("Games checked against {} — the ones it was made for are listed first.", patch.file_name().unwrap_or_default().to_string_lossy()),
             ),
             Page::PatchHow { patch, base, fits, .. } => (
-                "Create a new title, or override?".into(),
+                "New Title or Override?".into(),
                 format!(
                     "{} onto {}.{}",
                     patch.file_name().unwrap_or_default().to_string_lossy(),
@@ -1356,17 +1356,17 @@ impl AddView {
             Page::Rename { old, .. } => (format!("Rename {old}"), "Saves, save profiles, play time, controls and artwork stay with it.".into()),
             Page::ArtAsk { title } => (format!("Artwork for {title}"), "Where should Lantern look for pictures?".into()),
             Page::OnlineAsk { title } => (
-                "You're online. Download artwork?".into(),
+                "Download Artwork?".into(),
                 format!("Lantern will download images for {title} from libretro-thumbnails (box art), and from SteamGridDB and TheGamesDB if you added their keys in Settings."),
             ),
             Page::ArtPick { title, .. } => (format!("Artwork for {title}"), "Pick where each image goes with its Cover / Background / Logo buttons (click them, or ◀ ▶ and A). The previews update as you choose.".into()),
             Page::Msg { text, then_art } => (
                 if then_art.is_some() && text.contains(" is ready.") {
-                    "All set".into()
+                    "All Set".into()
                 } else if text.starts_with('✓') || text.starts_with('✗') {
                     "Results".into()
                 } else {
-                    "Heads up".into()
+                    "Heads Up".into()
                 },
                 text.clone(),
             ),

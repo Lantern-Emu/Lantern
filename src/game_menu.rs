@@ -93,7 +93,7 @@ impl GameMenu {
                 v.push(("Manage   ▸".into(), Key::Manage));
             }
             Level::Save => {
-                title = Some("Which save to play".to_string());
+                title = Some("Which Save?".to_string());
                 let fav = profiles::favorite(g);
                 for p in profiles::list(g) {
                     let mark = if p == self.profile { "●  " } else { "    " };
@@ -124,7 +124,7 @@ impl GameMenu {
                 v.push(("◀  Back".into(), Key::Back));
             }
             Level::RemoveHow => {
-                title = Some(format!("Remove {}?  Saves are always kept.", g.title));
+                title = Some(format!("Remove {}? Its saves are always kept.", g.title));
                 v.push(("Remove from the library only".into(), Key::RemoveHow(false)));
                 if crate::add_ui::can_trash(g) {
                     v.push(("Remove and move the game file to the Trash".into(), Key::RemoveHow(true)));
