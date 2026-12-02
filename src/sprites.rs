@@ -19,6 +19,7 @@ use image::{Rgba, RgbaImage};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 /// One sprite a Pokémon needs: its species (number, or name for fakemon) and shininess.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -165,6 +166,65 @@ pub fn gen8_icon(national: Option<u16>, name: &str, form: u8, shiny: bool) -> Op
     }
     let p = dir.join(format!("{slug}.png"));
     p.exists().then_some(p)
+}
+
+/// A species' megas and regional forms that PokéSprite has pictures of: (label, usual
+/// picture, shiny picture), e.g. ("Mega X", …), ("Alolan", …), ("Galarian Zen", …).
+pub fn variants(national: u16) -> Vec<(String, PathBuf, Option<PathBuf>)> {
+    let Some(slug) = crate::bank::dex::dex().species.get(&national).map(|s| s.slug.clone()) else { return Vec::new() };
+    if slug.is_empty() {
+        return Vec::new();
+    }
+    let dir = gen8_dir().join("regular");
+    let shiny_dir = gen8_dir().join("shiny");
+    let mut v: Vec<(usize, String, PathBuf, Option<PathBuf>)> = variant_files()
+        .iter()
+        .filter_map(|f| {
+            let suffix = f.strip_prefix(&slug)?.strip_prefix('-')?;
+            let parts: Vec<&str> = suffix.split('-').collect();
+            let (rank, first) = match parts[0] {
+                "mega" => (0, "Mega"),
+                "alola" => (1, "Alolan"),
+                "galar" => (2, "Galarian"),
+                "hisui" => (3, "Hisuian"),
+                "paldea" => (4, "Paldean"),
+                _ => return None,
+            };
+            // Not separate forms: Hisui's noble (alpha) pictures, Pikachu's caps.
+            if parts[1..].iter().any(|p| ["noble", "cap"].contains(p)) {
+                return None;
+            }
+            let rest: Vec<String> = parts[1..].iter().map(|p| if p.len() == 1 { p.to_uppercase() } else { p[..1].to_uppercase() + &p[1..] }).collect();
+            let label = std::iter::once(first.to_string()).chain(rest).collect::<Vec<_>>().join(" ");
+            let shiny = shiny_dir.join(format!("{f}.png"));
+            Some((rank, label, dir.join(format!("{f}.png")), shiny.exists().then_some(shiny)))
+        })
+        .collect();
+    v.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+    v.into_iter().map(|(_, l, p, s)| (l, p, s)).collect()
+}
+
+/// File stems in PokéSprite's gen 8 folder that are megas or regional forms; listed again
+/// when the folder changes (a new import).
+fn variant_files() -> Vec<String> {
+    static CACHE: Mutex<Option<(Option<std::time::SystemTime>, Vec<String>)>> = Mutex::new(None);
+    let dir = gen8_dir().join("regular");
+    let mtime = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((t, v)) = c.as_ref() {
+        if *t == mtime {
+            return v.clone();
+        }
+    }
+    let v: Vec<String> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".png").map(String::from))
+        .filter(|n| ["-mega", "-alola", "-galar", "-hisui", "-paldea"].iter().any(|k| n.contains(k)))
+        .collect();
+    *c = Some((mtime, v.clone()));
+    v
 }
 
 fn items_dir() -> PathBuf {

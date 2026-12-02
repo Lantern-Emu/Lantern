@@ -22,11 +22,13 @@ pub struct Popup {
     pub w: f32,
     /// Optional line above the options ("Are you sure?").
     pub title: Option<String>,
+    /// Optional text colour per option (the selected one is filled with it instead).
+    pub colors: Vec<Option<Color>>,
 }
 
 impl Popup {
     pub fn new(owner: usize, options: Vec<String>, current: usize) -> Popup {
-        Popup { owner, sel: current.min(options.len().saturating_sub(1)), options, x: 0.0, y: 0.0, w: 0.0, title: None }
+        Popup { owner, sel: current.min(options.len().saturating_sub(1)), options, x: 0.0, y: 0.0, w: 0.0, title: None, colors: Vec::new() }
     }
 
     pub fn nav(&mut self, up: bool, down: bool) {
@@ -58,10 +60,17 @@ impl Popup {
             let ry = y + 8.0 + th + i as f32 * row;
             let on = i == self.sel;
             gfx.hit(x + 8.0, ry, w - 16.0, row - 4.0, Hit::Item(POPUP_LIST, i));
+            let col = self.colors.get(i).copied().flatten();
             if on {
-                crate::rounded_rect(gfx, x + 8.0, ry, w - 16.0, row - 4.0, 12.0, WHITE);
+                crate::rounded_rect(gfx, x + 8.0, ry, w - 16.0, row - 4.0, 12.0, col.unwrap_or(WHITE));
             }
-            gfx.text(o, 20.0, on, x + 24.0, ry + 8.0, if on { INK } else { WHITE }, Align::Left);
+            let tc = match (on, col) {
+                (true, Some(c)) if (c.r as u32 * 299 + c.g as u32 * 587 + c.b as u32 * 114) / 1000 <= 160 => WHITE,
+                (true, _) => INK,
+                (false, Some(c)) => c,
+                (false, None) => WHITE,
+            };
+            gfx.text(o, 20.0, on, x + 24.0, ry + 8.0, tc, Align::Left);
         }
     }
 }

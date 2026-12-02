@@ -28,6 +28,10 @@ pub struct Settings {
     /// Pokédex includes, by title. Each one also has its own Pokédex.
     #[serde(default)]
     pub dex_include: Vec<String>,
+    /// Official games left out of the main Pokédex, by title (official games count
+    /// unless listed here, so newly added ones count by themselves).
+    #[serde(default)]
+    pub dex_exclude: Vec<String>,
     /// Save backups kept as plain files per game; older ones go into older-backups.zip.
     #[serde(default = "d_backups")]
     pub backups_kept: u32,
@@ -50,7 +54,7 @@ fn d_ff() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), dex_include: Vec::new(), backups_kept: d_backups() }
+        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), dex_include: Vec::new(), dex_exclude: Vec::new(), backups_kept: d_backups() }
     }
 }
 
