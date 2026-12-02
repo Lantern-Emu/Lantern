@@ -394,6 +394,8 @@ struct Session {
     era: &'static str,
     /// Save profile in use.
     profile: String,
+    /// Its nickname, else its name (the pause menu shows it).
+    profile_label: String,
     sram_path: PathBuf,
     sram_last: Vec<u8>,
     /// Where the save came from, when it was brought over from another emulator.
@@ -550,6 +552,7 @@ impl Session {
             sram_check: Instant::now(),
             state_path: profiles::state_path(game, profile),
             profile: profile.to_string(),
+            profile_label: profiles::label(game, profile),
             started: Instant::now(),
             guide: routes::Tracker::new(game),
             battle_reader: battle::Reader::new(game, routes::version_for(game)),
@@ -952,7 +955,7 @@ impl Session {
             let tw = gfx.text(title, 52.0, true, MARGIN, 245.0, WHITE, Align::Left);
             deco::underline(gfx, MARGIN, 312.0, tw);
             if self.profile != profiles::MAIN {
-                gfx.text(&format!("Save: {}", self.profile), 22.0, true, MARGIN + tw + 24.0, 268.0, rgba(255, 255, 255, 170), Align::Left);
+                gfx.text(&format!("Save: {}", self.profile_label), 22.0, true, MARGIN + tw + 24.0, 268.0, rgba(255, 255, 255, 170), Align::Left);
             }
             let n_items = self.menu_items().len();
             let (top, step, fs) = if n_items > 8 { (330.0, 50.0, 27.0) } else { (360.0, 60.0, 30.0) };
@@ -2505,7 +2508,7 @@ impl App {
                 let cur = profiles::current(&g);
                 let fav = profiles::favorite(&g);
                 let pos = list.iter().position(|p| *p == cur).unwrap_or(0) + 1;
-                let label = format!("Save: {}{}   ·   {} of {}   ·   LB / RB to switch", if cur == fav { "★ " } else { "" }, cur, pos, list.len());
+                let label = format!("Save: {}{}   ·   {} of {}   ·   LB / RB to switch", if cur == fav { "★ " } else { "" }, profiles::label(&g, &cur), pos, list.len());
                 let w = gfx.text(&label, 20.0, true, MARGIN + slide, bottom + 44.0, rgba(255, 255, 255, ta), Align::Left);
                 gfx.hit(MARGIN + slide - 6.0, bottom + 38.0, w + 12.0, 34.0, Hit::Key(Keycode::RightBracket));
             }
@@ -2688,6 +2691,7 @@ fn typing(mode: &Mode) -> bool {
         Mode::Add(v) => v.typing,
         Mode::Bank(v) => v.typing || v.dex.as_ref().is_some_and(|d| d.typing),
         Mode::Settings(v) => v.typing,
+        Mode::Saves(v) => v.typing,
         _ => false,
     }
 }
@@ -2707,6 +2711,9 @@ fn feed_text(mode: &mut Mode, ev: &Event) {
             }
         },
         Mode::Settings(v) => {
+            v.text_event(ev);
+        }
+        Mode::Saves(v) => {
             v.text_event(ev);
         }
         _ => {}
@@ -4021,6 +4028,11 @@ fn run() -> Result<(), String> {
                 for e in app.osk.event(&ev, xbox, dir) {
                     feed_text(&mut mode, &e);
                 }
+                if let Mode::Saves(v) = &mut mode {
+                    if std::mem::take(&mut v.close_now) {
+                        mode = Mode::Library;
+                    }
+                }
                 continue;
             }
             match &mut mode {
@@ -4054,7 +4066,19 @@ fn run() -> Result<(), String> {
                             if let Err(e) = profiles::set_favorite(&game, &p) {
                                 app.toast(e);
                             }
-                            app.toast(format!("{}: playing save “{p}”", game.title));
+                            app.toast(format!("{}: playing save “{}”", game.title, profiles::label(&game, &p)));
+                        }
+                        Pick::NewSave => {
+                            app.game_menu = None;
+                            match profiles::create(&game, "Save", None) {
+                                Ok(n) => {
+                                    if let Err(e) = profiles::set_favorite(&game, &n) {
+                                        app.toast(e);
+                                    }
+                                    next = Some(Mode::Saves(Box::new(saves_ui::SavesView::nickname_for(app.lib.clone(), game, n))));
+                                }
+                                Err(e) => app.toast(e),
+                            }
                         }
                         Pick::ProfilesScreen => {
                             app.game_menu = None;
@@ -4160,7 +4184,7 @@ fn run() -> Result<(), String> {
                         Some(n) => v.nav(n == Nav::Up, n == Nav::Down, matches!(n, Nav::Back | Nav::Menu | Nav::Saves)),
                         None => saves_ui::Act::None,
                     };
-                    if let saves_ui::Act::Close = act {
+                    if matches!(act, saves_ui::Act::Close) || std::mem::take(&mut v.close_now) {
                         next = Some(Mode::Library);
                     }
                 }
@@ -4505,6 +4529,9 @@ fn run() -> Result<(), String> {
                     app.toast(t);
                 }
                 v.changed = false;
+                if v.typing != video.text_input().is_active() {
+                    if v.typing { video.text_input().start() } else { video.text_input().stop() }
+                }
             }
             Mode::Settings(v) => {
                 if v.want_paste {

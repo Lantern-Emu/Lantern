@@ -30,6 +30,9 @@ enum Page {
     Home,
     Profiles,
     ProfileActions(String),
+    /// Typing a nickname for a save. `close`: leave the screen when done (opened from
+    /// the game menu's "Start a new save").
+    Nickname { profile: String, text: String, close: bool },
     Browse { dir: PathBuf, entries: Vec<(PathBuf, bool)> },
     Working(String, Receiver<Result<Vec<Found>, String>>),
     Exporting(Receiver<Result<PathBuf, String>>),
@@ -56,6 +59,10 @@ pub struct SavesView {
     pub changed: bool,
     /// Opened on one page from the library's game menu: leaving it closes the screen.
     direct: bool,
+    /// The nickname box has the keyboard.
+    pub typing: bool,
+    /// A finished nickname asks the app to go back to the library.
+    pub close_now: bool,
     /// Gift sprites loaded for the details panel (None = the file couldn't be read).
     sprite_tex: std::collections::HashMap<(PathBuf, u32), Option<(sdl2::render::Texture, f32, f32)>>,
     item_tex: std::collections::HashMap<(PathBuf, u32), Option<sdl2::render::Texture>>,
@@ -204,7 +211,7 @@ fn export(lib: &Library) -> Result<PathBuf, String> {
 
 impl SavesView {
     pub fn new(lib: Library, game: Option<Game>) -> Self {
-        SavesView { lib, game, page: Page::Home, sel: 0, scroll: 0.0, toast: None, changed: false, direct: false, sprite_tex: Default::default(), item_tex: Default::default() }
+        SavesView { lib, game, page: Page::Home, sel: 0, scroll: 0.0, toast: None, changed: false, direct: false, typing: false, close_now: false, sprite_tex: Default::default(), item_tex: Default::default() }
     }
 
     /// Opens straight on this game's save profiles.
@@ -213,6 +220,68 @@ impl SavesView {
         v.go(Page::Profiles);
         v.direct = true;
         v
+    }
+
+    /// Opens on naming a save just made from the game menu.
+    pub fn nickname_for(lib: Library, game: Game, profile: String) -> Self {
+        let mut v = SavesView::new(lib, Some(game));
+        v.nickname_page(profile, true);
+        v.direct = true;
+        v
+    }
+
+    fn nickname_page(&mut self, profile: String, close: bool) {
+        let text = self.game.as_ref().and_then(|g| profiles::nickname(g, &profile)).unwrap_or_default();
+        self.go(Page::Nickname { profile, text, close });
+        self.typing = true;
+    }
+
+    /// Ends nickname typing: saves it (or not) and leaves the page.
+    fn finish_nickname(&mut self, keep: bool) {
+        self.typing = false;
+        let Page::Nickname { profile, text, close } = std::mem::replace(&mut self.page, Page::Home) else { return };
+        let g = self.game.clone().unwrap();
+        if keep {
+            match profiles::set_nickname(&g, &profile, &text) {
+                Ok(()) => {
+                    self.toast = Some(if text.trim().is_empty() { format!("“{profile}” has no nickname") } else { format!("Named the save “{}”", text.trim()) });
+                    self.changed = true;
+                }
+                Err(e) => self.toast = Some(e),
+            }
+        }
+        if close {
+            self.close_now = true;
+            self.page = Page::Nickname { profile, text, close };
+            return;
+        }
+        let at = profiles::list(&g).iter().position(|p| *p == profile).unwrap_or(0);
+        self.go(Page::Profiles);
+        self.sel = at;
+    }
+
+    /// Keyboard text entry for the nickname box. Returns true when the event was used.
+    pub fn text_event(&mut self, ev: &sdl2::event::Event) -> bool {
+        use sdl2::event::Event;
+        use sdl2::keyboard::Keycode;
+        let Page::Nickname { text, .. } = &mut self.page else {
+            self.typing = false;
+            return false;
+        };
+        match ev {
+            Event::TextInput { text: t, .. } => {
+                if text.chars().count() < 40 {
+                    text.push_str(t);
+                }
+            }
+            Event::KeyDown { keycode: Some(Keycode::Backspace), .. } => {
+                text.pop();
+            }
+            Event::KeyDown { keycode: Some(Keycode::Return | Keycode::KpEnter), .. } => self.finish_nickname(true),
+            Event::KeyDown { keycode: Some(Keycode::Escape), .. } => self.typing = false,
+            _ => return false,
+        }
+        true
     }
 
     /// Opens straight on this game's event gifts.
@@ -314,16 +383,21 @@ impl SavesView {
                 let mut v: Vec<(String, String, bool)> = profiles::list(g)
                     .into_iter()
                     .map(|p| {
-                        let when = profiles::modified(g, &p).map(|d| format!("saved {}", d.format("%Y-%m-%d %H:%M"))).unwrap_or_else(|| "not saved yet".into());
-                        (format!("{}{p}", if p == fav { "★ " } else { "" }), when, true)
+                        let mut when = profiles::modified(g, &p).map(|d| format!("saved {}", d.format("%Y-%m-%d %H:%M"))).unwrap_or_else(|| "not saved yet".into());
+                        let name = profiles::label(g, &p);
+                        if name != p {
+                            when = format!("{p} · {when}");
+                        }
+                        (format!("{}{name}", if p == fav { "★ " } else { "" }), when, true)
                     })
                     .collect();
-                v.push(("New empty save profile".into(), "Starts the game fresh in its own save".into(), true));
+                v.push(("Start a new save…".into(), "Starts the game fresh in its own save; you name it".into(), true));
                 v.push(("Back".into(), String::new(), true));
                 v
             }
             Page::ProfileActions(p) => vec![
                 ("Make this the favorite".into(), "The library launches the favorite unless you pick another with LB / RB".into(), true),
+                ("Nickname…".into(), "Give this save a name of your own".into(), true),
                 ("Duplicate".into(), "Copies this save into a new profile".into(), true),
                 ("Delete".into(), "Moves it to the backups folder (Main can't be deleted)".into(), p != profiles::MAIN),
                 ("Back".into(), String::new(), true),
@@ -357,6 +431,15 @@ impl SavesView {
                 v.push(("Back".into(), String::new(), true));
                 v
             }
+            Page::Nickname { text, .. } => vec![
+                (
+                    format!("{}{}", if text.is_empty() && !self.typing { "(no nickname)" } else { text }, if self.typing { "▏" } else { "" }),
+                    if self.typing { "Enter saves · Esc stops typing".into() } else { "Choose to type".into() },
+                    true,
+                ),
+                ("Save nickname".into(), String::new(), true),
+                ("Cancel".into(), String::new(), true),
+            ],
             Page::Msg(_) => vec![("OK".into(), String::new(), true)],
             Page::Gifts(list, waiting) => {
                 let mut v: Vec<(String, String, bool)> = list
@@ -431,6 +514,8 @@ impl SavesView {
             match self.page {
                 Page::Home => return Act::Close,
                 Page::ProfileActions(_) => self.go(Page::Profiles),
+                Page::Nickname { close: true, .. } => return Act::Close,
+                Page::Nickname { .. } => self.finish_nickname(false),
                 Page::CuteCharmConfirm(_) => self.cute_charm_page(),
                 Page::Working(..) | Page::Exporting(_) => {}
                 _ => self.go(Page::Home),
@@ -477,13 +562,15 @@ impl SavesView {
                 } else if sel == list.len() {
                     match profiles::create(&g, "Save", None) {
                         Ok(n) => {
-                            self.toast = Some(format!("Created empty profile “{n}”"));
                             self.changed = true;
+                            self.nickname_page(n, false);
                         }
-                        Err(e) => self.toast = Some(e),
+                        Err(e) => {
+                            self.toast = Some(e);
+                            self.page = Page::Profiles;
+                            self.sel = sel;
+                        }
                     }
-                    self.page = Page::Profiles;
-                    self.sel = sel;
                 } else {
                     self.go(Page::Home);
                 }
@@ -491,9 +578,13 @@ impl SavesView {
             Page::ProfileActions(p) => {
                 let g = self.game.clone().unwrap();
                 let r = match sel {
-                    0 => profiles::set_favorite(&g, &p).map(|_| format!("“{p}” is now the favorite")),
-                    1 => profiles::create(&g, &format!("{p} copy"), Some(&p)).map(|n| format!("Duplicated into “{n}”")),
-                    2 => profiles::delete(&g, &p).map(|_| format!("Deleted “{p}” (kept in the backups folder)")),
+                    0 => profiles::set_favorite(&g, &p).map(|_| format!("“{}” is now the favorite", profiles::label(&g, &p))),
+                    1 => {
+                        self.nickname_page(p, false);
+                        return Act::None;
+                    }
+                    2 => profiles::create(&g, &format!("{p} copy"), Some(&p)).map(|n| format!("Duplicated into “{n}”")),
+                    3 => profiles::delete(&g, &p).map(|_| format!("Deleted “{p}” (kept in the backups folder)")),
                     _ => {
                         self.go(Page::Profiles);
                         return Act::None;
@@ -596,6 +687,20 @@ impl SavesView {
                     self.cute_charm_page();
                 }
             }
+            Page::Nickname { profile, text, close } => {
+                self.page = Page::Nickname { profile, text, close };
+                self.sel = sel;
+                match sel {
+                    0 => self.typing = true,
+                    1 => self.finish_nickname(true),
+                    _ => {
+                        if close {
+                            return Act::Close;
+                        }
+                        self.finish_nickname(false);
+                    }
+                }
+            }
             Page::Msg(_) => self.go(Page::Home),
             p => self.page = p,
         }
@@ -631,7 +736,15 @@ impl SavesView {
         let (h, d) = match &self.page {
             Page::Home => ("Saves".to_string(), "Profiles, export and import. Lantern never overwrites a save when importing.".to_string()),
             Page::Profiles => (format!("Save Profiles · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")), "★ marks the favorite, which the library launches by default.".into()),
-            Page::ProfileActions(p) => (format!("Profile “{p}”"), String::new()),
+            Page::ProfileActions(p) => {
+                let g = self.game.as_ref().unwrap();
+                let name = profiles::label(g, p);
+                (format!("Save “{name}”"), if name != *p { format!("Profile file: {p}") } else { String::new() })
+            }
+            Page::Nickname { profile, .. } => (
+                "Name This Save".into(),
+                format!("A nickname for “{profile}” of {}: shown in the library, the game menu and here. Leave it empty to use “{profile}”.", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")),
+            ),
             Page::Browse { dir, .. } => ("Import Saves From…".into(), dir.display().to_string()),
             Page::Working(l, _) => (l.clone(), String::new()),
             Page::Exporting(_) => ("Exporting…".into(), String::new()),
@@ -698,7 +811,8 @@ impl SavesView {
                 (_, false) => with_alpha(WHITE, 95),
                 _ => WHITE,
             };
-            let lwid = gfx.text(&crate::title_case(label), 22.0, on, m, y, c, Align::Left);
+            let shown = if matches!(self.page, Page::Profiles | Page::Nickname { .. }) { label.clone() } else { crate::title_case(label) };
+            let lwid = gfx.text(&shown, 22.0, on, m, y, c, Align::Left);
             if !detail.is_empty() && lwid < w - 300.0 {
                 gfx.text(detail, 17.0, false, m + w - 40.0, y + 5.0, if on { Color::RGBA(12, 14, 20, 160) } else { with_alpha(WHITE, 120) }, Align::Right);
             }
