@@ -39,6 +39,10 @@ saves, and move them between games, from FireRed to Ultra Sun.
 - Reads ROM hacks' own data too: Blaze Black, Heartfelt Gold, Unbound.
 - Browse it from the library without starting the game.
 
+**⚔️ Nuzlocke and battle panel**
+- Pause → Nuzlocke tracks a run as you play: first encounters per place, catches, deaths (where, and to what), wipes, with dupes and shiny clauses.
+- In battle the panel beside the game shows the opponent's types and weaknesses, how your moves land and how its moves land on you, and whether your Nuzlocke lets you catch it (FireRed, LeafGreen, Emerald, Platinum, HeartGold, SoulSilver).
+
 **📦 Poké Bank**
 - Reads every Pokémon in every save: official games, ROM hacks, and Essentials fan games.
 - Copy or move Pokémon between FireRed, HeartGold, Black, Platinum, X/Y, Alpha Sapphire, Sun/Moon and Ultra Sun, converted the way the real transfer tools do it.
