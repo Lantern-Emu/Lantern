@@ -11,7 +11,6 @@ use crate::ui::{self, Popup};
 use sdl2::event::Event;
 use sdl2::keyboard::Keycode;
 use sdl2::pixels::Color;
-use sdl2::render::Texture;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Instant, SystemTime};
@@ -240,7 +239,7 @@ pub struct AddView {
     page: Page,
     sel: usize,
     scroll: f32,
-    thumbs: Vec<Option<Texture>>,
+    thumbs: Vec<Option<crate::gfx::Tex>>,
     /// Artwork being chosen, kept while browsing for an image file.
     art_ctx: Option<(String, Vec<ArtCand>, Vec<u8>)>,
     /// Art picker: which of Cover / Background / Logo is highlighted on the current image.
@@ -258,10 +257,10 @@ pub struct AddView {
     patch_ctx: Option<PathBuf>,
     popup: Option<Popup>,
     /// Live previews: library card, background, logo; rebuilt when the choice changes.
-    previews: Vec<Option<Texture>>,
+    previews: Vec<Option<crate::gfx::Tex>>,
     preview_key: (usize, Vec<u8>),
     /// Rename screen: the game's fogged backdrop and its cover, made on first draw.
-    glass: Option<(Option<Texture>, Option<Texture>)>,
+    glass: Option<(Option<crate::gfx::Tex>, Option<crate::gfx::Tex>)>,
     pub typing: bool,
     pub toast: Option<String>,
     /// Set when the library file changed: the app reloads and selects this title.
@@ -339,7 +338,7 @@ impl AddView {
 
     fn go(&mut self, p: Page) {
         for t in self.thumbs.drain(..).flatten() {
-            unsafe { t.destroy() };
+            drop(t);
         }
         self.page = p;
         self.sel = 0;
@@ -1408,7 +1407,7 @@ impl AddView {
             let key = (cands.len(), roles.clone());
             if key != self.preview_key {
                 for t in self.previews.drain(..).flatten() {
-                    unsafe { t.destroy() };
+                    drop(t);
                 }
                 let pick = |r: usize| roles.iter().position(|x| x & (1 << r) != 0).and_then(|i| image::load_from_memory(&cands[i].bytes).ok());
                 let cover = pick(0).map(|i| {

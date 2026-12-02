@@ -207,7 +207,7 @@ pub struct DexView {
     moves_scroll: usize,
     panel_scroll: f32,
     panel_h: f32,
-    tex: HashMap<(PathBuf, bool, u32), Option<(sdl2::render::Texture, f32, f32)>>,
+    tex: HashMap<(PathBuf, bool, u32), Option<(crate::gfx::Tex, f32, f32)>>,
     /// Triggers held (left, right), to turn one page per pull.
     trig: [bool; 2],
     pub toast: Option<String>,

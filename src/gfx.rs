@@ -35,10 +35,10 @@ pub struct Gfx {
     /// A Japanese / Korean font from the system, loaded the first time a character
     /// needs it (None inside: looked for, not there). Lantern doesn't ship one.
     cjk: Option<Option<fontdue::Font>>,
-    text: HashMap<(String, u32, bool), Texture>,
-    grad_v: Texture,
-    grad_h: Texture,
-    circle: Texture,
+    text: HashMap<(String, u32, bool), Tex>,
+    grad_v: Tex,
+    grad_h: Tex,
+    circle: Tex,
     /// Window pixels per logical pixel.
     pub s: f32,
 }
@@ -94,13 +94,58 @@ fn load_font(bytes: &'static [u8]) -> Result<fontdue::Font, String> {
     fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).map_err(|e| e.to_string())
 }
 
-pub fn texture_from_rgba(tc: &TextureCreator<WindowContext>, img: &RgbaImage) -> Option<Texture> {
-    let mut t = tc
-        .create_texture_static(PixelFormatEnum::ABGR8888, img.width(), img.height())
-        .ok()?;
+/// Is the renderer still there? Its textures go with it, so after that a `Tex` must not
+/// free its own again.
+static RENDERER_ALIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// A texture that frees itself when dropped. Lantern builds SDL with `unsafe_textures`,
+/// where a plain `Texture` is never freed: every sprite, card and text texture a screen
+/// dropped stayed in video memory until new ones could no longer be made (and text, made
+/// on demand, stopped showing).
+pub struct Tex(std::mem::ManuallyDrop<Texture>);
+
+impl Tex {
+    pub fn new(t: Texture) -> Tex {
+        Tex(std::mem::ManuallyDrop::new(t))
+    }
+}
+
+impl std::ops::Deref for Tex {
+    type Target = Texture;
+    fn deref(&self) -> &Texture {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Tex {
+    fn deref_mut(&mut self) -> &mut Texture {
+        &mut self.0
+    }
+}
+
+impl Drop for Tex {
+    fn drop(&mut self) {
+        // SAFETY: the texture is taken once, here, and never used again.
+        let t = unsafe { std::mem::ManuallyDrop::take(&mut self.0) };
+        if RENDERER_ALIVE.load(std::sync::atomic::Ordering::SeqCst) {
+            // SAFETY: the renderer that made it is still alive (single renderer).
+            unsafe { t.destroy() };
+        }
+    }
+}
+
+pub fn texture_from_rgba(tc: &TextureCreator<WindowContext>, img: &RgbaImage) -> Option<Tex> {
+    let mut t = Tex::new(tc.create_texture_static(PixelFormatEnum::ABGR8888, img.width(), img.height()).ok()?);
     t.update(None, img.as_raw(), img.width() as usize * 4).ok()?;
     t.set_blend_mode(BlendMode::Blend);
     Some(t)
+}
+
+impl Drop for Gfx {
+    fn drop(&mut self) {
+        // Runs before the fields go: the canvas (and with it every texture) goes then.
+        RENDERER_ALIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 impl Gfx {
@@ -234,7 +279,7 @@ impl Gfx {
         }
     }
 
-    fn text_tex(&mut self, s: &str, px: f32, bold: bool) -> Option<&Texture> {
+    fn text_tex(&mut self, s: &str, px: f32, bold: bool) -> Option<&Tex> {
         if s.is_empty() {
             return None;
         }
@@ -242,9 +287,7 @@ impl Gfx {
         let key = (s.to_string(), size, bold);
         if !self.text.contains_key(&key) {
             if self.text.len() > 600 {
-                for (_, t) in self.text.drain() {
-                    unsafe { t.destroy() };
-                }
+                self.text.clear();
             }
             // Characters neither bundled font has (Japanese, Korean): load the
             // system's CJK font the first time one turns up.

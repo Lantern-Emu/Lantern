@@ -41,7 +41,6 @@ use sdl2::event::Event;
 use sdl2::keyboard::Keycode;
 use sdl2::mouse::MouseButton;
 use sdl2::pixels::{Color, PixelFormatEnum};
-use sdl2::render::Texture;
 use sdl2::video::FullscreenType;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -216,10 +215,10 @@ fn nav_from_event(ev: &Event, pads: &mut Pads, xbox: bool) -> Option<Nav> {
 // ---- artwork ---------------------------------------------------------------
 
 struct Art {
-    card: Option<Texture>,
-    backdrop: Option<Texture>,
-    hero: Option<Texture>,
-    logo: Option<Texture>,
+    card: Option<gfx::Tex>,
+    backdrop: Option<gfx::Tex>,
+    hero: Option<gfx::Tex>,
+    logo: Option<gfx::Tex>,
 }
 
 fn load_art(gfx: &Gfx, g: &Game) -> Art {
@@ -345,7 +344,7 @@ struct Session {
     gl: Option<GlState>,
     idx: usize,
     audio: AudioQueue<i16>,
-    tex: Option<Texture>,
+    tex: Option<gfx::Tex>,
     tex_size: (u32, u32, bool),
     /// (part of the frame, where it is drawn) — one entry, or two for split DS screens.
     views: Vec<(sdl2::rect::Rect, sdl2::rect::Rect)>,
@@ -662,11 +661,11 @@ impl Session {
             let size = (h.frame_w, h.frame_h, h.frame_32bit);
             if self.tex.is_none() || self.tex_size != size {
                 if let Some(t) = self.tex.take() {
-                    unsafe { t.destroy() };
+                    drop(t);
                 }
                 sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "0");
                 let fmt = if size.2 { PixelFormatEnum::ARGB8888 } else { PixelFormatEnum::RGB565 };
-                self.tex = gfx.tc.create_texture_streaming(fmt, size.0, size.1).ok();
+                self.tex = gfx.tc.create_texture_streaming(fmt, size.0, size.1).ok().map(gfx::Tex::new);
                 sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "1");
                 self.tex_size = size;
                 if std::env::var_os("LANTERN_DEBUG").is_some() {
@@ -1147,7 +1146,7 @@ impl Drop for Session {
         }
         self.flush_sram(true);
         if let Some(t) = self.tex.take() {
-            unsafe { t.destroy() };
+            drop(t);
         }
     }
 }
@@ -1442,7 +1441,7 @@ impl App {
         }
         for a in self.arts.drain(..) {
             for t in [a.card, a.backdrop, a.hero, a.logo].into_iter().flatten() {
-                unsafe { t.destroy() };
+                drop(t);
             }
         }
         self.arts = self.lib.games.iter().map(|g| load_art(&self.gfx, g)).collect();
