@@ -3324,9 +3324,14 @@ fn run() -> Result<(), String> {
                     if let Some(t) = view.toast.take() {
                         app.toast(t);
                     }
-                    // View / V: the filter panel.
-                    if n == Some(Nav::Saves) {
+                    // Menu (Start) / S / F1: the filter panel; View (Select) / V: list or tiles
+                    // (with the filter panel open, View closes it).
+                    if n == Some(Nav::Settings) || (n == Some(Nav::Saves) && view.filter_open()) {
                         view.toggle_filter();
+                        continue;
+                    }
+                    if n == Some(Nav::Saves) {
+                        view.toggle_tiles();
                         continue;
                     }
                     let act = view.nav(
