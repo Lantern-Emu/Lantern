@@ -189,8 +189,10 @@ fn places() -> Vec<(String, PathBuf)> {
         ("Desktop".into(), h.join("Desktop")),
         ("Documents".into(), h.join("Documents")),
         ("Games".into(), h.join("Games")),
-        ("ROMs".into(), h.join("Games/ROMs")),
-        ("Patches".into(), h.join("Games/Patches")),
+        ("Lantern".into(), crate::config::games_dir()),
+        ("ROMs".into(), crate::config::games_dir().join("ROMs")),
+        ("Fan Games".into(), crate::config::games_dir().join("Fan Games")),
+        ("Patches".into(), crate::config::games_dir().join("Patches")),
         ("Pictures".into(), h.join("Pictures")),
     ];
     v.retain(|(_, p)| p.is_dir());
@@ -873,7 +875,7 @@ impl AddView {
             let (opts, cur) = if name == "Shelf" {
                 (vec!["Official Games".to_string(), "ROM Hacks".into(), "Fan Games".into()], ["official", "hack", "fan"].iter().position(|k| *k == det.kind).unwrap_or(2))
             } else {
-                (vec!["Copy it (the original stays where it is)".to_string(), "Move it into ~/Games".into()], (!copy) as usize)
+                (vec!["Copy it (the original stays where it is)".to_string(), format!("Move it into {}", crate::config::games_dir_label())], (!copy) as usize)
             };
             self.popup = Some(Popup::new(self.sel, opts, cur));
             return Act::None;
@@ -1330,7 +1332,7 @@ impl AddView {
             Page::Confirm { det, .. } => (det.title.clone(), det.summary.clone()),
             Page::PatchPick { patches } => (
                 "Which Patch?".into(),
-                format!("The download has {} patches (kept in ~/Games/Patches). Pick the one to use; hacks often come as a full and a clean version, or one per game.", patches.len()),
+                format!("The download has {} patches (kept in {}/Patches). Pick the one to use; hacks often come as a full and a clean version, or one per game.", patches.len(), crate::config::games_dir_label()),
             ),
             Page::PatchTarget { patch } => (
                 "Where Should This Patch Go?".into(),

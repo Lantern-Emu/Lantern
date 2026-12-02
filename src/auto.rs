@@ -8,7 +8,7 @@
 //!
 //! Files waiting for decryption are also picked up in the background at startup.
 
-use crate::config::{data_dir, expand, home, Game, Library};
+use crate::config::{data_dir, expand, Game, Library};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 
@@ -41,7 +41,7 @@ pub fn keys_present() -> bool {
 /// Decrypts one .cia. Ok(message, title of a game added to the library).
 pub fn decrypt_cia(p: &Path) -> Result<(String, Option<String>), String> {
     let keys = crate::ctr3ds::Keys::load()?;
-    let out_dir = home().join("Games/ROMs/3DS");
+    let out_dir = crate::config::games_dir().join("ROMs/3DS");
     let (msg, game) = crate::ctr3ds::process(p, &out_dir, &keys)?;
     mark_done(p);
     let Some(cxi) = game else {
@@ -63,7 +63,7 @@ pub fn pending(lib: &Library) -> Vec<PathBuf> {
     if keys_present() {
         let mut dirs = vec![crate::encrypted_dir()];
         dirs.extend(lib.rom_dirs.iter().map(|d| expand(d)));
-        dirs.push(home().join("Games/ROMs/3DS"));
+        dirs.push(crate::config::games_dir().join("ROMs/3DS"));
         for d in dirs {
             for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
                 let p = e.path();

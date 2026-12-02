@@ -51,7 +51,7 @@ Lantern only takes the PNGs in PokéSprite's `pokemon-gen8/regular` and `shiny` 
 that are named after a species, and saves them as `~/.local/share/lantern/pokesprite/
 regular/0025.png` and so on. Nothing else in the zip is read or run. Importing again
 replaces them; deleting that folder removes them. A copy of the zip itself is kept in
-`~/Games/Imports/PokéSprite`, so clearing Downloads doesn't lose it.
+`~/Games/Lantern/Imports/PokéSprite`, so clearing Downloads doesn't lose it.
 
 PokéSprite's code is MIT-licensed, but its sprite images are © Nintendo / Creatures Inc.
 / GAME FREAK Inc. (see its readme). That's why Lantern doesn't include them and each

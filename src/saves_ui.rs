@@ -640,7 +640,7 @@ impl SavesView {
             Page::Msg(t) => ("Saves".into(), t.clone()),
             Page::Gifts(list, _) => (
                 format!("Event Gifts · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")),
-                format!("{} Wonder Cards this game can receive (★ unlocks a special event). From PKHeX's event database and your ~/Games/Gifts folder.", list.len()),
+                format!("{} Wonder Cards this game can receive (★ unlocks a special event). From PKHeX's event database and your {}/Gifts folder.", list.len(), crate::config::games_dir_label()),
             ),
             Page::CuteCharm(st, _) => (
                 format!("Cute Charm Shinies · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")),

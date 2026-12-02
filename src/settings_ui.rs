@@ -20,6 +20,8 @@ pub enum Act {
     Import,
     /// An update was installed: start the new Lantern and quit this one.
     Restart,
+    /// Ask about moving an older install's files into ~/Games/Lantern.
+    MoveFolder,
 }
 
 pub struct SettingsView {
@@ -179,7 +181,16 @@ impl SettingsView {
             Item {
                 label: "Import console files…",
                 value: None,
-                desc: "Your own 3DS keys (aes_keys.txt), seeddb.bin, boot9 / boot11, DS bios7 / bios9 / firmware and GBA BIOS: pick a zip, 7z, folder or single file. Each file is checked, then copied into Lantern and ~/Games/System Files; anything it replaces is kept as .old.",
+                desc: "Your own 3DS keys (aes_keys.txt), seeddb.bin, boot9 / boot11, DS bios7 / bios9 / firmware and GBA BIOS: pick a zip, 7z, folder or single file. Each file is checked, then copied into Lantern and its System Files folder (~/Games/Lantern/System Files, or ~/Games/System Files on the old layout); anything it replaces is kept as .old.",
+            },
+            Item {
+                label: "Lantern folder",
+                value: Some(if crate::lanternfolder::can_move() { "Old layout (~/Games)".into() } else { "~/Games/Lantern ✓".into() }),
+                desc: if crate::lanternfolder::can_move() {
+                    "Your games, patches, art and console files are loose in ~/Games, as older versions kept them. Press A to move them into their own folder, ~/Games/Lantern (renamed, never copied or deleted; your library and Steam shortcuts are updated to match)."
+                } else {
+                    "Everything Lantern uses is kept together in ~/Games/Lantern: ROMs, Fan Games, Patches, Gifts, Game Art, System Files, Imports."
+                },
             },
             Item { label: "Guide…", value: None, desc: "How to use Lantern, and where it keeps your games, saves, backups and settings." },
             Item { label: "Back", value: None, desc: "Return to the library. Settings are saved as you change them." },
@@ -468,6 +479,8 @@ impl SettingsView {
             }
             Some("Controls…") => Act::Controls,
             Some("Import console files…") => Act::Import,
+            Some("Lantern folder") if crate::lanternfolder::can_move() => Act::MoveFolder,
+            Some("Lantern folder") => Act::None,
             // Information only.
             Some("Poké Bank pictures") => Act::None,
             _ => Act::Close,
@@ -619,7 +632,7 @@ fn update_label() -> &'static str {
 /// (drawn as a key cap), so neither reads as an ordinary letter.
 const GUIDE: &[(&str, &str)] = &[
     ("Getting started", ""),
-    ("", "{X} or [N] opens Add Game: pick a ROM, a fan game's folder or a zip. Lantern recognises the game, sets it up and moves it out of Downloads into ~/Games."),
+    ("", "{X} or [N] opens Add Game: pick a ROM, a fan game's folder or a zip. Lantern recognises the game, sets it up and moves it out of Downloads into Lantern's games folder (~/Games/Lantern)."),
     ("", "3DS games need your console's keys and raw DS dumps need bios7.bin: Settings → Import console files…"),
     ("", "Release builds include their emulator cores. If a game can't start, Lantern says why when it opens."),
     ("Library", ""),
@@ -632,12 +645,12 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "{A} on a Pokémon: copy or move it between games or into Lantern's own bank, or rename it. {View} or [V] filters, {LB} or [F] searches, {X} or [N] rescans, {B} goes back."),
     ("", "Every save is backed up before it's read or written."),
     ("Where things live", ""),
-    ("", "~/Games — your games (ROMs, fan games), patches, gift cards, Game Art, System Files and Imports (e.g. your PokéSprite zip)."),
+    ("", "~/Games/Lantern (older installs: ~/Games until moved from Settings → Lantern folder) — your games (ROMs, Fan Games), Patches, Gifts, Game Art, System Files and Imports (e.g. your PokéSprite zip)."),
     ("", "~/.config/lantern — library.toml, settings, controls, art choices and your console keys."),
     ("", "~/.local/share/lantern — saves, save states, play time, Lantern's Pokémon bank, sprites and save backups (bank/backups: the newest 5 per game plus older-backups.zip)."),
     ("", "On Windows these are %APPDATA% and %LOCALAPPDATA%\\lantern; on macOS ~/Library/Application Support/lantern."),
     ("Updates and help", ""),
-    ("", "Settings → Check for updates (never automatic). In a terminal: lantern --help, lantern --setup (what each game needs), lantern --tidy (keeps every file in ~/Games)."),
+    ("", "Settings → Check for updates (never automatic). In a terminal: lantern --help, lantern --setup (what each game needs), lantern --tidy (keeps every file in Lantern's games folder)."),
 ];
 
 /// A piece of a guide line: words, a controller button or a keyboard key.

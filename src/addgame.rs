@@ -26,7 +26,7 @@ pub struct Detected {
     pub kind: String,
     /// One line explaining how it was recognised.
     pub summary: String,
-    /// Where the file (or game folder) goes. Same as `src` when it's already in ~/Games.
+    /// Where the file (or game folder) goes. Same as `src` when it's already in ~/Games/Lantern.
     pub dest: PathBuf,
     /// For PC games: the executable inside `dest`.
     pub exe_in_dest: Option<PathBuf>,
@@ -37,8 +37,11 @@ pub struct Detected {
     pub duplicate_of: Option<String>,
 }
 
-pub fn games_dir() -> PathBuf {
-    home().join("Games")
+pub use crate::config::games_dir;
+
+/// Where PC fan games (each its own folder) are kept.
+pub fn fan_games_dir() -> PathBuf {
+    games_dir().join("Fan Games")
 }
 
 fn read_head(p: &Path, n: usize) -> Vec<u8> {
@@ -350,7 +353,7 @@ fn detect_pc(dir: &Path, exe: Option<&Path>) -> Result<Detected, String> {
     let mut top = game_dir.clone();
     while let Some(parent) = top.parent() {
         let only_child = std::fs::read_dir(parent).map(|r| r.flatten().count() == 1).unwrap_or(false);
-        if !only_child || parent == home() || parent == home().join("Downloads") || parent == games_dir() {
+        if !only_child || parent == home() || parent == home().join("Downloads") || parent == games_dir() || parent == fan_games_dir() {
             break;
         }
         top = parent.to_path_buf();
@@ -361,7 +364,7 @@ fn detect_pc(dir: &Path, exe: Option<&Path>) -> Result<Detected, String> {
         .and_then(|t| t.lines().find_map(|l| l.strip_prefix("Title=").map(|s| s.trim().to_string())));
     let native = ext(&exe) == "appimage" || read_head(&exe, 4) == b"\x7fELF";
     let title = ini_title.unwrap_or_else(|| clean_title(&top.file_name().unwrap_or_default().to_string_lossy()));
-    let dest = if top.starts_with(games_dir()) { top.clone() } else { games_dir().join(top.file_name().unwrap_or_default()) };
+    let dest = if top.starts_with(games_dir()) { top.clone() } else { fan_games_dir().join(top.file_name().unwrap_or_default()) };
     let rel = exe.strip_prefix(&top).map(Path::to_path_buf).unwrap_or_else(|_| exe.file_name().unwrap_or_default().into());
     Ok(Detected {
         src: top.clone(),
@@ -384,7 +387,7 @@ fn detect_pc(dir: &Path, exe: Option<&Path>) -> Result<Detected, String> {
 
 /// Is this folder (or one just inside it) a PC game? Cheap enough for the browser.
 pub fn folder_is_pc_game(dir: &Path) -> bool {
-    dir != home() && dir != home().join("Downloads") && dir != games_dir() && find_exe(dir, 1).is_some()
+    dir != home() && dir != home().join("Downloads") && dir != home().join("Games") && dir != games_dir() && dir != fan_games_dir() && find_exe(dir, 1).is_some()
 }
 
 fn find_exe(dir: &Path, depth: u32) -> Option<PathBuf> {
@@ -549,7 +552,7 @@ pub fn unpack(d: &Detected) -> Result<PathBuf, String> {
     Err("nothing Lantern can add was inside the archive".into())
 }
 
-/// Unpacks a patch download (zip / 7z) into ~/Games/Patches/<its name>/, where it stays
+/// Unpacks a patch download (zip / 7z) into ~/Games/Lantern/Patches/<its name>/, where it stays
 /// (ROM hacks are rebuilt from their patch), and lists every patch file inside.
 pub fn unpack_patches(archive: &Path) -> Result<Vec<PathBuf>, String> {
     let name = archive.file_stem().unwrap_or_default().to_string_lossy().into_owned();
@@ -1050,7 +1053,7 @@ pub fn is_patch_set(p: &Path) -> bool {
     p.is_dir() && p.join("_base_manifest.json").is_file()
 }
 
-/// Builds a 3DS patch set onto a clean game as a new .cxi in ~/Games/ROMs/3DS and adds
+/// Builds a 3DS patch set onto a clean game as a new .cxi in ~/Games/Lantern/ROMs/3DS and adds
 /// it to the library. The original game is left alone.
 pub fn patch_set_as_new(set_dir: &Path, base: &Path, title: &str, lib: &Library, progress: &dyn Fn(String)) -> Result<String, String> {
     let set = crate::patchset::PatchSet::open(set_dir)?;
