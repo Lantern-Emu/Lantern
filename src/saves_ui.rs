@@ -613,7 +613,7 @@ impl SavesView {
                 (_, false) => with_alpha(WHITE, 95),
                 _ => WHITE,
             };
-            let lwid = gfx.text(label, 22.0, on, m, y, c, Align::Left);
+            let lwid = gfx.text(&crate::title_case(label), 22.0, on, m, y, c, Align::Left);
             if !detail.is_empty() && lwid < w - 300.0 {
                 gfx.text(detail, 17.0, false, m + w - 40.0, y + 5.0, if on { Color::RGBA(12, 14, 20, 160) } else { with_alpha(WHITE, 120) }, Align::Right);
             }

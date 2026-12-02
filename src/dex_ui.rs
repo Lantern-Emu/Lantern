@@ -211,6 +211,8 @@ pub struct DexView {
     /// Triggers held (left, right), to turn one page per pull.
     trig: [bool; 2],
     pub toast: Option<String>,
+    /// Face buttons by letter (Xbox) or by position, for the button hints.
+    xbox: bool,
 }
 
 impl DexView {
@@ -249,6 +251,7 @@ impl DexView {
             tex: HashMap::new(),
             trig: [false; 2],
             toast: None,
+            xbox: true,
         };
         v.rebuild();
         let first = v.shown.iter().position(|k| v.owned.contains_key(k));
@@ -825,6 +828,7 @@ impl DexView {
     }
 
     pub fn draw(&mut self, gfx: &mut Gfx, dt: f32, xbox: bool) {
+        self.xbox = xbox;
         // New or changed games read in the background: pick them up (the Bank hands
         // over re-read saves through set_saves).
         if self.games_checked.elapsed().as_millis() > 800 {
@@ -858,7 +862,8 @@ impl DexView {
 
         // Filter chips: plain; filled when set, white when focused.
         let panel_w = if self.expanded { lw - 2.0 * m } else { (lw * 0.3).clamp(440.0, 580.0) };
-        let mut cx = m;
+        // View jumps to the chips.
+        let mut cx = m + crate::button_chip(gfx, "View", "", m, 142.0, 18.0, xbox, None) + 14.0;
         let cy = 140.0;
         let mut popup_at = None;
         for (ci, c) in self.chips().into_iter().enumerate() {
@@ -962,6 +967,9 @@ impl DexView {
                     gfx.pill(dx, py + 6.0, r, 8.0, rgba(255, 255, 255, if on { 230 } else { 60 }));
                     dx += r + 6.0;
                 }
+                dx += 14.0;
+                dx += crate::button_chip(gfx, "LT", "", dx, py - 4.0, 15.0, xbox, None) + 8.0;
+                crate::button_chip(gfx, "RT", "", dx, py - 4.0, 15.0, xbox, None);
             }
             if self.shown.is_empty() {
                 let t = if dexdata::reading() && self.which.is_some() { "Reading this game…" } else { "Nothing matches. Change the filters, or Clear them." };
@@ -991,30 +999,22 @@ impl DexView {
         if let Some(p) = &self.popup {
             p.draw(gfx);
         }
-        let shiny = if self.shiny { "Usual colours" } else { "Shiny" };
         let caught = self.cur().is_some_and(|k| self.owned.contains_key(&k));
         let mut h: Vec<(&str, &str)> = Vec::new();
         if self.popup.is_some() {
             h.extend([("A", "Choose"), ("B", "Close")]);
-        } else if self.expanded {
+        } else if let Focus::Bar(_) = self.focus {
+            h.extend([("A", "Open"), ("B", "Back")]);
+        } else {
             let a = match self.focus {
                 Focus::Detail(1) => Some(if self.moves_open { "Hide moves" } else { "Show moves" }),
                 _ if caught => Some("Show in Bank"),
                 _ => None,
             };
-            h.extend([("LB", "Game"), ("RB", "Game"), ("X", "Less"), ("Y", shiny)]);
             if let Some(a) = a {
                 h.push(("A", a));
             }
-            h.push(("B", "Back"));
-        } else if let Focus::Bar(_) = self.focus {
-            h.extend([("A", "Open"), ("View", "Pokémon"), ("B", "Back")]);
-        } else {
-            h.extend([("View", "Filters"), ("LT", "Page"), ("RT", "Page"), ("LB", "Game"), ("RB", "Game"), ("X", "More"), ("Y", shiny)]);
-            if caught {
-                h.push(("A", "Show in Bank"));
-            }
-            h.push(("B", "Close"));
+            h.push(("B", if self.expanded { "Back" } else { "Close" }));
         }
         crate::hints(gfx, &h, xbox);
     }
@@ -1051,8 +1051,11 @@ impl DexView {
         if self.shiny {
             gfx.text("✦ shiny", 16.0, true, x + 64.0 + nw + 12.0, yy + 12.0, rgba(255, 215, 110, 255), Align::Left);
         }
+        let more = if full { "Less" } else { "More" };
+        let xw = crate::button_chip_width(gfx, "X", more, 16.0, self.xbox);
+        crate::button_chip(gfx, "X", more, x + w - xw, yy + 8.0, 16.0, self.xbox, Some(Hit::Item(PANEL, 0)));
         if !have {
-            gfx.text("not in your saves", 15.0, true, x + w, yy + 12.0, dim, Align::Right);
+            gfx.text("not in your saves", 15.0, true, x + w - xw - 18.0, yy + 12.0, dim, Align::Right);
         }
         yy += 48.0;
 
@@ -1105,6 +1108,9 @@ impl DexView {
             facts(gfx, "GENDER", &g, &mut by);
             facts(gfx, "GROWTH", GROWTH.get(s.growth).copied().unwrap_or("—"), &mut by);
         }
+        // Y turns the sprites.
+        crate::button_chip(gfx, "Y", if self.shiny { "Usual colours" } else { "Shiny" }, bx, by + 8.0, 15.0, self.xbox, None);
+        by += 38.0;
         yy = (yy + size).max(by) + 14.0;
 
         // Megas and regional forms (PokéSprite's pictures), in colour when the species is.
@@ -1206,6 +1212,14 @@ impl DexView {
         // One coloured tab per game: its Pokédex entry (and its moves below).
         let tabs = self.tabs(k);
         section(gfx, "POKÉDEX ENTRY", rx, ry);
+        if tabs.len() > 1 {
+            let t = self.tab.min(tabs.len() - 1);
+            let (prev, next) = ((t + tabs.len() - 1) % tabs.len(), (t + 1) % tabs.len());
+            let rw = crate::button_chip_width(gfx, "RB", "", 13.0, self.xbox);
+            crate::button_chip(gfx, "RB", "", rx + cw - rw, ry - 4.0, 13.0, self.xbox, Some(Hit::Item(TABS, next)));
+            let lw = crate::button_chip_width(gfx, "LB", "", 13.0, self.xbox);
+            crate::button_chip(gfx, "LB", "", rx + cw - rw - 8.0 - lw, ry - 4.0, 13.0, self.xbox, Some(Hit::Item(TABS, prev)));
+        }
         ry += 22.0;
         if tabs.is_empty() {
             let t = if dexdata::reading() { "Reading your games…" } else { "None of these games has an entry Lantern can read" };
