@@ -46,7 +46,7 @@ impl Popup {
         let th = if self.title.is_some() { 44.0 } else { 0.0 };
         let h = self.options.len() as f32 * row + 16.0 + th;
         let tw = self.title.as_ref().map(|t| gfx.measure(t, 18.0, true).0 + 48.0).unwrap_or(0.0);
-        let w = self.options.iter().map(|o| gfx.measure(o, 20.0, true).0 + 56.0).fold(self.w.max(320.0).max(tw), f32::max);
+        let w = self.options.iter().map(|o| gfx.measure(&crate::title_case(o), 20.0, true).0 + 56.0).fold(self.w.max(320.0).max(tw), f32::max);
         // Keep it on screen.
         let x = self.x.min(gfx.lw() - w - 24.0).max(24.0);
         let y = if self.y + h > 1040.0 { (self.y - h - 52.0).max(20.0) } else { self.y };
@@ -70,7 +70,7 @@ impl Popup {
                 (false, Some(c)) => c,
                 (false, None) => WHITE,
             };
-            gfx.text(o, 20.0, on, x + 24.0, ry + 8.0, tc, Align::Left);
+            gfx.text(&crate::title_case(o), 20.0, on, x + 24.0, ry + 8.0, tc, Align::Left);
         }
     }
 }

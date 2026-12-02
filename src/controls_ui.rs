@@ -387,6 +387,7 @@ impl ControlsView {
         gfx.canvas.set_draw_color(th.bg);
         gfx.canvas.clear();
         gfx.grad_v(0.0, 0.0, lw, 420.0, with_alpha(th.accent, 255), 70, 0);
+        crate::deco::ambient(gfx);
         let m = 100.0;
         gfx.text("SETTINGS · CONTROLS", 20.0, true, m, 50.0, with_alpha(WHITE, 170), Align::Left);
         gfx.text(&format!("Controls for {}", self.scope_label()), 40.0, true, m, 84.0, WHITE, Align::Left);
@@ -443,7 +444,7 @@ impl ControlsView {
                     if *id == "zl" && self.system() != "3ds" || *id == "zr" && self.system() != "3ds" {
                         nm = if *id == "zl" { "L2".into() } else { "R2".into() };
                     }
-                    gfx.text(&nm, 22.0, on, m, y + 4.0, c, Align::Left);
+                    gfx.text(&crate::title_case(&nm), 22.0, on, m, y + 4.0, c, Align::Left);
                     let capturing = self.capture.as_ref().map(|c| c.id == *id).unwrap_or(false);
                     let value = if capturing {
                         let cap = self.capture.as_ref().unwrap();
@@ -478,7 +479,7 @@ impl ControlsView {
                 }
                 Row::ResetAll => {
                     let t = format!("Reset {} {} controls", if self.dev == Dev::Pad { "controller" } else { "keyboard" }, if self.scope.is_some() { "for this game" } else { "for all games" });
-                    gfx.text(&t, 22.0, on, m, y + 4.0, c, Align::Left);
+                    gfx.text(&crate::title_case(&t), 22.0, on, m, y + 4.0, c, Align::Left);
                 }
                 Row::Heading(_) => {}
             }
@@ -506,14 +507,21 @@ impl ControlsView {
                 Some(Row::Bind(id)) => {
                     let a = controls::action(id);
                     let base = a.map(|a| a.desc).filter(|d| !d.is_empty()).map(|d| d.to_string()).unwrap_or_else(|| format!("The {} button in the game.", a.map(|a| a.name).unwrap_or(id)));
-                    format!("{base}  A: change · X: none · Y: {}", if self.scope.is_some() { "use the All-games setting" } else { "default" })
+                    base
                 }
                 Some(Row::ResetAll) => "Removes every change on this page for this device.".into(),
                 _ => String::new(),
             }
         };
-        for (k, l) in crate::wrap(gfx, &desc, 19.0, w - 40.0).iter().enumerate().take(3) {
+        let on_bind = matches!(rows.get(self.sel), Some(Row::Bind(_)));
+        let chips = on_bind && self.capture.is_none() && self.popup.is_none();
+        for (k, l) in crate::wrap(gfx, &desc, 19.0, w - 40.0).iter().enumerate().take(if chips { 2 } else { 3 }) {
             gfx.text(l, 19.0, false, m, dy + k as f32 * 27.0, with_alpha(WHITE, 200), Align::Left);
+        }
+        if chips {
+            // What X and Y do to this binding, in its description panel.
+            let y_label = if self.scope.is_some() { "Use All-games setting" } else { "Default" };
+            crate::button_row_right(gfx, &[("X", "None", None), ("Y", y_label, None)], m - 18.0 + w - 22.0, dy + 62.0, 17.0, xbox);
         }
         if let (Some(p), Some((x, y))) = (&mut self.popup, popup_at) {
             p.x = x;
@@ -523,13 +531,12 @@ impl ControlsView {
         if let Some(p) = &self.popup {
             p.draw(gfx);
         }
-        let on_bind = matches!(rows.get(self.sel), Some(Row::Bind(_)));
         if self.capture.is_some() {
             crate::hints(gfx, &[], xbox);
         } else if self.popup.is_some() {
             crate::hints(gfx, &[("A", "Choose"), ("B", "Close")], xbox);
         } else if on_bind {
-            crate::hints(gfx, &[("A", "Change"), ("X", "None"), ("Y", "Default"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("A", "Change"), ("B", "Back")], xbox);
         } else {
             crate::hints(gfx, &[("A", "Open"), ("B", "Back")], xbox);
         }

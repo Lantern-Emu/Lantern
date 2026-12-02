@@ -30,6 +30,9 @@ enum Page {
     Home,
     Profiles,
     ProfileActions(String),
+    /// Typing a nickname for a save. `close`: leave the screen when done (opened from
+    /// the game menu's "Start a new save").
+    Nickname { profile: String, text: String, close: bool },
     Browse { dir: PathBuf, entries: Vec<(PathBuf, bool)> },
     Working(String, Receiver<Result<Vec<Found>, String>>),
     Exporting(Receiver<Result<PathBuf, String>>),
@@ -39,6 +42,10 @@ enum Page {
     /// Event gifts this game can receive, and the card ids already waiting in its save.
     Gifts(Vec<crate::gifts::Gift>, Vec<u16>),
     GiftConfirm(crate::gifts::Gift),
+    /// The Cute Charm shiny glitch: the save as it is now (or why it can't be read) and
+    /// every shiny group to pick from.
+    CuteCharm(Result<crate::cutecharm::State, String>, Vec<crate::cutecharm::Group>),
+    CuteCharmConfirm(crate::cutecharm::Group),
 }
 
 pub struct SavesView {
@@ -52,6 +59,10 @@ pub struct SavesView {
     pub changed: bool,
     /// Opened on one page from the library's game menu: leaving it closes the screen.
     direct: bool,
+    /// The nickname box has the keyboard.
+    pub typing: bool,
+    /// A finished nickname asks the app to go back to the library.
+    pub close_now: bool,
     /// Gift sprites loaded for the details panel (None = the file couldn't be read).
     sprite_tex: std::collections::HashMap<(PathBuf, u32), Option<(crate::gfx::Tex, f32, f32)>>,
     item_tex: std::collections::HashMap<(PathBuf, u32), Option<crate::gfx::Tex>>,
@@ -200,7 +211,7 @@ fn export(lib: &Library) -> Result<PathBuf, String> {
 
 impl SavesView {
     pub fn new(lib: Library, game: Option<Game>) -> Self {
-        SavesView { lib, game, page: Page::Home, sel: 0, scroll: 0.0, toast: None, changed: false, direct: false, sprite_tex: Default::default(), item_tex: Default::default() }
+        SavesView { lib, game, page: Page::Home, sel: 0, scroll: 0.0, toast: None, changed: false, direct: false, typing: false, close_now: false, sprite_tex: Default::default(), item_tex: Default::default() }
     }
 
     /// Opens straight on this game's save profiles.
@@ -211,6 +222,68 @@ impl SavesView {
         v
     }
 
+    /// Opens on naming a save just made from the game menu.
+    pub fn nickname_for(lib: Library, game: Game, profile: String) -> Self {
+        let mut v = SavesView::new(lib, Some(game));
+        v.nickname_page(profile, true);
+        v.direct = true;
+        v
+    }
+
+    fn nickname_page(&mut self, profile: String, close: bool) {
+        let text = self.game.as_ref().and_then(|g| profiles::nickname(g, &profile)).unwrap_or_default();
+        self.go(Page::Nickname { profile, text, close });
+        self.typing = true;
+    }
+
+    /// Ends nickname typing: saves it (or not) and leaves the page.
+    fn finish_nickname(&mut self, keep: bool) {
+        self.typing = false;
+        let Page::Nickname { profile, text, close } = std::mem::replace(&mut self.page, Page::Home) else { return };
+        let g = self.game.clone().unwrap();
+        if keep {
+            match profiles::set_nickname(&g, &profile, &text) {
+                Ok(()) => {
+                    self.toast = Some(if text.trim().is_empty() { format!("“{profile}” has no nickname") } else { format!("Named the save “{}”", text.trim()) });
+                    self.changed = true;
+                }
+                Err(e) => self.toast = Some(e),
+            }
+        }
+        if close {
+            self.close_now = true;
+            self.page = Page::Nickname { profile, text, close };
+            return;
+        }
+        let at = profiles::list(&g).iter().position(|p| *p == profile).unwrap_or(0);
+        self.go(Page::Profiles);
+        self.sel = at;
+    }
+
+    /// Keyboard text entry for the nickname box. Returns true when the event was used.
+    pub fn text_event(&mut self, ev: &sdl2::event::Event) -> bool {
+        use sdl2::event::Event;
+        use sdl2::keyboard::Keycode;
+        let Page::Nickname { text, .. } = &mut self.page else {
+            self.typing = false;
+            return false;
+        };
+        match ev {
+            Event::TextInput { text: t, .. } => {
+                if text.chars().count() < 40 {
+                    text.push_str(t);
+                }
+            }
+            Event::KeyDown { keycode: Some(Keycode::Backspace), .. } => {
+                text.pop();
+            }
+            Event::KeyDown { keycode: Some(Keycode::Return | Keycode::KpEnter), .. } => self.finish_nickname(true),
+            Event::KeyDown { keycode: Some(Keycode::Escape), .. } => self.typing = false,
+            _ => return false,
+        }
+        true
+    }
+
     /// Opens straight on this game's event gifts.
     pub fn gifts_for(lib: Library, game: Game) -> Self {
         let list = crate::gifts::list(&game);
@@ -219,6 +292,29 @@ impl SavesView {
         v.go(Page::Gifts(list, waiting));
         v.direct = true;
         v
+    }
+
+    /// Opens straight on this game's Cute Charm screen.
+    pub fn cutecharm_for(lib: Library, game: Game) -> Self {
+        let mut v = SavesView::new(lib, Some(game));
+        v.cute_charm_page();
+        v.direct = true;
+        v
+    }
+
+    fn cute_charm_page(&mut self) {
+        let Some(g) = self.game.clone() else { return };
+        let st = crate::cutecharm::read(&g);
+        // Open on the group that's set now, if any.
+        let groups = crate::cutecharm::groups();
+        let offset = st.as_ref().map(|s| s.original.is_some() as usize).unwrap_or(0);
+        let at = st.as_ref().ok().and_then(|s| groups.iter().position(|x| x.psv == s.tsv())).map(|i| i + offset).unwrap_or(0);
+        let sprite = st.as_ref().ok().and_then(|s| s.lead.as_ref()).map(|l| (g.title.clone(), crate::sprites::Want { national: Some(l.national), species: l.species.clone(), shiny: false, form: 0 }));
+        if let Some(w) = sprite {
+            crate::sprites::warm_wants(&self.lib, vec![w]);
+        }
+        self.go(Page::CuteCharm(st, groups));
+        self.sel = at;
     }
 
     fn go(&mut self, p: Page) {
@@ -287,16 +383,21 @@ impl SavesView {
                 let mut v: Vec<(String, String, bool)> = profiles::list(g)
                     .into_iter()
                     .map(|p| {
-                        let when = profiles::modified(g, &p).map(|d| format!("saved {}", d.format("%Y-%m-%d %H:%M"))).unwrap_or_else(|| "not saved yet".into());
-                        (format!("{}{p}", if p == fav { "★ " } else { "" }), when, true)
+                        let mut when = profiles::modified(g, &p).map(|d| format!("saved {}", d.format("%Y-%m-%d %H:%M"))).unwrap_or_else(|| "not saved yet".into());
+                        let name = profiles::label(g, &p);
+                        if name != p {
+                            when = format!("{p} · {when}");
+                        }
+                        (format!("{}{name}", if p == fav { "★ " } else { "" }), when, true)
                     })
                     .collect();
-                v.push(("New empty save profile".into(), "Starts the game fresh in its own save".into(), true));
+                v.push(("Start a new save…".into(), "Starts the game fresh in its own save; you name it".into(), true));
                 v.push(("Back".into(), String::new(), true));
                 v
             }
             Page::ProfileActions(p) => vec![
                 ("Make this the favorite".into(), "The library launches the favorite unless you pick another with LB / RB".into(), true),
+                ("Nickname…".into(), "Give this save a name of your own".into(), true),
                 ("Duplicate".into(), "Copies this save into a new profile".into(), true),
                 ("Delete".into(), "Moves it to the backups folder (Main can't be deleted)".into(), p != profiles::MAIN),
                 ("Back".into(), String::new(), true),
@@ -330,6 +431,15 @@ impl SavesView {
                 v.push(("Back".into(), String::new(), true));
                 v
             }
+            Page::Nickname { text, .. } => vec![
+                (
+                    format!("{}{}", if text.is_empty() && !self.typing { "(no nickname)" } else { text }, if self.typing { "▏" } else { "" }),
+                    if self.typing { "Enter saves · Esc stops typing".into() } else { "Choose to type".into() },
+                    true,
+                ),
+                ("Save nickname".into(), String::new(), true),
+                ("Cancel".into(), String::new(), true),
+            ],
             Page::Msg(_) => vec![("OK".into(), String::new(), true)],
             Page::Gifts(list, waiting) => {
                 let mut v: Vec<(String, String, bool)> = list
@@ -343,6 +453,23 @@ impl SavesView {
                 v.push(("Back".into(), String::new(), true));
                 v
             }
+            Page::CuteCharm(st, groups) => {
+                let mut v = Vec::new();
+                let Ok(st) = st else { return vec![("Back".into(), String::new(), true)] };
+                if let Some(o) = st.original {
+                    v.push((format!("Put back my original Secret ID ({o:05})"), "Undo: the save goes back to how it was".into(), true));
+                }
+                for g in groups {
+                    let now = if g.psv == st.tsv() { "● set now · " } else { "" };
+                    v.push((format!("{} · {}", g.lead(), g.natures_text()), format!("{now}≈{:.0}% shiny", g.percent()), true));
+                }
+                v.push(("Back".into(), String::new(), true));
+                v
+            }
+            Page::CuteCharmConfirm(_) => vec![
+                (format!("Set up {}", self.game.as_ref().map(|x| x.title.as_str()).unwrap_or("the game")), "A backup of the save is made first".into(), true),
+                ("Cancel".into(), String::new(), true),
+            ],
             Page::GiftConfirm(_g) => vec![
                 (format!("Send to {}", self.game.as_ref().map(|x| x.title.as_str()).unwrap_or("the game")), "A backup of the save is made first".into(), true),
                 ("Cancel".into(), String::new(), true),
@@ -387,6 +514,9 @@ impl SavesView {
             match self.page {
                 Page::Home => return Act::Close,
                 Page::ProfileActions(_) => self.go(Page::Profiles),
+                Page::Nickname { close: true, .. } => return Act::Close,
+                Page::Nickname { .. } => self.finish_nickname(false),
+                Page::CuteCharmConfirm(_) => self.cute_charm_page(),
                 Page::Working(..) | Page::Exporting(_) => {}
                 _ => self.go(Page::Home),
             }
@@ -432,13 +562,15 @@ impl SavesView {
                 } else if sel == list.len() {
                     match profiles::create(&g, "Save", None) {
                         Ok(n) => {
-                            self.toast = Some(format!("Created empty profile “{n}”"));
                             self.changed = true;
+                            self.nickname_page(n, false);
                         }
-                        Err(e) => self.toast = Some(e),
+                        Err(e) => {
+                            self.toast = Some(e);
+                            self.page = Page::Profiles;
+                            self.sel = sel;
+                        }
                     }
-                    self.page = Page::Profiles;
-                    self.sel = sel;
                 } else {
                     self.go(Page::Home);
                 }
@@ -446,9 +578,13 @@ impl SavesView {
             Page::ProfileActions(p) => {
                 let g = self.game.clone().unwrap();
                 let r = match sel {
-                    0 => profiles::set_favorite(&g, &p).map(|_| format!("“{p}” is now the favorite")),
-                    1 => profiles::create(&g, &format!("{p} copy"), Some(&p)).map(|n| format!("Duplicated into “{n}”")),
-                    2 => profiles::delete(&g, &p).map(|_| format!("Deleted “{p}” (kept in the backups folder)")),
+                    0 => profiles::set_favorite(&g, &p).map(|_| format!("“{}” is now the favorite", profiles::label(&g, &p))),
+                    1 => {
+                        self.nickname_page(p, false);
+                        return Act::None;
+                    }
+                    2 => profiles::create(&g, &format!("{p} copy"), Some(&p)).map(|n| format!("Duplicated into “{n}”")),
+                    3 => profiles::delete(&g, &p).map(|_| format!("Deleted “{p}” (kept in the backups folder)")),
                     _ => {
                         self.go(Page::Profiles);
                         return Act::None;
@@ -528,6 +664,43 @@ impl SavesView {
                     self.go(Page::Gifts(list, waiting));
                 }
             }
+            Page::CuteCharm(st, groups) => {
+                let restore = st.as_ref().map(|s| s.original.is_some()).unwrap_or(false);
+                let g = self.game.clone().unwrap();
+                if restore && sel == 0 {
+                    let msg = crate::cutecharm::restore(&g).unwrap_or_else(|e| format!("Nothing changed: {e}"));
+                    self.changed = true;
+                    self.go(Page::Msg(msg));
+                } else if let (Ok(_), Some(gr)) = (&st, groups.get(sel - restore as usize)) {
+                    self.go(Page::CuteCharmConfirm(gr.clone()));
+                } else {
+                    self.go(Page::Home);
+                }
+            }
+            Page::CuteCharmConfirm(gr) => {
+                if sel == 0 {
+                    let g = self.game.clone().unwrap();
+                    let msg = crate::cutecharm::apply(&g, &gr).unwrap_or_else(|e| format!("Nothing changed: {e}"));
+                    self.changed = true;
+                    self.go(Page::Msg(msg));
+                } else {
+                    self.cute_charm_page();
+                }
+            }
+            Page::Nickname { profile, text, close } => {
+                self.page = Page::Nickname { profile, text, close };
+                self.sel = sel;
+                match sel {
+                    0 => self.typing = true,
+                    1 => self.finish_nickname(true),
+                    _ => {
+                        if close {
+                            return Act::Close;
+                        }
+                        self.finish_nickname(false);
+                    }
+                }
+            }
             Page::Msg(_) => self.go(Page::Home),
             p => self.page = p,
         }
@@ -557,21 +730,46 @@ impl SavesView {
         gfx.canvas.set_draw_color(th.bg);
         gfx.canvas.clear();
         gfx.grad_v(0.0, 0.0, lw, 420.0, th.accent, 70, 0);
+        crate::deco::ambient(gfx);
         let m = 100.0;
         gfx.text("SAVES", 20.0, true, m, 50.0, with_alpha(WHITE, 170), Align::Left);
         let (h, d) = match &self.page {
             Page::Home => ("Saves".to_string(), "Profiles, export and import. Lantern never overwrites a save when importing.".to_string()),
-            Page::Profiles => (format!("Save profiles · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")), "★ marks the favorite, which the library launches by default.".into()),
-            Page::ProfileActions(p) => (format!("Profile “{p}”"), String::new()),
-            Page::Browse { dir, .. } => ("Import saves from…".into(), dir.display().to_string()),
+            Page::Profiles => (format!("Save Profiles · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")), "★ marks the favorite, which the library launches by default.".into()),
+            Page::ProfileActions(p) => {
+                let g = self.game.as_ref().unwrap();
+                let name = profiles::label(g, p);
+                (format!("Save “{name}”"), if name != *p { format!("Profile file: {p}") } else { String::new() })
+            }
+            Page::Nickname { profile, .. } => (
+                "Name This Save".into(),
+                format!("A nickname for “{profile}” of {}: shown in the library, the game menu and here. Leave it empty to use “{profile}”.", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")),
+            ),
+            Page::Browse { dir, .. } => ("Import Saves From…".into(), dir.display().to_string()),
             Page::Working(l, _) => (l.clone(), String::new()),
             Page::Exporting(_) => ("Exporting…".into(), String::new()),
-            Page::Pick(_) => ("Saves found (newest first)".into(), "Choose one to import as a new profile.".into()),
-            Page::Target(f) => (format!("Import “{}” into…", f.name), "It becomes a new profile; the game's other saves are untouched.".into()),
+            Page::Pick(_) => ("Saves Found".into(), "Newest first. Choose one to import as a new profile.".into()),
+            Page::Target(f) => (format!("Import “{}” Into…", f.name), "It becomes a new profile; the game's other saves are untouched.".into()),
             Page::Msg(t) => ("Saves".into(), t.clone()),
             Page::Gifts(list, _) => (
-                format!("Event gifts · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")),
-                format!("{} Wonder Cards this game can receive (★ unlocks a special event). From PKHeX's event database and your ~/Games/Gifts folder.", list.len()),
+                format!("Event Gifts · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")),
+                format!("{} Wonder Cards this game can receive (★ unlocks a special event). From PKHeX's event database and your {}/Gifts folder.", list.len(), crate::config::games_dir_label()),
+            ),
+            Page::CuteCharm(st, _) => (
+                format!("Cute Charm Shinies · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")),
+                match st {
+                    Ok(_) => "Generation IV's Cute Charm glitch: with a Cute Charm Pokémon first in your party, wild Pokémon get one of 25 fixed personality values. Lantern sets your save's hidden Secret ID so a group of those comes out shiny. Pick the natures you want; your Trainer ID stays the same.".into(),
+                    Err(e) => format!("Can't set this up: {e}."),
+                },
+            ),
+            Page::CuteCharmConfirm(gr) => (
+                format!("{} · {}", gr.lead(), gr.natures_text()),
+                format!(
+                    "Lantern changes your save's Secret ID so {} from a {} Cute Charm lead are shiny when they have these natures: {}. Your own Pokémon move to the new ID so they keep obeying (any whose shininess would change stay as they are). Close the game first if it's running.",
+                    crate::cutecharm::TABLES[gr.table].target,
+                    if crate::cutecharm::TABLES[gr.table].female_lead { "female" } else { "male" },
+                    gr.natures.join(", ")
+                ),
             ),
             Page::GiftConfirm(g) => (
                 g.title.clone(),
@@ -595,7 +793,7 @@ impl SavesView {
         let target = (self.sel as f32 - visible as f32 / 2.0 + 1.0).clamp(0.0, items.len().saturating_sub(visible) as f32);
         self.scroll += (target - self.scroll) * (1.0 - (-dt * 14.0).exp());
         // The gift list leaves room on the right for the highlighted gift's details.
-        let panel_w = if matches!(self.page, Page::Gifts(..)) { 520.0f32.min(lw * 0.36) } else { 0.0 };
+        let panel_w = if matches!(self.page, Page::Gifts(..) | Page::CuteCharm(Ok(_), _)) { 520.0f32.min(lw * 0.36) } else { 0.0 };
         let w = (lw - 2.0 * m - if panel_w > 0.0 { panel_w + 40.0 } else { 0.0 }).min(1300.0);
         gfx.canvas.set_clip_rect(Some(gfx.r(m - 30.0, top - 10.0, w + 60.0, visible as f32 * row_h + 10.0)));
         for (i, (label, detail, enabled)) in items.iter().enumerate() {
@@ -613,7 +811,8 @@ impl SavesView {
                 (_, false) => with_alpha(WHITE, 95),
                 _ => WHITE,
             };
-            let lwid = gfx.text(label, 22.0, on, m, y, c, Align::Left);
+            let shown = if matches!(self.page, Page::Profiles | Page::Nickname { .. }) { label.clone() } else { crate::title_case(label) };
+            let lwid = gfx.text(&shown, 22.0, on, m, y, c, Align::Left);
             if !detail.is_empty() && lwid < w - 300.0 {
                 gfx.text(detail, 17.0, false, m + w - 40.0, y + 5.0, if on { Color::RGBA(12, 14, 20, 160) } else { with_alpha(WHITE, 120) }, Align::Right);
             }
@@ -624,8 +823,91 @@ impl SavesView {
             if let Some(gift) = gift {
                 self.gift_panel(gfx, &gift, m + w + 40.0, top - 6.0, panel_w);
             }
+            self.cute_charm_panel(gfx, m + w + 40.0, top - 6.0, panel_w);
         }
         crate::hints(gfx, &[("A", "Choose"), ("B", "Back")], xbox);
+    }
+
+    /// Beside the Cute Charm groups: the save's IDs and what's shiny now, then the
+    /// highlighted group's natures, who it works on, and whether the lead is right.
+    fn cute_charm_panel(&mut self, gfx: &mut Gfx, x: f32, y: f32, w: f32) {
+        let Page::CuteCharm(Ok(st), groups) = &self.page else { return };
+        let restore = st.original.is_some() as usize;
+        let group = self.sel.checked_sub(restore).and_then(|i| groups.get(i)).cloned();
+        let h = 1080.0 - y - 130.0;
+        crate::rounded_rect(gfx, x, y, w, h, 18.0, settings::theme().panel);
+        let (px, mut yy) = (x + 28.0, y + 24.0);
+        let tw = w - 56.0;
+        let gold = Color::RGBA(250, 190, 40, 255);
+        let label = |gfx: &mut Gfx, t: &str, yy: &mut f32| {
+            gfx.text(t, 14.0, true, px, *yy, with_alpha(WHITE, 110), Align::Left);
+            *yy += 24.0;
+        };
+        let para = |gfx: &mut Gfx, t: &str, c: Color, yy: &mut f32| {
+            for l in crate::wrap(gfx, t, 18.0, tw) {
+                gfx.text(&l, 18.0, false, px, *yy, c, Align::Left);
+                *yy += 25.0;
+            }
+        };
+        label(gfx, "YOUR SAVE", &mut yy);
+        para(gfx, &format!("{}  ·  ID {:05}  ·  Secret ID {:05}", st.trainer, st.tid, st.sid), WHITE, &mut yy);
+        let active = st.active();
+        if active.is_empty() {
+            para(gfx, "Not set up: Cute Charm gives no shinies with these IDs.", with_alpha(WHITE, 150), &mut yy);
+        } else {
+            for a in &active {
+                para(gfx, &format!("Set now: {} · {}", a.lead(), a.natures_text()), gold, &mut yy);
+            }
+        }
+        yy += 14.0;
+        let Some(gr) = group else {
+            if restore == 1 && self.sel == 0 {
+                label(gfx, "UNDO", &mut yy);
+                para(gfx, "Puts back the Secret ID this save had before Lantern changed it, and moves your Pokémon back with it. A backup is made first.", WHITE, &mut yy);
+            }
+            return;
+        };
+        let t = &crate::cutecharm::TABLES[gr.table];
+        // The lead: sprite on the right, the check beside it.
+        let size = 96.0f32;
+        if let Some(l) = &st.lead {
+            let want = crate::sprites::Want { national: Some(l.national), species: l.species.clone(), shiny: false, form: 0 };
+            let title = self.game.as_ref().map(|g| g.title.clone()).unwrap_or_default();
+            if let Some(path) = crate::sprites::find(&self.lib, &title, &want) {
+                let tex = self.sprite_tex.entry((path.clone(), size as u32)).or_insert_with(|| crate::bank_ui::sprite_texture(gfx, &path, size, false));
+                if let Some((tx, w2, h2)) = tex {
+                    crate::bank_ui::draw_sprite_at(gfx, tx, *w2, *h2, x + w - 28.0 - size, yy - 6.0, size, 255);
+                }
+            }
+        }
+        label(gfx, "LEAD", &mut yy);
+        let (ok, msg) = crate::cutecharm::lead_check(st.lead.as_ref(), t.female_lead);
+        let lead_top = yy;
+        for l in crate::wrap(gfx, &msg, 18.0, tw - size - 12.0) {
+            gfx.text(&l, 18.0, false, px, yy, if ok { Color::RGBA(120, 220, 140, 255) } else { WHITE }, Align::Left);
+            yy += 25.0;
+        }
+        yy = yy.max(lead_top + size - 10.0) + 12.0;
+        label(gfx, "WORKS ON", &mut yy);
+        para(gfx, &format!("Wild {} ({:.0}% of them shiny).", t.target, gr.percent()), WHITE, &mut yy);
+        yy += 12.0;
+        label(gfx, "SHINY NATURES", &mut yy);
+        para(gfx, &gr.natures.join(", "), gold, &mut yy);
+        let also: Vec<String> = groups.iter().filter(|o| o.psv == gr.psv && o.table != gr.table).map(|o| format!("{} · {}", o.lead(), crate::cutecharm::TABLES[o.table].target)).collect();
+        if !also.is_empty() {
+            yy += 8.0;
+            para(gfx, &format!("Also shiny with this ID: {}", also.join("; ")), with_alpha(WHITE, 150), &mut yy);
+        }
+        yy += 12.0;
+        if yy < y + h - 150.0 {
+            label(gfx, "GOOD TO KNOW", &mut yy);
+            para(
+                gfx,
+                "Cute Charm: Clefairy, Clefable, Cleffa, Jigglypuff, Wigglytuff, Igglybuff, Skitty, Delcatty, Lopunny. It can be fainted. It works 2 times in 3, never on single-gender or genderless Pokémon (so not legendaries but Heatran).",
+                with_alpha(WHITE, 150),
+                &mut yy,
+            );
+        }
     }
 
     /// The highlighted gift: what it is, and for a Pokémon its sprite (from this game,

@@ -450,7 +450,25 @@ impl BankView {
         out
     }
 
-    /// Opens or closes the filter panel (View / V).
+    pub fn filter_open(&self) -> bool {
+        self.filter_sel.is_some()
+    }
+
+    /// Switches between the list and tiles (View on a controller, V on a keyboard).
+    pub fn toggle_tiles(&mut self) {
+        if self.menu.is_some() || self.confirm.is_some() || self.filter_sel.is_some() {
+            return;
+        }
+        let tiles = self.tiles();
+        self.filter.retain(|w| w != "tiles");
+        if !tiles {
+            self.filter.push("tiles".into());
+        }
+        self.scroll = 0.0;
+        self.save_filter();
+    }
+
+    /// Opens or closes the filter panel (Menu / Start on a controller, S or F1 on a keyboard).
     pub fn toggle_filter(&mut self) {
         if self.menu.is_some() || self.confirm.is_some() {
             return;
@@ -851,7 +869,7 @@ impl BankView {
                 // Action chosen: now which game.
                 let parent = std::mem::replace(&mut m.items, sub);
                 m.parent = Some((parent, m.sel));
-                m.heading = Some(format!("{} — pick the game", e.plan.label.trim_end_matches('…')));
+                m.heading = Some(format!("{} — Pick a Game", e.plan.label.trim_end_matches('…')));
                 m.sel = m.items.iter().position(|x| x.plan.blocked.is_none()).unwrap_or(0);
                 self.menu_scroll = 0.0;
                 return true;
@@ -1064,6 +1082,7 @@ impl BankView {
         gfx.canvas.set_draw_color(th.bg);
         gfx.canvas.clear();
         gfx.grad_v(0.0, 0.0, lw, 420.0, th.accent, 70, 0);
+        crate::deco::ambient(gfx);
         if self.dex.is_some() {
             self.dex_refresh();
         }
@@ -1090,47 +1109,51 @@ impl BankView {
             WHITE,
             Align::Left,
         );
+        // Top right: rescans and the Pokédex.
+        use sdl2::keyboard::Keycode;
+        crate::button_row_right(
+            gfx,
+            &[("X", "Rescan", None), ("Y", "Force rescan", None), ("RB", "Pokédex", Some(Hit::Key(Keycode::D)))],
+            lw - m,
+            58.0,
+            20.0,
+            xbox,
+        );
         if let Some((ri, mi, name)) = &self.renaming {
             let m = &self.reports[*ri].mons[*mi];
             let t = format!("New name for {}: {name}▏", m.nickname.clone().unwrap_or_else(|| m.species.clone()));
             let tw = gfx.text(&t, 20.0, true, 100.0, 140.0, WHITE, Align::Left);
             gfx.field = Some((90.0, 134.0, tw + 20.0, 34.0));
-        } else if self.typing || !self.query.is_empty() {
-            // The search box; a click on it types again.
-            let caret = if self.typing { "▏" } else { "" };
-            let t = format!("Search: {}{caret}", self.query);
-            let w = gfx.text(&t, 20.0, true, m, 140.0, WHITE, Align::Left);
-            gfx.hit(m - 10.0, 134.0, w + 20.0, 34.0, Hit::Key(sdl2::keyboard::Keycode::F));
+        } else {
+            // The search bar (LB / F types in it, a click too).
+            let (sx, sy, sw, sh) = (m - 14.0, 140.0, 420.0, 40.0);
+            crate::rounded_rect(gfx, sx, sy, sw, sh, 20.0, if self.typing { lighten(th.panel, 30) } else { th.panel });
+            let (t, c) = if self.typing || !self.query.is_empty() {
+                (format!("{}{}", self.query, if self.typing { "▏" } else { "" }), WHITE)
+            } else {
+                ("Search Pokémon or nicknames".to_string(), rgba(255, 255, 255, 120))
+            };
+            gfx.canvas.set_clip_rect(Some(gfx.r(sx + 14.0, sy, sw - 80.0, sh)));
+            gfx.text(&t, 19.0, false, sx + 18.0, sy + 9.0, c, Align::Left);
+            gfx.canvas.set_clip_rect(None);
+            let (lbl, w) = if self.typing { ("Enter", crate::button_chip_width(gfx, "Enter", "", 15.0, xbox)) } else { ("LB", crate::button_chip_width(gfx, "LB", "", 15.0, xbox)) };
+            crate::button_chip(gfx, lbl, "", sx + sw - w - 10.0, sy + 8.0, 15.0, xbox, Some(Hit::Key(Keycode::F)));
+            gfx.hit(sx, sy, sw, sh, Hit::Key(Keycode::F));
             if self.typing {
-                gfx.field = Some((m - 10.0, 134.0, w + 20.0, 34.0));
+                gfx.field = Some((sx, sy, sw, sh));
             }
+            // Filter, with what's ticked, then list / tiles.
+            let mut x = sx + sw + 24.0;
+            x += crate::button_chip(gfx, "Start", "Filter", x, sy + 6.0, 19.0, xbox, None) + 12.0;
             if self.filters_on() > 0 {
                 let mut f = self.filter_text();
-                if f.chars().count() > 60 {
+                if f.chars().count() > 48 {
                     f = format!("{} filters on", self.filters_on());
                 }
-                let fw = gfx.text(&format!("·  Filter: {f}"), 20.0, true, m + w + 16.0, 140.0, crate::settings::with_alpha(th.accent, 255), Align::Left);
-                gfx.hit(m + w + 6.0, 134.0, fw + 20.0, 34.0, Hit::Key(sdl2::keyboard::Keycode::V));
+                x += gfx.text(&f, 19.0, true, x, sy + 8.0, crate::settings::with_alpha(th.accent, 255), Align::Left) + 12.0;
             }
-        } else if self.filtering() {
-            // The filter in use; a click opens the panel.
-            let mut f = self.filter_text();
-            if f.chars().count() > 80 {
-                f = format!("{} filters on", self.filters_on());
-            }
-            let t = format!("Filter: {f}  ·  View to change");
-            let w = gfx.text(&t, 20.0, true, m, 140.0, crate::settings::with_alpha(th.accent, 255), Align::Left);
-            gfx.hit(m - 10.0, 134.0, w + 20.0, 34.0, Hit::Key(sdl2::keyboard::Keycode::V));
-        } else {
-            gfx.text(
-                "Pick a Pokémon and press A to copy or move it. Every save is backed up before it's read or written.",
-                20.0,
-                false,
-                m,
-                140.0,
-                rgba(255, 255, 255, 150),
-                Align::Left,
-            );
+            x += 20.0;
+            crate::button_chip(gfx, "View", if self.tiles() { "List" } else { "Tiles" }, x, sy + 6.0, 19.0, xbox, None);
         }
 
         // Game list.
@@ -1293,6 +1316,9 @@ impl BankView {
                 if let Some(item) = &mon.item {
                     draw_item(gfx, &mut self.item_tex, item, x + w - 26.0, y + h - 26.0, 22.0);
                 }
+                if sel {
+                    crate::deco::selection(gfx, x, y, w, h, 14.0);
+                }
             }
             gfx.canvas.set_clip_rect(None);
             if lines > visible {
@@ -1343,6 +1369,9 @@ impl BankView {
                     draw_item(gfx, &mut self.item_tex, item, lx + list_w - 150.0 - ww - 40.0, y - 2.0, 32.0);
                 }
                 gfx.text(&format!("Lv {}", mon.level), 21.0, true, lx + list_w - 40.0, y + 2.0, c, Align::Right);
+                if sel {
+                    crate::deco::selection(gfx, lx - 18.0, y - 7.0, list_w, 46.0, 23.0);
+                }
             }
             gfx.canvas.set_clip_rect(None);
             if rows.len() > visible {
@@ -1374,18 +1403,18 @@ impl BankView {
                 Some(FLine::Clear) => "Clear",
                 _ => "Tick / untick",
             };
-            crate::hints(gfx, &[("A", a), ("View", "Done"), ("B", "Done")], xbox);
+            crate::hints(gfx, &[("A", a), ("B", "Done")], xbox);
         } else if self.confirm.is_some() {
             crate::hints(gfx, &[("A", "Confirm"), ("B", "Cancel")], xbox);
         } else if self.menu.is_some() {
             crate::hints(gfx, &[("A", "Choose"), ("B", "Close")], xbox);
         } else if self.right {
-            crate::hints(gfx, &[("A", "Actions"), ("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("LB", "Search"), ("RB", "Pokédex"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("A", "Actions"), ("B", "Back")], xbox);
         } else if let Some(o) = self.head {
             let what = if self.closed.contains(&o) { "Open" } else { "Close" };
-            crate::hints(gfx, &[("A", what), ("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("LB", "Search"), ("RB", "Pokédex"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("A", what), ("B", "Back")], xbox);
         } else {
-            crate::hints(gfx, &[("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("LB", "Search"), ("RB", "Pokédex"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("B", "Back")], xbox);
         }
     }
 
@@ -1534,7 +1563,7 @@ impl BankView {
                 (_, true) => rgba(255, 255, 255, 95),
                 (false, false) => WHITE,
             };
-            gfx.text(&p.label, 22.0, on, x + 40.0, yy, c, Align::Left);
+            gfx.text(&crate::title_case(&p.label), 22.0, on, x + 40.0, yy, c, Align::Left);
             let tag = &items[i].tag;
             if p.blocked.is_some() && items[i].sub.is_none() {
                 gfx.text("not possible", 16.0, false, x + w - 44.0, yy + 4.0, rgba(255, 255, 255, 90), Align::Right);

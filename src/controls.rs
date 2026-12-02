@@ -13,6 +13,7 @@
 use crate::config::{config_dir, write_atomic};
 use sdl2::controller::{Axis, Button, GameController};
 use sdl2::keyboard::{KeyboardState, Scancode};
+use sdl2::pixels::Color;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -136,6 +137,35 @@ impl PadB {
         }
     }
 
+    /// The colours a face button is printed in on this family's pads: (fill, letter).
+    /// None for buttons that aren't face buttons.
+    pub fn colors(self, fam: Family) -> Option<(Color, Color)> {
+        use Family::*;
+        let rgb = |r, g, b| Color::RGBA(r, g, b, 255);
+        let (white, ink) = (rgb(255, 255, 255), rgb(12, 14, 20));
+        let ps_chip = rgb(62, 66, 78);
+        Some(match (self, fam) {
+            // Xbox: green A, red B, blue X, yellow Y.
+            (PadB::South, Xbox) => (rgb(84, 178, 52), white),
+            (PadB::East, Xbox) => (rgb(226, 52, 52), white),
+            (PadB::West, Xbox) => (rgb(32, 120, 222), white),
+            (PadB::North, Xbox) => (rgb(255, 190, 20), ink),
+            // PlayStation: dark buttons with coloured symbols.
+            (PadB::South, PlayStation) => (ps_chip, rgb(124, 178, 232)),
+            (PadB::East, PlayStation) => (ps_chip, rgb(255, 102, 102)),
+            (PadB::West, PlayStation) => (ps_chip, rgb(226, 156, 214)),
+            (PadB::North, PlayStation) => (ps_chip, rgb(64, 214, 176)),
+            // Nintendo's colours: red A, yellow B, blue X, green Y.
+            (PadB::East, Nintendo) => (rgb(222, 58, 46), white),
+            (PadB::South, Nintendo) => (rgb(246, 196, 40), ink),
+            (PadB::North, Nintendo) => (rgb(40, 104, 214), white),
+            (PadB::West, Nintendo) => (rgb(46, 160, 84), white),
+            // Steam Deck: plain dark buttons, white letters.
+            (PadB::South | PadB::East | PadB::West | PadB::North, SteamDeck) => (rgb(84, 88, 100), white),
+            _ => return None,
+        })
+    }
+
     /// The name printed on this button for a controller family.
     pub fn label(self, fam: Family) -> &'static str {
         use Family::*;
@@ -160,6 +190,10 @@ impl PadB {
             (PadB::RB, PlayStation) => "R1",
             (PadB::LT, PlayStation) => "L2",
             (PadB::RT, PlayStation) => "R2",
+            (PadB::LB, SteamDeck) => "L1",
+            (PadB::RB, SteamDeck) => "R1",
+            (PadB::LT, SteamDeck) => "L2",
+            (PadB::RT, SteamDeck) => "R2",
             (PadB::LB, _) => "LB",
             (PadB::RB, _) => "RB",
             (PadB::LT, _) => "LT",
@@ -172,6 +206,7 @@ impl PadB {
             (PadB::Back, PlayStation) => "Share",
             (PadB::Start, PlayStation) => "Options",
             (PadB::Guide, PlayStation) => "PS",
+            (PadB::Guide, SteamDeck) => "STEAM",
             (PadB::Back, _) => "View",
             (PadB::Start, _) => "Menu",
             (PadB::Guide, _) => "Guide",
@@ -241,6 +276,8 @@ pub enum Family {
     Xbox,
     PlayStation,
     Nintendo,
+    /// Steam Deck: Xbox-style letters, L1 / R1 bumpers, plain grey buttons.
+    SteamDeck,
 }
 
 impl Family {
@@ -249,6 +286,7 @@ impl Family {
             Family::Xbox => "Xbox-style",
             Family::PlayStation => "PlayStation",
             Family::Nintendo => "Nintendo",
+            Family::SteamDeck => "Steam Deck",
         }
     }
 }
@@ -259,6 +297,10 @@ pub fn family(p: &GameController) -> Family {
         let raw = sdl2::sys::SDL_GameControllerFromInstanceID(p.instance_id() as i32);
         if raw.is_null() { 0 } else { sdl2::sys::SDL_GameControllerGetType(raw) as i32 }
     };
+    // Under Steam the Deck's pad shows up as a virtual Xbox pad; SteamOS sets SteamDeck=1.
+    if std::env::var("SteamDeck").map(|v| v == "1").unwrap_or(false) || p.name().to_lowercase().contains("steam deck") {
+        return Family::SteamDeck;
+    }
     match t {
         3 | 4 | 7 => Family::PlayStation,
         5 | 11 | 12 | 13 => Family::Nintendo,
@@ -284,7 +326,7 @@ pub fn by_letter(setting: &str, fam: Family) -> bool {
         "xbox" => true,
         // Auto: letters on Xbox-style pads (that's how most people read "press A");
         // Nintendo pads have the console's own layout; PlayStation has no letters.
-        _ => fam == Family::Xbox,
+        _ => matches!(fam, Family::Xbox | Family::SteamDeck),
     }
 }
 
@@ -771,22 +813,35 @@ static PAD_NAME: std::sync::RwLock<String> = std::sync::RwLock::new(String::new(
 /// Remembers the most recently connected controller (labels and defaults follow it).
 pub fn note_pad(p: &GameController) {
     let f = family(p);
-    FAMILY.store(match f { Family::Xbox => 0, Family::PlayStation => 1, Family::Nintendo => 2 }, std::sync::atomic::Ordering::Relaxed);
+    FAMILY.store(match f { Family::Xbox => 0, Family::PlayStation => 1, Family::Nintendo => 2, Family::SteamDeck => 3 }, std::sync::atomic::Ordering::Relaxed);
     if let Ok(mut n) = PAD_NAME.write() {
         *n = p.name();
     }
 }
 
 pub fn pad_family() -> Family {
+    // Test hook: LANTERN_TEST_PAD=xbox|ps|nintendo|deck draws hints for that pad.
+    if let Ok(t) = std::env::var("LANTERN_TEST_PAD") {
+        return match t.as_str() {
+            "ps" => Family::PlayStation,
+            "nintendo" => Family::Nintendo,
+            "deck" => Family::SteamDeck,
+            _ => Family::Xbox,
+        };
+    }
     match FAMILY.load(std::sync::atomic::Ordering::Relaxed) {
         1 => Family::PlayStation,
         2 => Family::Nintendo,
+        3 => Family::SteamDeck,
         _ => Family::Xbox,
     }
 }
 
 /// Name of the connected controller, if any.
 pub fn pad_name() -> Option<String> {
+    if let Ok(t) = std::env::var("LANTERN_TEST_PAD") {
+        return Some(t);
+    }
     PAD_NAME.read().ok().map(|n| n.clone()).filter(|n| !n.is_empty())
 }
 

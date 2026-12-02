@@ -58,7 +58,7 @@ pub struct Library {
 }
 
 fn default_art_dir() -> String {
-    "~/Games/Game Art".into()
+    crate::addgame::tilde(&games_dir().join("Game Art"))
 }
 
 fn default_ds_screens() -> String {
@@ -394,9 +394,27 @@ pub fn remove_game(title: &str) -> Result<(), String> {
     Err(format!("{title} isn't in library.toml"))
 }
 
-/// The user's own console files, kept together for any emulator: ~/Games/System Files
+/// Lantern's own folder for your games and everything that goes with them:
+/// ~/Games/Lantern, holding ROMs, Fan Games, Patches, Gifts, Game Art, System Files,
+/// Imports and Incoming. Nothing of Lantern's is kept loose in ~/Games.
+/// Installs from before it existed keep the old ~/Games layout until the player agrees
+/// to the move (lanternfolder.rs).
+pub fn games_dir() -> PathBuf {
+    if crate::lanternfolder::uses_lantern_dir() {
+        crate::lanternfolder::new_dir()
+    } else {
+        crate::lanternfolder::old_dir()
+    }
+}
+
+/// games_dir() as shown to the player: "~/Games/Lantern" (or "~/Games" on the old layout).
+pub fn games_dir_label() -> String {
+    crate::addgame::tilde(&games_dir())
+}
+
+/// The user's own console files, kept together for any emulator: ~/Games/Lantern/System Files
 /// (3DS/aes_keys.txt, 3DS/seeddb.bin, DS/bios7.bin, DS/bios9.bin). Lantern looks here
 /// after its own config folder.
 pub fn system_files_dir() -> PathBuf {
-    home().join("Games/System Files")
+    games_dir().join("System Files")
 }

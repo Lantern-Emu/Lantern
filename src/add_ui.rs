@@ -188,8 +188,10 @@ fn places() -> Vec<(String, PathBuf)> {
         ("Desktop".into(), h.join("Desktop")),
         ("Documents".into(), h.join("Documents")),
         ("Games".into(), h.join("Games")),
-        ("ROMs".into(), h.join("Games/ROMs")),
-        ("Patches".into(), h.join("Games/Patches")),
+        ("Lantern".into(), crate::config::games_dir()),
+        ("ROMs".into(), crate::config::games_dir().join("ROMs")),
+        ("Fan Games".into(), crate::config::games_dir().join("Fan Games")),
+        ("Patches".into(), crate::config::games_dir().join("Patches")),
         ("Pictures".into(), h.join("Pictures")),
     ];
     v.retain(|(_, p)| p.is_dir());
@@ -872,7 +874,7 @@ impl AddView {
             let (opts, cur) = if name == "Shelf" {
                 (vec!["Official Games".to_string(), "ROM Hacks".into(), "Fan Games".into()], ["official", "hack", "fan"].iter().position(|k| *k == det.kind).unwrap_or(2))
             } else {
-                (vec!["Copy it (the original stays where it is)".to_string(), "Move it into ~/Games".into()], (!copy) as usize)
+                (vec!["Copy it (the original stays where it is)".to_string(), format!("Move it into {}", crate::config::games_dir_label())], (!copy) as usize)
             };
             self.popup = Some(Popup::new(self.sel, opts, cur));
             return Act::None;
@@ -1315,6 +1317,7 @@ impl AddView {
             self.draw_glass(gfx);
         }
         gfx.grad_v(0.0, 0.0, lw, 420.0, th.accent, 70, 0);
+        crate::deco::ambient(gfx);
         if matches!(self.page, Page::Browse { .. }) {
             self.draw_explorer(gfx, dt, xbox);
             return;
@@ -1322,24 +1325,24 @@ impl AddView {
         let m = 100.0;
         gfx.text(if self.from_settings { "SETTINGS" } else if matches!(self.page, Page::Rename { .. }) { "LIBRARY" } else { "ADD GAME" }, 20.0, true, m, 50.0, rgba(255, 255, 255, 170), Align::Left);
         let (heading, desc): (String, String) = match &self.page {
-            Page::Home => ("What would you like to do?".into(), "Everything here works offline.".into()),
+            Page::Home => ("What Would You Like to Do?".into(), "Everything here works offline.".into()),
             Page::Browse { .. } => (String::new(), String::new()),
             Page::Working { label, .. } => (label.clone(), String::new()),
             Page::Confirm { det, .. } => (det.title.clone(), det.summary.clone()),
             Page::PatchPick { patches } => (
-                "Which patch?".into(),
-                format!("The download has {} patches (kept in ~/Games/Patches). Pick the one to use; hacks often come as a full and a clean version, or one per game.", patches.len()),
+                "Which Patch?".into(),
+                format!("The download has {} patches (kept in {}/Patches). Pick the one to use; hacks often come as a full and a clean version, or one per game.", patches.len(), crate::config::games_dir_label()),
             ),
             Page::PatchTarget { patch } => (
-                "Add this patch to…".into(),
+                "Where Should This Patch Go?".into(),
                 format!("Patch: {}", patch.file_name().unwrap_or_default().to_string_lossy()),
             ),
             Page::PatchGames { patch, .. } => (
-                "Which existing title?".into(),
+                "Which Game Is It For?".into(),
                 format!("Games checked against {} — the ones it was made for are listed first.", patch.file_name().unwrap_or_default().to_string_lossy()),
             ),
             Page::PatchHow { patch, base, fits, .. } => (
-                "Create a new title, or override?".into(),
+                "New Title or Override?".into(),
                 format!(
                     "{} onto {}.{}",
                     patch.file_name().unwrap_or_default().to_string_lossy(),
@@ -1354,17 +1357,17 @@ impl AddView {
             Page::Rename { old, .. } => (format!("Rename {old}"), "Saves, save profiles, play time, controls and artwork stay with it.".into()),
             Page::ArtAsk { title } => (format!("Artwork for {title}"), "Where should Lantern look for pictures?".into()),
             Page::OnlineAsk { title } => (
-                "You're online. Download artwork?".into(),
+                "Download Artwork?".into(),
                 format!("Lantern will download images for {title} from libretro-thumbnails (box art), and from SteamGridDB and TheGamesDB if you added their keys in Settings."),
             ),
             Page::ArtPick { title, .. } => (format!("Artwork for {title}"), "Pick where each image goes with its Cover / Background / Logo buttons (click them, or ◀ ▶ and A). The previews update as you choose.".into()),
             Page::Msg { text, then_art } => (
                 if then_art.is_some() && text.contains(" is ready.") {
-                    "All set".into()
+                    "All Set".into()
                 } else if text.starts_with('✓') || text.starts_with('✗') {
                     "Results".into()
                 } else {
-                    "Heads up".into()
+                    "Heads Up".into()
                 },
                 text.clone(),
             ),
@@ -1388,7 +1391,8 @@ impl AddView {
             dy += 70.0;
         }
         if self.typing {
-            gfx.text("Type a new title, Enter to finish", 17.0, true, m, dy + 4.0, rgba(255, 210, 120, 255), Align::Left);
+            let tw = gfx.text("Type a new title", 17.0, true, m, dy + 4.0, rgba(255, 210, 120, 255), Align::Left);
+            crate::button_chip(gfx, "Start", "Done", m + tw + 16.0, dy, 16.0, xbox, Some(Hit::Key(Keycode::Return)));
             dy += 30.0;
         }
         if let Page::Working { since, .. } = &self.page {
@@ -1566,9 +1570,9 @@ impl AddView {
         }
         let back = if matches!(self.page, Page::Home) { "Close" } else { "Back" };
         match &self.page {
-            _ if self.typing => crate::hints(gfx, &[("A", "Type"), ("B", "Delete"), ("Start", "Done")], xbox),
+            _ if self.typing => crate::hints(gfx, &[("A", "Type"), ("B", "Delete")], xbox),
             _ if self.popup.is_some() => crate::hints(gfx, &[("A", "Choose"), ("B", "Close")], xbox),
-            Page::ArtPick { cands, .. } if self.sel < cands.len() => crate::hints(gfx, &[("◀▶", "Cover / Background / Logo"), ("A", "Use here"), ("B", back)], xbox),
+            Page::ArtPick { cands, .. } if self.sel < cands.len() => crate::hints(gfx, &[("A", "Use here"), ("B", back)], xbox),
             _ => crate::hints(gfx, &[("A", "Choose"), ("B", back)], xbox),
         }
     }
@@ -1598,11 +1602,18 @@ impl AddView {
         gfx.text(if self.from_settings { "SETTINGS" } else { "ADD GAME" }, 20.0, true, 60.0, 40.0, rgba(255, 255, 255, 170), Align::Left);
         gfx.text(heading, 36.0, true, 60.0, 70.0, WHITE, Align::Left);
         gfx.text(sub, 19.0, false, 60.0, 122.0, rgba(255, 255, 255, 160), Align::Left);
+        crate::button_row_right(gfx, &[("Esc", "Leave", None)], lw - 60.0, 40.0, 20.0, xbox);
 
         // Sidebar.
         let (sx, sw, top) = (40.0, 280.0, 180.0);
         crate::rounded_rect(gfx, sx, top - 10.0, sw, 1080.0 - top - 130.0, 18.0, th.panel);
         gfx.text("PLACES", 15.0, true, sx + 22.0, top + 6.0, with_alpha(th.accent, 255), Align::Left);
+        if self.popup.is_none() {
+            // Hop between the places and the files.
+            let (b, l, k) = if self.side.is_some() { ("▶", "Files", Keycode::Right) } else { ("◀", "Places", Keycode::Left) };
+            let bw = crate::button_chip_width(gfx, b, l, 14.0, xbox);
+            crate::button_chip(gfx, b, l, sx + sw - 18.0 - bw, top + 2.0, 14.0, xbox, Some(Hit::Key(k)));
+        }
         let pl = places();
         let here = pl.iter().enumerate().filter(|(_, (_, p))| dir.starts_with(p)).max_by_key(|(_, (_, p))| p.components().count()).map(|(i, _)| i);
         for (i, (name, _)) in pl.iter().enumerate() {
@@ -1677,6 +1688,10 @@ impl AddView {
         let (kind_x, size_x, date_x) = (x0 + w - 640.0, x0 + w - 300.0, x0 + w - 16.0);
         let hc = with_alpha(WHITE, 130);
         gfx.text("Name", 16.0, true, x0 + 56.0, hy, hc, Align::Left);
+        if self.want == Want::Games && self.side.is_none() && self.popup.is_none() {
+            // X ticks the row, above the tick boxes.
+            crate::button_chip(gfx, "X", "", x0 + 12.0, hy - 3.0, 14.0, xbox, None);
+        }
         gfx.text("Kind", 16.0, true, kind_x, hy, hc, Align::Left);
         gfx.text("Size", 16.0, true, size_x, hy, hc, Align::Right);
         gfx.text("Modified", 16.0, true, date_x, hy, hc, Align::Right);
@@ -1759,12 +1774,8 @@ impl AddView {
         }
         if self.popup.is_some() {
             crate::hints(gfx, &[("A", "Choose"), ("B", "Close")], xbox);
-        } else if self.side.is_some() {
-            crate::hints(gfx, &[("A", "Open"), ("▶", "Files"), ("B", "Up a folder"), ("Esc", "Leave")], xbox);
-        } else if self.want == Want::Games {
-            crate::hints(gfx, &[("X", "Tick"), ("A", "Open"), ("◀", "Places"), ("B", "Up a folder"), ("Esc", "Leave")], xbox);
         } else {
-            crate::hints(gfx, &[("A", "Open"), ("◀", "Places"), ("B", "Up a folder"), ("Esc", "Leave")], xbox);
+            crate::hints(gfx, &[("A", "Open"), ("B", "Up a folder")], xbox);
         }
     }
 }

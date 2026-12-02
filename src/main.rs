@@ -1,6 +1,11 @@
 mod add_ui;
 mod addgame;
 mod art;
+mod balls;
+mod battle;
+mod deco;
+mod discord;
+mod icons;
 mod sprites;
 mod auto;
 mod bank;
@@ -16,12 +21,16 @@ mod dexdata;
 mod dex_ui;
 mod ctr3ds;
 mod gfx;
+mod cutecharm;
 mod gifts;
+mod hunt;
 mod ndscrypt;
+mod nuzlocke;
 mod patch;
 mod patchset;
 mod pchook;
 mod vcdiff;
+mod probe;
 mod profiles;
 mod retro;
 mod romguide;
@@ -30,6 +39,7 @@ mod saves_ui;
 mod settings;
 mod settings_ui;
 mod firstrun;
+mod lanternfolder;
 mod sysfiles;
 mod update;
 
@@ -216,6 +226,8 @@ fn nav_from_event(ev: &Event, pads: &mut Pads, xbox: bool) -> Option<Nav> {
 
 struct Art {
     card: Option<gfx::Tex>,
+    /// The card is a default Poké Ball cover; the title goes on it in this colour.
+    ball_ink: Option<Color>,
     backdrop: Option<gfx::Tex>,
     hero: Option<gfx::Tex>,
     logo: Option<gfx::Tex>,
@@ -250,7 +262,21 @@ fn load_art(gfx: &Gfx, g: &Game) -> Art {
         gfx::round_corners(&mut img, 26.0);
         img
     });
-    let back_src = hero.as_ref().or(cover.as_ref());
+    // No cover: a Poké Ball styled after the title's colour.
+    let ball = cover.is_none().then(|| balls::pick(&g.title));
+    let card = card.or_else(|| {
+        ball.map(|b| {
+            let mut img = balls::cover(b, 480, 720);
+            gfx::round_corners(&mut img, 26.0);
+            img
+        })
+    });
+    let ball_ink = ball.map(|b| {
+        let c = balls::title_ink(b);
+        rgba(c[0], c[1], c[2], 255)
+    });
+    let ball_img = (hero.is_none() && cover.is_none()).then(|| ball.map(|b| balls::cover(b, 480, 720))).flatten();
+    let back_src = hero.as_ref().or(cover.as_ref()).or(ball_img.as_ref());
     let backdrop = back_src.map(gfx::backdrop);
     let hero = hero.map(|h| {
         // Wide art across the top, fading out toward its bottom edge.
@@ -266,7 +292,7 @@ fn load_art(gfx: &Gfx, g: &Game) -> Art {
         img
     });
     let tex = |i: Option<image::RgbaImage>| i.and_then(|i| gfx::texture_from_rgba(&gfx.tc, &i));
-    Art { card: tex(card), backdrop: tex(backdrop), hero: tex(hero), logo: tex(logo) }
+    Art { card: tex(card), ball_ink, backdrop: tex(backdrop), hero: tex(hero), logo: tex(logo) }
 }
 
 // ---- playing a libretro game ----------------------------------------------
@@ -367,6 +393,8 @@ struct Session {
     era: &'static str,
     /// Save profile in use.
     profile: String,
+    /// Its nickname, else its name (the pause menu shows it).
+    profile_label: String,
     sram_path: PathBuf,
     sram_last: Vec<u8>,
     /// Where the save came from, when it was brought over from another emulator.
@@ -387,6 +415,32 @@ struct Session {
     browse: Option<(usize, usize)>,
     /// The location picked in the guide, for games Lantern can't follow live.
     pinned: Option<usize>,
+    /// Battle reading (battle.rs) and the battle going on, if any.
+    battle_reader: battle::Reader,
+    battle: Option<battle::Battle>,
+    battle_check: Instant,
+    /// The Nuzlocke run for this game and save profile (nuzlocke.rs).
+    nuz: Option<nuzlocke::Tracker>,
+    /// Its key: the save file's name.
+    nuz_key: String,
+    /// Pause → Nuzlocke → Show the run is open: its scroll.
+    nuz_view: Option<usize>,
+    /// The Discord status (discord.rs), when switched on in Settings.
+    presence: Option<discord::Presence>,
+    presence_check: Instant,
+    /// The game's name and when it started, for the Discord status.
+    presence_game: String,
+    presence_started: u64,
+    /// Shiny-hunt grid: copies of this game running beside it (see hunt.rs).
+    hunt: Option<hunt::Hunt>,
+    /// How to start those copies; None for cores that can't have any (3DS).
+    hunt_src: Option<hunt::Source>,
+    /// The copies' textures and their sizes.
+    hunt_tex: Vec<(Option<gfx::Tex>, (u32, u32, bool))>,
+    /// DS: show only the top screen of each game in the grid.
+    hunt_top_only: bool,
+    /// A message for the caller to show (from pause-menu choices).
+    note: Option<String>,
 }
 
 
@@ -434,6 +488,7 @@ impl Session {
         };
         let stem = rom.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let sram_path = profiles::sram_path(game, profile);
+        let nuz_key = sram_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let mut sram_last = Vec::new();
         let mut imported_from = None;
         if let Some(sram) = core.sram() {
@@ -461,7 +516,18 @@ impl Session {
         )?;
         audio.resume();
         eprintln!("lantern: {} running {} at {:.2} fps, {} Hz", core.name, game.title, core.av.timing.fps, rate);
+        let hunt_src = core.hw.is_none().then(|| hunt::Source {
+            core_path: core_path.clone(),
+            rom: rom.clone(),
+            sys_dir: sys_dir.clone(),
+            overrides: lib.core_options.clone(),
+        });
         Ok(Session {
+            hunt: None,
+            hunt_src,
+            hunt_tex: Vec::new(),
+            hunt_top_only: game.system == "nds",
+            note: None,
             imported_from,
             core,
             gl,
@@ -485,8 +551,29 @@ impl Session {
             sram_check: Instant::now(),
             state_path: profiles::state_path(game, profile),
             profile: profile.to_string(),
+            profile_label: profiles::label(game, profile),
             started: Instant::now(),
             guide: routes::Tracker::new(game),
+            battle_reader: battle::Reader::new(game, routes::version_for(game)),
+            battle: None,
+            battle_check: Instant::now(),
+            nuz: nuzlocke::Tracker::load(&nuz_key),
+            presence: {
+                let level = settings::get().discord_presence;
+                match (level.as_str(), discord::app_id()) {
+                    ("off", _) => None,
+                    (_, Some(id)) => Some(discord::Presence::start(id)),
+                    (_, None) => {
+                        eprintln!("lantern: Discord status is on but no Discord app ID is set (Settings → Discord app ID)");
+                        None
+                    }
+                }
+            },
+            presence_check: Instant::now() - Duration::from_secs(10),
+            presence_game: game.title.clone(),
+            presence_started: discord::now_unix(),
+            nuz_key,
+            nuz_view: None,
             hud: settings::get().route_hud,
             browse: None,
             pinned: None,
@@ -530,10 +617,66 @@ impl Session {
 
     fn load_state(&mut self) -> String {
         match std::fs::read(&self.state_path) {
-            Ok(d) if self.core.load_state(&d) => "State loaded".into(),
+            Ok(d) if self.core.load_state(&d) => {
+                if let Some(h) = &mut self.hunt {
+                    h.load_state(&d);
+                }
+                "State loaded".into()
+            }
             Ok(_) => "State could not be loaded".into(),
             Err(_) => "No saved state yet".into(),
         }
+    }
+
+    /// Soft reset: the game and every shiny-hunt copy.
+    fn reset(&mut self) {
+        self.core.reset();
+        if let Some(h) = &mut self.hunt {
+            h.reset();
+        }
+    }
+
+    /// Starts the shiny-hunt grid with `total` games on screen (this one included).
+    fn start_hunt(&mut self, total: usize) -> Result<(), String> {
+        let src = self.hunt_src.clone().ok_or("Shiny hunt copies aren't available for this system")?;
+        self.hunt = None;
+        let state = self.core.save_state().ok_or("This core cannot save states, which copies need")?;
+        let sram = self.core.sram().map(|s| s.to_vec());
+        let h = hunt::Hunt::start(&src, total.saturating_sub(1), state, sram)?;
+        self.hunt_tex = (1..h.size()).map(|_| (None, (0, 0, false))).collect();
+        self.hunt = Some(h);
+        Ok(())
+    }
+
+    /// Ends the hunt, carrying copy `keep` (1 = this game, 2.. = the copies) over.
+    fn stop_hunt(&mut self, keep: usize) -> String {
+        let Some(mut h) = self.hunt.take() else { return String::new() };
+        let msg = if keep >= 2 {
+            match h.snapshot(keep - 2) {
+                Some((state, sram)) => {
+                    if let (Some(dst), Some(src)) = (self.core.sram(), sram) {
+                        let n = src.len().min(dst.len());
+                        dst[..n].copy_from_slice(&src[..n]);
+                    }
+                    if self.core.load_state(&state) {
+                        format!("Kept game {keep}")
+                    } else {
+                        format!("Game {keep} could not be carried over")
+                    }
+                }
+                None => format!("Game {keep} could not be carried over"),
+            }
+        } else {
+            "Shiny hunt stopped".into()
+        };
+        drop(h);
+        for (t, _) in self.hunt_tex.drain(..) {
+            if let Some(t) = t {
+                drop(t);
+            }
+        }
+        self.mapper.resync();
+        msg
     }
 
     /// Reads the keyboard and controllers for the game. Returns the Lantern hotkeys
@@ -611,6 +754,7 @@ impl Session {
             }
             _ => None,
         };
+        let input = retro::with_host(|h| hunt::Input { buttons: h.buttons, analog: h.analog, pointer: h.pointer }).unwrap_or_default();
         let mut n = 0;
         loop {
             match (speed, paced) {
@@ -632,6 +776,9 @@ impl Session {
             }
             self.core.run();
             n += 1;
+            if let Some(h) = &mut self.hunt {
+                h.push(input);
+            }
             let samples = retro::with_host(|h| std::mem::take(&mut h.audio)).unwrap_or_default();
             if speed.is_none() || self.audio.size() < target / 2 {
                 if speed.is_none() {
@@ -648,11 +795,33 @@ impl Session {
         if speed.is_some() {
             self.audio.clear(); // muted while fast-forwarding
         }
+        if let Some(h) = &mut self.hunt {
+            h.run(n as usize);
+        }
         self.flush_sram(false);
         n
     }
 
     fn upload(&mut self, gfx: &mut Gfx) {
+        if let Some(h) = &mut self.hunt {
+            for (i, (tex, tsize)) in self.hunt_tex.iter_mut().enumerate() {
+                let (Some(f), true) = h.frame(i) else { continue };
+                let size = (f.w, f.h, f.is32);
+                if tex.is_none() || *tsize != size {
+                    if let Some(t) = tex.take() {
+                        drop(t);
+                    }
+                    sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "0");
+                    let fmt = if f.is32 { PixelFormatEnum::ARGB8888 } else { PixelFormatEnum::RGB565 };
+                    *tex = gfx.tc.create_texture_streaming(fmt, f.w, f.h).ok().map(gfx::Tex::new);
+                    sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "1");
+                    *tsize = size;
+                }
+                if let Some(t) = tex {
+                    let _ = t.update(None, &f.data, f.w as usize * if f.is32 { 4 } else { 2 });
+                }
+            }
+        }
         retro::with_host(|h| {
             if !h.frame_dirty || h.frame_w == 0 {
                 return;
@@ -699,9 +868,11 @@ impl Session {
         let (fw, fh, _) = self.tex_size;
         self.views.clear();
         // The route guide takes a column on the right; the game fits in the rest.
-        let hud_on = self.hud && self.menu.is_none() && self.guide.has_panel();
+        let hud_on = self.hud && self.menu.is_none() && self.guide.has_panel() && self.hunt.is_none();
         let panel_px = if hud_on { (HUD_W * oh as f32 / 1080.0).round() as u32 } else { 0 };
-        if fw > 0 {
+        if self.hunt.is_some() {
+            self.draw_hunt(gfx, ow, oh);
+        } else if fw > 0 {
             use sdl2::rect::Rect;
             let (owf, ohf) = ((ow - panel_px.min(ow / 2)) as f32, oh as f32);
             // DS with the core's stacked layout: both screens sit in a column in the
@@ -754,6 +925,13 @@ impl Session {
             let lw = gfx.lw();
             self.draw_guide(gfx, lw - HUD_W, HUD_W, false);
         }
+        if self.nuz_view.is_some() {
+            let lw = gfx.lw();
+            gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 200));
+            let w = 1100.0f32.min(lw - 120.0);
+            self.draw_nuz_view(gfx, (lw - w) / 2.0, w);
+            return;
+        }
         if self.browse.is_some() {
             let lw = gfx.lw();
             gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 200));
@@ -763,12 +941,20 @@ impl Session {
         }
         if let Some(sel) = self.menu {
             let lw = gfx.lw();
-            gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 190));
-            gfx.grad_h(0.0, 0.0, 900.0, 1080.0, rgba(5, 6, 10, 255), 240, 0);
-            gfx.text("PAUSED", 22.0, true, MARGIN, 210.0, rgba(255, 255, 255, 140), Align::Left);
+            // The palette over the game: its background, a glow of its accent, and the
+            // theme's drifting background, title flourish and selection.
+            let th = settings::theme();
+            gfx.fill(0.0, 0.0, lw, 1080.0, settings::with_alpha(th.bg, 200));
+            gfx.grad_h(0.0, 0.0, 900.0, 1080.0, settings::with_alpha(th.shade, 255), 240, 0);
+            gfx.grad_v(0.0, 0.0, lw, 420.0, settings::with_alpha(th.accent, 255), 55, 0);
+            // Over a game the theme stays in the background: decorations much fainter.
+            deco::set_strength(0.35);
+            deco::ambient(gfx);
+            gfx.text("PAUSED", 22.0, true, MARGIN, 210.0, settings::with_alpha(th.accent, 255), Align::Left);
             let tw = gfx.text(title, 52.0, true, MARGIN, 245.0, WHITE, Align::Left);
+            deco::underline(gfx, MARGIN, 312.0, tw);
             if self.profile != profiles::MAIN {
-                gfx.text(&format!("Save: {}", self.profile), 22.0, true, MARGIN + tw + 24.0, 268.0, rgba(255, 255, 255, 170), Align::Left);
+                gfx.text(&format!("Save: {}", self.profile_label), 22.0, true, MARGIN + tw + 24.0, 268.0, rgba(255, 255, 255, 170), Align::Left);
             }
             let n_items = self.menu_items().len();
             let (top, step, fs) = if n_items > 8 { (330.0, 50.0, 27.0) } else { (360.0, 60.0, 30.0) };
@@ -778,12 +964,23 @@ impl Session {
                 let label = match *item {
                     "Speed" => format!("{item}: {}", self.ff.map(settings::ff_label).unwrap_or_else(|| "Normal".into())),
                     "Route guide" if self.guide.has_panel() => format!("{item}: panel {}", if self.hud { "shown" } else { "hidden" }),
+                    "Nuzlocke" => match &self.nuz {
+                        Some(n) if n.run.wiped => format!("{item}: wiped out"),
+                        Some(n) if n.run.over => format!("{item}: ended"),
+                        Some(n) => format!("{item}: on · {} lost", n.run.deaths()),
+                        None => format!("{item}: off"),
+                    },
+                    "Shiny hunt" => match &self.hunt {
+                        Some(h) => format!("{item}: {} games", h.size()),
+                        None => format!("{item}: off"),
+                    },
                     "Screens" => format!(
                         "{item}: {}",
                         if self.ds_side_by_side == Some(true) { "Side by side" } else { "Stacked" }
                     ),
                     _ => item.to_string(),
                 };
+                let label = title_case(&label);
                 if i == sel {
                     let (tw, _) = gfx.measure(&label, fs, true);
                     if let Some(p) = &mut self.menu_popup {
@@ -793,6 +990,9 @@ impl Session {
                     }
                     gfx.pill(MARGIN - 28.0, y - 8.0, tw + 56.0, step - 6.0, WHITE);
                     gfx.text(&label, fs, true, MARGIN, y, rgba(12, 14, 20, 255), Align::Left);
+                    if self.menu_popup.is_none() {
+                        deco::selection(gfx, MARGIN - 28.0, y - 8.0, tw + 56.0, step - 6.0, (step - 6.0) / 2.0);
+                    }
                 } else {
                     gfx.text(&label, fs, false, MARGIN, y, rgba(255, 255, 255, 200), Align::Left);
                 }
@@ -826,10 +1026,72 @@ impl Session {
         }
     }
 
+    /// The shiny-hunt grid: the game and its copies in tiles, as large as they fit.
+    fn draw_hunt(&mut self, gfx: &mut Gfx, ow: u32, oh: u32) {
+        use sdl2::rect::Rect;
+        let ds = self.ds_side_by_side.is_some();
+        let top_only = self.hunt_top_only;
+        // The part of a frame shown in a tile.
+        let crop = |fw: u32, fh: u32| -> Rect {
+            let stacked_w = fh * 2 / 3;
+            if ds && stacked_w <= fw && fh % 2 == 0 {
+                let sx = ((fw - stacked_w) / 2) as i32;
+                Rect::new(sx, 0, stacked_w, if top_only { fh / 2 } else { fh })
+            } else {
+                Rect::new(0, 0, fw.max(1), fh.max(1))
+            }
+        };
+        let main = self.tex_size;
+        let n = self.hunt_tex.len() + 1;
+        let shape = crop(main.0.max(1), main.1.max(1));
+        let (sw, sh) = if main.0 > 0 { (shape.width() as f32, shape.height() as f32) } else { (256.0, 192.0) };
+        // Columns that make the tiles largest.
+        let (owf, ohf) = (ow as f32, oh as f32);
+        let gap = (ohf * 0.012).round().max(2.0);
+        let (mut best, mut cols) = (0.0f32, 1usize);
+        for c in 1..=n {
+            let r = n.div_ceil(c);
+            let sc = ((owf - gap * (c as f32 + 1.0)) / c as f32 / sw).min((ohf - gap * (r as f32 + 1.0)) / r as f32 / sh);
+            if sc > best {
+                best = sc;
+                cols = c;
+            }
+        }
+        let rows = n.div_ceil(cols);
+        let (tw, th) = (sw * best, sh * best);
+        let x0 = (owf - (cols as f32 * tw + (cols as f32 - 1.0) * gap)) / 2.0;
+        let y0 = (ohf - (rows as f32 * th + (rows as f32 - 1.0) * gap)) / 2.0;
+        let s = gfx.s;
+        for i in 0..n {
+            let (c, r) = (i % cols, i / cols);
+            let (x, y) = (x0 + c as f32 * (tw + gap), y0 + r as f32 * (th + gap));
+            let dst = Rect::new(x as i32, y as i32, tw as u32, th as u32);
+            let (tex, size) = if i == 0 { (&self.tex, main) } else { (&self.hunt_tex[i - 1].0, self.hunt_tex[i - 1].1) };
+            if let (Some(t), true) = (tex, size.0 > 0) {
+                let src = crop(size.0, size.1);
+                let _ = gfx.canvas.copy(t, src, dst);
+                if i == 0 && !(ds && top_only) {
+                    self.views.push((src, dst));
+                }
+            }
+            // Which game this is: 1 is the one you hear and that saves.
+            let label = if i == 0 { "1 · main".to_string() } else { (i + 1).to_string() };
+            let (lw, _) = gfx.measure(&label, 20.0, true);
+            gfx.pill(x / s + 8.0, y / s + 8.0, lw + 24.0, 32.0, rgba(0, 0, 0, 170));
+            gfx.text(&label, 20.0, true, x / s + 20.0, y / s + 12.0, WHITE, Align::Left);
+        }
+    }
+
     fn menu_items(&self) -> Vec<&'static str> {
         let mut v = vec!["Resume", "Save state", "Load state", "Speed"];
+        if self.hunt_src.is_some() {
+            v.push("Shiny hunt");
+        }
         if !self.guide.locs().is_empty() || self.guide.has_panel() {
             v.push("Route guide");
+        }
+        if self.guide.live || self.nuz.is_some() {
+            v.push("Nuzlocke");
         }
         v.push("Set as artwork");
         if self.ds_side_by_side.is_some() {
@@ -859,6 +1121,33 @@ impl Session {
                 }
                 Some((o, 0))
             }
+            "Nuzlocke" => Some((
+                match &self.nuz {
+                    None => vec!["Start a Nuzlocke run".into()],
+                    Some(n) => {
+                        let mut o = vec!["Show the run".to_string()];
+                        if n.run.active() {
+                            o.push(format!("Dupes clause: {} (turn {})", on_off(n.run.rules.dupes), on_off(!n.run.rules.dupes)));
+                            o.push(format!("Shiny clause: {} (turn {})", on_off(n.run.rules.shiny), on_off(!n.run.rules.shiny)));
+                            o.push("End the run".into());
+                        }
+                        o.push("Start a new run (forgets this one)".into());
+                        o
+                    }
+                },
+                0,
+            )),
+            "Shiny hunt" => Some(match &self.hunt {
+                None => (hunt::SIZES.iter().map(|n| format!("Run {n} games at once")).collect(), 0),
+                Some(h) => {
+                    let mut o: Vec<String> = (2..=h.size()).map(|k| format!("Keep game {k} and stop")).collect();
+                    o.push("Stop (keep game 1)".into());
+                    if self.ds_side_by_side.is_some() {
+                        o.push(if self.hunt_top_only { "Show both screens".into() } else { "Show the top screen only".into() });
+                    }
+                    (o, 0)
+                }
+            }),
             "Screens" => Some((
                 vec!["Side by side".into(), "Stacked".into(), "Swap the two screens".into()],
                 if self.ds_side_by_side == Some(true) { 0 } else { 1 },
@@ -875,8 +1164,51 @@ impl Session {
                 self.ff = settings::FF_SPEEDS.iter().copied().find(|v| settings::ff_label(*v) == c);
                 self.ff_acc = 0.0;
             }
+            ("Nuzlocke", c) if c.starts_with("Start a") => {
+                if let Some(old) = self.nuz.take() {
+                    old.forget();
+                }
+                let n = nuzlocke::Tracker::start(&self.nuz_key, &self.guide.party);
+                self.note = Some(match n.run.mons.len() {
+                    0 => "Nuzlocke run started".to_string(),
+                    1 => "Nuzlocke run started with your Pokémon".to_string(),
+                    k => format!("Nuzlocke run started with your {k} Pokémon"),
+                });
+                self.nuz = Some(n);
+                if !self.hud && self.guide.has_panel() {
+                    self.toggle_hud();
+                }
+            }
+            ("Nuzlocke", "Show the run") => self.nuz_view = Some(0),
+            ("Nuzlocke", c) if c.starts_with("Dupes clause") || c.starts_with("Shiny clause") => {
+                if let Some(n) = &mut self.nuz {
+                    let r = &mut n.run.rules;
+                    let v = if c.starts_with("Dupes") { &mut r.dupes } else { &mut r.shiny };
+                    *v = !*v;
+                    n.save();
+                }
+            }
+            ("Nuzlocke", "End the run") => {
+                if let Some(n) = &mut self.nuz {
+                    n.run.over = true;
+                    n.save();
+                }
+            }
             ("Route guide", "Open the full guide") => self.open_browse(),
             ("Route guide", _) => self.toggle_hud(),
+            ("Shiny hunt", c) if c.starts_with("Run ") => {
+                let total = c.split(' ').nth(1).and_then(|v| v.parse().ok()).unwrap_or(4);
+                self.note = Some(match self.start_hunt(total) {
+                    Ok(()) => format!("Shiny hunt: {total} games, each a little behind the one before"),
+                    Err(e) => format!("Couldn't start the shiny hunt: {e}"),
+                });
+            }
+            ("Shiny hunt", c) if c.starts_with("Keep game ") => {
+                let k = c.split(' ').nth(2).and_then(|v| v.parse().ok()).unwrap_or(1);
+                self.note = Some(self.stop_hunt(k));
+            }
+            ("Shiny hunt", "Stop (keep game 1)") => self.note = Some(self.stop_hunt(1)),
+            ("Shiny hunt", _) => self.hunt_top_only = !self.hunt_top_only,
             ("Screens", "Side by side") => self.ds_side_by_side = self.ds_side_by_side.map(|_| true),
             ("Screens", "Stacked") => self.ds_side_by_side = self.ds_side_by_side.map(|_| false),
             ("Screens", _) => self.ds_swap = !self.ds_swap,
@@ -891,6 +1223,78 @@ impl Session {
         self.audio.resume();
         // Buttons still held from the menu aren't new presses in the game.
         self.mapper.resync();
+    }
+
+    /// Reads the battle (a few times a second) and feeds the Nuzlocke run. Returns toasts.
+    fn poll_battle(&mut self) -> Vec<String> {
+        if self.battle_check.elapsed() < Duration::from_millis(400) {
+            return Vec::new();
+        }
+        self.battle_check = Instant::now();
+        self.battle = self.battle_reader.read(&mut self.core, &self.guide.party);
+        self.update_presence();
+        let Some(n) = &mut self.nuz else { return Vec::new() };
+        let guide = &self.guide;
+        n.update(guide.place.as_deref(), &guide.party, self.battle.as_ref(), self.battle_reader.supported(), &|s| guide.species_label(s))
+    }
+
+    /// Hands the Discord status the latest reading (every couple of seconds; the
+    /// Discord thread only sends what changed).
+    fn update_presence(&mut self) {
+        if self.presence.is_none() || self.presence_check.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        self.presence_check = Instant::now();
+        let level = settings::get().discord_presence;
+        if level == "off" {
+            self.presence = None; // ends the Discord thread, which clears the status
+            return;
+        }
+        let Some(p) = &self.presence else { return };
+        let guide = &self.guide;
+        let run = self.nuz.as_ref().map(|n| &n.run);
+        // Before the save is loaded (title screen) the place reads as whatever is in memory.
+        let loaded = !guide.live || !guide.party.is_empty();
+        let place = guide.place.clone().filter(|_| loaded).or_else(|| self.pinned.and_then(|i| guide.locs().get(i)).map(|l| l.name.to_string()));
+        let party = guide
+            .party
+            .iter()
+            .filter(|m| !m.egg)
+            .map(|m| discord::Member {
+                name: guide.species_label(m.species),
+                species: m.species,
+                level: m.level,
+                hp: m.hp,
+                max_hp: m.max_hp,
+                shiny: m.shiny,
+                dead: run.and_then(|r| r.mon(m.pid)).is_some_and(|r| r.dead.is_some()),
+            })
+            .collect();
+        let battle = self.battle.as_ref().and_then(|b| {
+            let (species, level) = b.foe.as_ref().map(|f| (f.species, f.level)).or_else(|| b.foes.iter().find(|m| m.hp > 0).map(|m| (m.species, m.level)))?;
+            Some(discord::Fight { wild: b.wild, foe: guide.species_label(species), level, left: b.foes.iter().filter(|m| m.hp > 0).count() })
+        });
+        p.set(&discord::Info {
+            game: self.presence_game.clone(),
+            place,
+            party,
+            battle,
+            nuzlocke: run.map(|r| (r.deaths(), r.wiped, r.over)),
+            started: self.presence_started,
+            level,
+        });
+    }
+
+    /// Pause → Nuzlocke → Show the run controls. Returns false when it closes.
+    fn nuz_nav(&mut self, nav: Nav) -> bool {
+        let Some(scroll) = self.nuz_view else { return false };
+        self.nuz_view = match nav {
+            Nav::Up => Some(scroll.saturating_sub(1)),
+            Nav::Down => Some(scroll + 1),
+            Nav::Back | Nav::Menu | Nav::Accept => None,
+            _ => Some(scroll),
+        };
+        self.nuz_view.is_some()
     }
 
     fn toggle_hud(&mut self) {
@@ -942,6 +1346,89 @@ impl Session {
         true
     }
 
+    /// Pause → Nuzlocke → Show the run: team, graveyard and places.
+    fn draw_nuz_view(&mut self, gfx: &mut Gfx, x: f32, w: f32) {
+        let th = settings::theme();
+        rounded_rect(gfx, x, 0.0, w + 30.0, 1080.0, 0.0, settings::with_alpha(th.panel, 250));
+        let (x0, iw) = (x + 44.0, w - 88.0);
+        let dim = rgba(255, 255, 255, 150);
+        gfx.text("NUZLOCKE", 16.0, true, x0, 60.0, settings::with_alpha(th.accent, 255), Align::Left);
+        let Some(n) = &self.nuz else { return };
+        let run = &n.run;
+        let name = |s: u16| self.guide.species_label(s);
+        let state = if run.wiped { "Wiped Out" } else if run.over { "Ended" } else { "In Progress" };
+        gfx.text(state, 40.0, true, x0, 86.0, WHITE, Align::Left);
+        let caught = run.mons.iter().filter(|m| !m.gift).count();
+        let sub = format!(
+            "Started {} · {} caught · {} lost · dupes clause {} · shiny clause {}",
+            run.started,
+            caught,
+            run.deaths(),
+            on_off(run.rules.dupes),
+            on_off(run.rules.shiny)
+        );
+        let sub = fit_text(gfx, &sub, 18.0, false, iw);
+        gfx.text(&sub, 18.0, false, x0, 140.0, dim, Align::Left);
+        // (heading?, left, right, colour)
+        let mut lines: Vec<(bool, String, String, Color)> = Vec::new();
+        let alive: Vec<_> = run.mons.iter().filter(|m| m.dead.is_none()).collect();
+        lines.push((true, format!("Team · {}", alive.len()), String::new(), WHITE));
+        for m in &alive {
+            let how = if m.gift { "joined" } else { "caught" };
+            let note = if m.extra { " · not a first encounter" } else { "" };
+            let at = if m.place == nuzlocke::STARTING_TEAM { "starting team".to_string() } else { format!("{how} in {}", m.place) };
+            lines.push((false, format!("{} (Lv {})", name(m.species), m.level), format!("{at}{note}"), if m.extra { rgba(255, 210, 120, 255) } else { dim }));
+        }
+        let dead: Vec<_> = run.mons.iter().filter(|m| m.dead.is_some()).collect();
+        if !dead.is_empty() {
+            lines.push((true, format!("Graveyard · {}", dead.len()), String::new(), WHITE));
+            for m in dead {
+                let d = m.dead.as_ref().unwrap();
+                let by = match d.killer {
+                    Some(k) => format!(" to {}{}", name(k), if d.trainer { " (trainer)" } else { "" }),
+                    None => String::new(),
+                };
+                lines.push((false, format!("☠ {} (Lv {})", name(m.species), d.level), format!("{}{by}", d.place), rgba(235, 130, 120, 255)));
+            }
+        }
+        lines.push((true, format!("Places · {}", run.areas.len()), String::new(), WHITE));
+        for a in &run.areas {
+            let (t, c) = match &a.outcome {
+                nuzlocke::Outcome::Caught(pid) => (format!("caught {}", run.mon(*pid).map(|m| name(m.species)).unwrap_or_default()), rgba(120, 220, 140, 255)),
+                nuzlocke::Outcome::Missed(s) => (format!("met {}, not caught", name(*s)), dim),
+            };
+            lines.push((false, a.place.clone(), t, c));
+        }
+        if run.areas.is_empty() {
+            lines.push((false, "No places used yet".into(), String::new(), dim));
+        }
+        let skip = self.nuz_view.unwrap_or(0).min(lines.len().saturating_sub(1));
+        self.nuz_view = Some(skip);
+        let (mut y, bottom) = (200.0, 960.0);
+        let mut hidden = 0;
+        for (k, (head, a, b, c)) in lines.iter().enumerate().skip(skip) {
+            let h = if *head { 52.0 } else { 36.0 };
+            if y + h > bottom {
+                hidden = lines.len() - k;
+                break;
+            }
+            if *head {
+                gfx.text(&a.to_uppercase(), 17.0, true, x0, y + 18.0, settings::with_alpha(th.accent, 230), Align::Left);
+            } else {
+                let bw = gfx.measure(b, 18.0, false).0.min(iw * 0.6);
+                let b = fit_text(gfx, b, 18.0, false, iw * 0.6);
+                let a = fit_text(gfx, a, 21.0, true, iw - bw - 20.0);
+                gfx.text(&a, 21.0, true, x0, y, WHITE, Align::Left);
+                gfx.text(&b, 18.0, false, x0 + iw, y + 2.0, *c, Align::Right);
+            }
+            y += h;
+        }
+        if hidden > 0 {
+            gfx.text(&format!("{hidden} more ▼"), 16.0, false, x0, bottom + 2.0, dim, Align::Left);
+        }
+        hints(gfx, &[("B", "Back")], self.xbox);
+    }
+
     /// The route guide: the panel beside the game (`full` false) or the Pause → Route guide view.
     fn draw_guide(&mut self, gfx: &mut Gfx, x: f32, w: f32, full: bool) {
         let th = settings::theme();
@@ -967,15 +1454,27 @@ impl Session {
         y += 26.0;
         let title = match shown {
             Some(i) => locs[i].name.to_string(),
-            None => self.guide.place.clone().unwrap_or_else(|| if self.guide.live { "Waiting for your save to load…".into() } else { "No route picked".into() }),
+            None => self.guide.place.as_deref().map(routes::place_name).unwrap_or_else(|| if self.guide.live { "Waiting for your save to load…".into() } else { "No route picked".into() }),
         };
         let tsize = if full { 40.0 } else { 30.0 };
         let fit = fit_text(gfx, &title, tsize, true, iw);
         gfx.text(&fit, tsize, true, x0, y, WHITE, Align::Left);
         y += tsize + 14.0;
+        // Nuzlocke: what this place means for the run.
+        if let (false, Some(n)) = (full, &self.nuz) {
+            let (txt, c) = nuz_place_line(&n.run, self.guide.place.as_deref(), &|s| self.guide.species_label(s));
+            let txt = fit_text(gfx, &txt, 17.0, true, iw);
+            gfx.text(&txt, 17.0, true, x0, y - 4.0, c, Align::Left);
+            y += 28.0;
+        }
         if full {
             if let Some(i) = shown {
-                gfx.text(&format!("{} of {}  ·  ◀ ▶ other places", i + 1, locs.len()), 18.0, false, x0, y, dim, Align::Left);
+                let mut cx = x0 + gfx.text(&format!("{} of {}", i + 1, locs.len()), 18.0, false, x0, y, dim, Align::Left) + 18.0;
+                cx += button_chip(gfx, "◀", "", cx, y - 3.0, 16.0, self.xbox, Some(Hit::Key(Keycode::Left))) + 8.0;
+                cx += button_chip(gfx, "▶", "Other places", cx, y - 3.0, 16.0, self.xbox, Some(Hit::Key(Keycode::Right))) + 24.0;
+                if self.guide.location.is_some() {
+                    button_chip(gfx, "Y", "Where I am", cx, y - 3.0, 16.0, self.xbox, None);
+                }
                 y += 34.0;
             }
         }
@@ -988,8 +1487,12 @@ impl Session {
                 let cy = y + (k / cols) as f32 * 50.0;
                 let name = if m.egg { "Egg".to_string() } else { self.guide.species_label(m.species) };
                 let name = if m.shiny { format!("★ {name}") } else { name };
+                let rec = self.nuz.as_ref().and_then(|n| n.run.mon(m.pid));
+                let dead = rec.is_some_and(|r| r.dead.is_some());
+                let name = if dead { format!("☠ {name}") } else { name };
                 let name = fit_text(gfx, &name, 18.0, true, cw - 70.0);
-                gfx.text(&name, 18.0, true, cx, cy, WHITE, Align::Left);
+                let nc = if dead { rgba(235, 110, 100, 255) } else if rec.is_some_and(|r| r.extra) { rgba(255, 210, 120, 255) } else { WHITE };
+                gfx.text(&name, 18.0, true, cx, cy, nc, Align::Left);
                 if !m.egg {
                     gfx.text(&format!("Lv {}", m.level), 16.0, false, cx + cw - 12.0, cy + 2.0, dim, Align::Right);
                     let frac = if m.max_hp > 0 { (m.hp as f32 / m.max_hp as f32).clamp(0.0, 1.0) } else { 0.0 };
@@ -1009,8 +1512,141 @@ impl Session {
             Sub(String),
             Row(String, String, String, &'static str),
             Text(String),
+            /// Name on the left, a coloured note on the right.
+            Pair(String, String, Color),
+            /// Type chips.
+            Types(Vec<u8>),
+            /// HP bar (fraction).
+            Bar(f32),
+            /// Wrapped, coloured text.
+            Note(String, Color),
         }
         let mut lines: Vec<L> = Vec::new();
+        let battle = if full { None } else { self.battle.clone() };
+        if let Some(b) = &battle {
+            let gen = self.battle_reader.gen;
+            let label = |s: u16| self.guide.species_label(s);
+            let good = rgba(120, 220, 140, 255);
+            let bad = rgba(240, 120, 110, 255);
+            let meh = rgba(255, 255, 255, 150);
+            let eff_color = |q: u32| if q == 0 { meh } else if q > 4 { good } else if q < 4 { bad } else { rgba(255, 255, 255, 220) };
+            let alive = b.foes.iter().filter(|m| m.hp > 0).count();
+            lines.push(L::Head(if b.wild { "Wild battle".into() } else { format!("Trainer battle · {alive} of {} left", b.foes.len()) }));
+            // Theirs, out front.
+            let foe_mon = b.foe.as_ref().and_then(|f| b.foes.iter().find(|m| m.species == f.species && m.level == f.level)).or_else(|| b.foes.iter().find(|m| m.hp > 0)).or(b.foes.first());
+            let foe_types = b.foe.as_ref().map(|f| f.types).or_else(|| foe_mon.and_then(|m| battle::species_types(m.species, gen)));
+            if let Some(m) = foe_mon {
+                let (_, legend) = battle::family(m.species);
+                let mut name = label(m.species);
+                if m.shiny {
+                    name = format!("★ {name}");
+                }
+                lines.push(L::Pair(name, format!("Lv {}{}", m.level, if legend { " · Legendary" } else { "" }), rgba(255, 255, 255, 170)));
+                if let Some((a, t2)) = foe_types {
+                    lines.push(L::Types(if a == t2 { vec![a] } else { vec![a, t2] }));
+                }
+                let (hp, max) = b.foe.as_ref().map(|f| (f.hp, f.max_hp)).unwrap_or((m.hp, m.max_hp));
+                if max > 0 {
+                    lines.push(L::Bar(hp as f32 / max as f32));
+                }
+                // Nuzlocke: may you catch it?
+                if let (true, Some(n)) = (b.wild, &self.nuz) {
+                    if n.run.active() {
+                        use nuzlocke::CatchRule as C;
+                        let (t, c) = match n.run.catch_rule(self.guide.place.as_deref(), m) {
+                            C::Allowed => ("Nuzlocke: first encounter here, catch it!".to_string(), good),
+                            C::Shiny => ("Nuzlocke: shiny! Catch it (shiny clause)".to_string(), rgba(255, 215, 90, 255)),
+                            C::Dupe => ("Nuzlocke: you already have its family, so this one doesn't count (dupes clause)".to_string(), meh),
+                            C::Used => ("Nuzlocke: this place's encounter is used. Don't catch it".to_string(), bad),
+                        };
+                        lines.push(L::Note(t, c));
+                    }
+                }
+                // What it's weak to.
+                if let Some(ft) = foe_types {
+                    let mut weak = Vec::new();
+                    let mut resist = Vec::new();
+                    let mut immune = Vec::new();
+                    for t in 0..18u8 {
+                        if gen < 6 && t == battle::FAIRY {
+                            continue;
+                        }
+                        let q = battle::effect(t, ft, gen);
+                        let n = bank_ui::TYPES[t as usize];
+                        match q {
+                            0 => immune.push(n.to_string()),
+                            1..=2 => resist.push(n.to_string()),
+                            8 => weak.push(n.to_string()),
+                            16.. => weak.insert(0, format!("{n} ×4")),
+                            _ => {}
+                        }
+                    }
+                    if !weak.is_empty() {
+                        lines.push(L::Note(format!("Weak to {}", weak.join(", ")), good));
+                    }
+                    if !resist.is_empty() {
+                        lines.push(L::Note(format!("Resists {}", resist.join(", ")), meh));
+                    }
+                    if !immune.is_empty() {
+                        lines.push(L::Note(format!("Immune to {}", immune.join(", ")), meh));
+                    }
+                }
+                // Yours: how your moves land on it.
+                let mine = b.mine.clone().or_else(|| {
+                    self.guide.party.iter().find(|p| p.hp > 0 && !p.egg).map(|p| battle::Fighter {
+                        species: p.species,
+                        level: p.level,
+                        hp: p.hp,
+                        max_hp: p.max_hp,
+                        types: battle::species_types(p.species, gen).unwrap_or((0, 0)),
+                        moves: p.moves,
+                    })
+                });
+                if let (Some(me), Some(ft)) = (&mine, foe_types) {
+                    lines.push(L::Head(format!("{}'s moves", label(me.species))));
+                    for mv in me.moves.iter().filter(|v| **v != 0) {
+                        let name = crate::bank::dex::dex().move_name(*mv);
+                        let (txt, c) = match battle::move_info(*mv, gen) {
+                            Some((_, _, b'-')) => ("status".to_string(), meh),
+                            Some((t, _, _)) => {
+                                let q = battle::effect(t, ft, gen);
+                                let stab = if t == me.types.0 || t == me.types.1 { " · STAB" } else { "" };
+                                (format!("{} {}{stab}", bank_ui::TYPES[t as usize], battle::effect_label(q)), eff_color(q))
+                            }
+                            None => (String::new(), meh),
+                        };
+                        lines.push(L::Pair(name, txt, c));
+                    }
+                    // Its moves on you.
+                    let theirs: Vec<u16> = m.moves.iter().copied().filter(|v| *v != 0).collect();
+                    if !theirs.is_empty() {
+                        lines.push(L::Head(format!("Its moves on {}", label(me.species))));
+                        for mv in theirs {
+                            let name = crate::bank::dex::dex().move_name(mv);
+                            let (txt, c) = match battle::move_info(mv, gen) {
+                                Some((_, _, b'-')) => ("status".to_string(), meh),
+                                Some((t, _, _)) => {
+                                    let q = battle::effect(t, me.types, gen);
+                                    // Here a strong hit is bad news.
+                                    let c = if q == 0 { meh } else if q > 4 { bad } else if q < 4 { good } else { rgba(255, 255, 255, 220) };
+                                    (format!("{} {}", bank_ui::TYPES[t as usize], battle::effect_label(q)), c)
+                                }
+                                None => (String::new(), meh),
+                            };
+                            lines.push(L::Pair(name, txt, c));
+                        }
+                    }
+                }
+            }
+            // A trainer's whole team.
+            if !b.wild && b.foes.len() > 1 {
+                lines.push(L::Head("Their team".into()));
+                for m in &b.foes {
+                    let st = if m.hp == 0 { "fainted".to_string() } else { format!("Lv {}", m.level) };
+                    lines.push(L::Pair(label(m.species), st, if m.hp == 0 { meh } else { rgba(255, 255, 255, 200) }));
+                }
+            }
+        } else {
         match shown {
             Some(i) => {
                 let loc = &locs[i];
@@ -1037,6 +1673,7 @@ impl Session {
             None if self.guide.live => lines.push(L::Text("The guide follows you once you're in the game world.".into())),
             None => lines.push(L::Text(format!("Lantern can't tell where you are in this game, so pick a place in Pause → Route guide and it stays here."))),
         }
+        }
         let skip = if full { self.browse.map(|b| b.1).unwrap_or(0).min(lines.len().saturating_sub(1)) } else { 0 };
         if let (true, Some((l, _))) = (full, self.browse) {
             self.browse = Some((l, skip));
@@ -1050,6 +1687,10 @@ impl Session {
                 L::Sub(_) => rs + 26.0,
                 L::Row(_, _, _, n) => rs + 12.0 + if n.is_empty() { 0.0 } else { rs - 2.0 },
                 L::Text(_) => 30.0,
+                L::Pair(..) => rs + 10.0,
+                L::Types(_) => 34.0,
+                L::Bar(_) => 18.0,
+                L::Note(t, _) => wrap(gfx, t, 16.0, iw).len() as f32 * 22.0 + 6.0,
             };
             if y + h > bottom {
                 hidden = lines.len() - k;
@@ -1076,6 +1717,35 @@ impl Session {
                         gfx.text(l, 19.0, false, x0, y + j as f32 * 27.0, rgba(255, 255, 255, 200), Align::Left);
                     }
                 }
+                L::Pair(a, b, c) => {
+                    let rw = gfx.measure(b, rs - 2.0, true).0;
+                    let a = fit_text(gfx, a, rs, true, (iw - rw - 14.0).max(60.0));
+                    gfx.text(&a, rs, true, x0, y, WHITE, Align::Left);
+                    gfx.text(b, rs - 2.0, true, x0 + iw, y + 1.0, *c, Align::Right);
+                }
+                L::Types(ts) => {
+                    let mut cx = x0;
+                    for t in ts {
+                        let (r, g, bl) = bank_ui::TYPE_COLORS[*t as usize % 18];
+                        let n = bank_ui::TYPES[*t as usize % 18].to_uppercase();
+                        let w = gfx.measure(&n, 14.0, true).0 + 22.0;
+                        gfx.pill(cx, y, w, 24.0, rgba(r, g, bl, 255));
+                        let light = (r as u32 * 299 + g as u32 * 587 + bl as u32 * 114) / 1000 > 165;
+                        gfx.text(&n, 14.0, true, cx + w / 2.0, y + 4.0, if light { rgba(20, 22, 28, 255) } else { WHITE }, Align::Center);
+                        cx += w + 8.0;
+                    }
+                }
+                L::Bar(f) => {
+                    let f = f.clamp(0.0, 1.0);
+                    gfx.fill(x0, y + 2.0, iw, 7.0, rgba(255, 255, 255, 40));
+                    let c = if f > 0.5 { rgba(90, 210, 120, 255) } else if f > 0.2 { rgba(240, 200, 70, 255) } else { rgba(235, 80, 70, 255) };
+                    gfx.fill(x0, y + 2.0, iw * f, 7.0, c);
+                }
+                L::Note(t, c) => {
+                    for (j, l) in wrap(gfx, t, 16.0, iw).iter().enumerate() {
+                        gfx.text(l, 16.0, true, x0, y + j as f32 * 22.0, *c, Align::Left);
+                    }
+                }
             }
             y += h;
         }
@@ -1083,13 +1753,7 @@ impl Session {
             gfx.text(&format!("{hidden} more ▼{}", if full { "" } else { "  (Pause → Route guide)" }), 16.0, false, x0, bottom + 2.0, dim, Align::Left);
         }
         if full {
-            let mut h: Vec<(&str, &str)> = vec![("◀▶", "Place"), ("▲▼", "Scroll")];
-            if self.guide.location.is_some() {
-                h.push(("Y", "Where I am"));
-            }
-            h.push(("A", "Show beside game"));
-            h.push(("B", "Back"));
-            hints(gfx, &h, self.xbox);
+            hints(gfx, &[("A", "Show beside game"), ("B", "Back")], self.xbox);
         } else {
             gfx.text("H / R3 hides", 14.0, false, x0 + iw, 1052.0, rgba(255, 255, 255, 90), Align::Right);
         }
@@ -1226,6 +1890,32 @@ fn ds_frame_is_stacked(frame: &[u8], w: u32, h: u32, is32: bool) -> Option<bool>
     Some(colourful && edgy as f32 / informative as f32 >= 0.7)
 }
 
+/// The panel's Nuzlocke line for the place you're in.
+fn nuz_place_line(run: &nuzlocke::Run, place: Option<&str>, name: &dyn Fn(u16) -> String) -> (String, Color) {
+    let lost = run.deaths();
+    let tail = if lost > 0 { format!(" · {lost} lost") } else { String::new() };
+    if run.wiped {
+        return (format!("NUZLOCKE · WIPED OUT{tail}"), rgba(235, 110, 100, 255));
+    }
+    if run.over {
+        return (format!("NUZLOCKE · ENDED{tail}"), rgba(255, 255, 255, 150));
+    }
+    let Some(p) = place else { return (format!("NUZLOCKE{tail}"), rgba(255, 255, 255, 170)) };
+    match run.place_state(p) {
+        nuzlocke::PlaceState::Open => (format!("NUZLOCKE · First encounter open{tail}"), rgba(120, 220, 140, 255)),
+        nuzlocke::PlaceState::Caught(m) => (format!("NUZLOCKE · Caught here: {}{tail}", name(m.species)), rgba(255, 255, 255, 190)),
+        nuzlocke::PlaceState::Missed(s) => (format!("NUZLOCKE · Used: met {}{tail}", name(s)), rgba(255, 255, 255, 150)),
+    }
+}
+
+fn on_off(b: bool) -> &'static str {
+    if b {
+        "on"
+    } else {
+        "off"
+    }
+}
+
 /// Which generation/engine a game is, for option descriptions.
 fn game_era(g: &Game) -> &'static str {
     match g.system.as_str() {
@@ -1257,8 +1947,10 @@ fn describe_option(item: &str, era: &str) -> String {
         "Load state" => format!("Jumps back to the snapshot you saved with Save state. For shiny hunting: Save state right before talking to the Pokémon, and Load state if it isn't shiny.{}", rng_note),
         "Speed" => "Runs the game faster: 2×, 3×, 4×, 8× or Max (as fast as this computer can), until you set it back to Normal. Sound is muted meanwhile. Holding Tab fast-forwards at the speed set in Settings.".into(),
         "Set as artwork" => "Saves what's on screen right now as this game's cover and background in the library. Works offline; title screens make great covers.".into(),
+        "Nuzlocke" => "Tracks a Nuzlocke run as you play: the first Pokémon you meet in each place is the only one you may catch, and a Pokémon that faints is gone for good. Lantern files your catches under their places, marks places whose encounter you've used, records who fainted, where and to what, and ends the run if your whole party faints. Dupes clause: a first encounter with a family you already caught doesn't count. Shiny clause: shinies can always be caught. The panel beside the game shows the run, and in battles (FireRed, LeafGreen, Emerald, Platinum, HeartGold, SoulSilver) whether you may catch what's in front of you. Kept per save profile.".into(),
         "Route guide" => "Every wild Pokémon in every place in this game: grass, caves, surfing, fishing, gifts and one-time encounters, with levels and how often each appears; it opens on where you are. The panel beside the game shows where you are, your party and what can appear there, and follows you as you walk in most GBA and DS games (and hacks built on them). Panel shortcut: H, or click the right stick (left stick on a Steam Deck). Works offline.".into(),
         "Screens" => "DS only: the two screens side by side (biggest on a wide monitor) or stacked like the console, and which one comes first. Swap shortcut: F3, or click the left stick.".into(),
+        "Shiny hunt" => format!("Runs 2, 4, 6 or 9 copies of this game side by side, all following your buttons, so each soft reset checks several Pokémon at once. Each copy gets your input a few frames later than the one before, so it lands on a different random number and a different Pokémon. Best for soft-reset hunts (starters, legendaries, gifts): save in-game in front of the Pokémon, start the hunt, and Reset until one game shows a shiny. Then pick Keep game N here to carry that game into this one; save in-game to keep it. Only game 1 plays sound and writes your save. Copies can drift apart while walking around. Needs a fast computer for many DS games.{}", rng_note),
         "Reset" => format!("Restarts the game like turning the console off and on. Anything since your last in-game save is lost; your in-game save is kept. This is the classic soft reset for shiny hunting: save in-game right before the encounter, check it, Reset if it isn't shiny.{}", rng_note),
         "Quit to library" => "Leaves the game. Your in-game save is kept and written to disk; progress since your last in-game save is lost unless you made a Save state.".into(),
         _ => String::new(),
@@ -1266,35 +1958,158 @@ fn describe_option(item: &str, era: &str) -> String {
 }
 
 /// Button hints in the bottom-right corner.
+/// Button labels in Title Case: "Load state" -> "Load State". Short joining words stay
+/// lower case after the first word; words that already have capitals, digits or
+/// symbols are left alone.
+pub fn title_case(s: &str) -> String {
+    const SMALL: [&str; 14] = ["a", "an", "the", "and", "or", "but", "nor", "for", "of", "to", "in", "on", "at", "by"];
+    let mut out = String::with_capacity(s.len());
+    let mut first = true;
+    for (i, word) in s.split(' ').enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        // The word without leading / trailing punctuation ("files…", "(changed)").
+        let start = word.find(|c: char| c.is_alphanumeric()).unwrap_or(word.len());
+        let end = word.rfind(|c: char| c.is_alphanumeric()).map(|e| e + word[e..].chars().next().map_or(1, |c| c.len_utf8())).unwrap_or(start);
+        let core = &word[start..end.max(start)];
+        let plain = !core.is_empty() && core.chars().all(|c| c.is_lowercase() || c == '-' || c == '\'' || c == '’');
+        if plain && (first || !SMALL.contains(&core)) {
+            out.push_str(&word[..start]);
+            let mut up = true;
+            for c in core.chars() {
+                if up {
+                    out.extend(c.to_uppercase());
+                } else {
+                    out.push(c);
+                }
+                up = c == '-';
+            }
+            out.push_str(&word[end.max(start)..]);
+        } else if core.contains('-') && core.split('-').all(|p| p.chars().all(char::is_alphabetic)) {
+            // "Fast-forward": each lower-case part.
+            out.push_str(&word[..start]);
+            let parts: Vec<String> = core
+                .split('-')
+                .map(|p| if !p.is_empty() && p.chars().all(char::is_lowercase) { p[..1].to_uppercase() + &p[1..] } else { p.to_string() })
+                .collect();
+            out.push_str(&parts.join("-"));
+            out.push_str(&word[end.max(start)..]);
+        } else {
+            out.push_str(word);
+        }
+        if !word.is_empty() {
+            // After a colon or dash, a new phrase starts.
+            first = word.ends_with(':') || word == "·" || word == "—";
+        }
+    }
+    out
+}
+
+/// The key a button hint stands for, so clicking the hint does what the button does.
+fn hint_key(btn: &str) -> Option<Keycode> {
+    match btn {
+        "A" => Some(Keycode::Return),
+        "B" => Some(Keycode::Backspace),
+        "Y" => Some(Keycode::P),
+        "X" => Some(Keycode::N),
+        "Esc" | "Menu" => Some(Keycode::Escape),
+        "Start" => Some(Keycode::F1),
+        "View" => Some(Keycode::V),
+        "LB" => Some(Keycode::F),
+        "LT" => Some(Keycode::PageUp),
+        "RT" => Some(Keycode::PageDown),
+        _ => None,
+    }
+}
+
+/// One button hint placed on the screen beside what it does: the button's glyph, then
+/// its label, from (x, y). Clicking it acts like the button (`hit` overrides what a
+/// click does). Returns the width drawn.
+#[allow(clippy::too_many_arguments)]
+pub fn button_chip(gfx: &mut Gfx, btn: &str, label: &str, x: f32, y: f32, size: f32, xbox: bool, hit: Option<Hit>) -> f32 {
+    let (shown, fill, ink) = chip_face(btn, xbox);
+    let label = title_case(label);
+    let (bw, _) = gfx.measure(&shown, size * 0.8, true);
+    let ph = size * 1.5;
+    let pw = (bw + size * 0.8).max(ph);
+    if !deco::chip(gfx, x, y, pw, ph, fill) {
+        gfx.pill(x, y, pw, ph, fill);
+    }
+    gfx.text_centered(&shown, size * 0.8 * glyph_scale(&shown), true, x + pw / 2.0, y + ph / 2.0 + deco::chip_bob(x), ink);
+    let lw = if let Some(icon) = icons::for_label(&label) {
+        // The picture in place of the words (Settings → Menu buttons).
+        let isz = size * ICON_SCALE;
+        icons::draw(gfx, icon, x + pw + size * 0.3, y + ph / 2.0 - isz / 2.0, isz);
+        size * 0.3 + isz
+    } else if label.is_empty() {
+        0.0
+    } else {
+        // A soft shadow keeps the label readable over artwork.
+        let (lx, ly) = (x + pw + size * 0.5, y + size * 0.12);
+        gfx.text(&label, size, false, lx + 2.0, ly + 2.0, rgba(0, 0, 0, 170), Align::Left);
+        gfx.text(&label, size, false, lx, ly, rgba(255, 255, 255, 230), Align::Left) + size * 0.5
+    };
+    let w = pw + lw;
+    if let Some(h) = hit.or_else(|| hint_key(btn).map(Hit::Key)) {
+        gfx.hit(x - 4.0, y - 4.0, w + 8.0, ph + 8.0, h);
+    }
+    w
+}
+
+/// The width `button_chip` would draw.
+pub fn button_chip_width(gfx: &mut Gfx, btn: &str, label: &str, size: f32, xbox: bool) -> f32 {
+    let (bw, _) = gfx.measure(&chip_face(btn, xbox).0, size * 0.8, true);
+    let pw = (bw + size * 0.8).max(size * 1.5);
+    let label = title_case(label);
+    pw + if icons::for_label(&label).is_some() {
+        size * (0.3 + ICON_SCALE)
+    } else if label.is_empty() {
+        0.0
+    } else {
+        gfx.measure(&label, size, false).0 + size * 0.5
+    }
+}
+
+/// A button picture's size, against the chip's text size.
+const ICON_SCALE: f32 = 2.3;
+
+/// Button chips in a row ending at `right` (logical x), right to left. Returns the x the
+/// row starts at.
+pub fn button_row_right(gfx: &mut Gfx, items: &[(&str, &str, Option<Hit>)], right: f32, y: f32, size: f32, xbox: bool) -> f32 {
+    let mut x = right;
+    for (btn, label, hit) in items.iter().rev() {
+        let w = button_chip_width(gfx, btn, label, size, xbox);
+        x -= w;
+        button_chip(gfx, btn, label, x, y, size, xbox, hit.clone());
+        x -= size * 1.4;
+    }
+    x + size * 1.4
+}
+
 fn hints(gfx: &mut Gfx, items: &[(&str, &str)], xbox: bool) {
+    // The theme's foreground (Garchomp's flight) goes on top of the screen, under the hints.
+    deco::overlay(gfx);
     let mut x = gfx.lw() - MARGIN;
     let y = 1000.0;
     for (btn, label) in items.iter().rev() {
         // With a controller connected, name its own buttons (Circle, +, Home…).
         let orig: &str = btn;
-        let shown = hint_label(btn, xbox);
+        let (shown, fill, ink) = chip_face(btn, xbox);
         let btn = &shown.as_str();
+        let label = &title_case(label);
         let w = gfx.text(label, 24.0, false, x, y, rgba(255, 255, 255, 210), Align::Right);
         x -= w + 14.0;
         let (bw, _) = gfx.measure(btn, 18.0, true);
         let pw = (bw + 20.0).max(36.0);
-        gfx.pill(x - pw, y - 1.0, pw, 36.0, rgba(255, 255, 255, 235));
-        let key = match orig {
-            "A" => Some(Keycode::Return),
-            "B" => Some(Keycode::Backspace),
-            "Y" => Some(Keycode::P),
-            "X" => Some(Keycode::N),
-            "Esc" | "Menu" => Some(Keycode::Escape),
-            "Start" => Some(Keycode::F1),
-            "View" => Some(Keycode::V),
-            "LB" => Some(Keycode::F),
-            _ => None,
-        };
-        if let Some(k) = key {
+        if !deco::chip(gfx, x - pw, y - 1.0, pw, 36.0, fill) {
+            gfx.pill(x - pw, y - 1.0, pw, 36.0, fill);
+        }
+        if let Some(k) = hint_key(orig) {
             let (lw2, _) = gfx.measure(label, 24.0, false);
             gfx.hit(x - pw - 6.0, y - 8.0, pw + lw2 + 26.0, 50.0, Hit::Key(k));
         }
-        gfx.text(btn, 18.0, true, x - pw / 2.0, y + 4.0, rgba(12, 14, 20, 255), Align::Center);
+        gfx.text_centered(btn, 18.0 * glyph_scale(btn), true, x - pw / 2.0, y + 17.0 + deco::chip_bob(x - pw), ink);
         x -= pw + 40.0;
     }
 }
@@ -1344,6 +2159,8 @@ struct App {
     toast: Option<(String, Instant)>,
     /// A longer message that stays on screen until dismissed (A / B / Esc).
     notice: Option<String>,
+    /// Asking an older install whether to move its files into ~/Games/Lantern.
+    folder_ask: bool,
     quit_confirm: bool,
     /// Artwork changed while playing; reload when back in the library.
     art_dirty: bool,
@@ -1526,6 +2343,33 @@ impl App {
         self.gfx.text("Press A to close", 20.0, true, x + w - 40.0, y + h - 56.0, settings::with_alpha(settings::theme().accent, 255), Align::Right);
     }
 
+    /// The one-time question for older installs: move into ~/Games/Lantern or keep as is.
+    fn draw_folder_ask(&mut self) {
+        if !self.folder_ask {
+            return;
+        }
+        let msg = "Keep Lantern's files in their own folder?\n\n\
+            This version keeps everything Lantern uses (ROMs, fan games, patches, gifts, its game art, console files and imports) together in ~/Games/Lantern, apart from your other games. Yours are still loose in ~/Games.\n\n\
+            Moving renames the folders (nothing is copied or deleted), updates your library and Steam shortcuts to match, and backs up library.toml first. Saves, play time and settings aren't touched.\n\n\
+            Keep them as they are and Lantern carries on exactly as before. You can move them any time from Settings → Lantern folder.";
+        let lw = self.gfx.lw();
+        self.gfx.fill(0.0, 0.0, lw, 1080.0, rgba(0, 0, 0, 170));
+        let w = 1100.0f32.min(lw - 160.0);
+        let lines: Vec<String> = msg
+            .split('\n')
+            .flat_map(|p| if p.is_empty() { vec![String::new()] } else { wrap(&mut self.gfx, p, 22.0, w - 80.0) })
+            .collect();
+        let h = lines.len() as f32 * 32.0 + 80.0;
+        let (x, y) = ((lw - w) / 2.0, (1080.0 - h) / 2.0);
+        rounded_rect(&mut self.gfx, x, y, w, h, 22.0, settings::with_alpha(settings::theme().panel, 250));
+        for (i, l) in lines.iter().enumerate() {
+            self.gfx.text(l, if i == 0 { 26.0 } else { 22.0 }, i == 0, x + 40.0, y + 40.0 + i as f32 * 32.0, rgba(255, 255, 255, 225), Align::Left);
+        }
+        let xbox = controls::by_letter(&self.lib.button_layout, controls::pad_family());
+        self.gfx.fill(0.0, 998.0, lw, 82.0, settings::with_alpha(settings::theme().shade, 245));
+        hints(&mut self.gfx, &[("A", "Move them"), ("B", "Keep as they are"), ("Esc", "Ask me later")], xbox);
+    }
+
     fn draw_toast(&mut self) {
         let Some((msg, at)) = &self.toast else { return };
         let age = at.elapsed().as_secs_f32();
@@ -1576,6 +2420,11 @@ impl App {
         gfx.grad_h(0.0, 0.0, lw * 0.7, 1080.0, settings::theme().shade, 225, 0);
         gfx.grad_v(0.0, 300.0, lw, 300.0, settings::theme().shade, 0, 235);
         gfx.fill(0.0, 590.0, lw, 490.0, settings::with_alpha(settings::theme().shade, 235));
+        if settings::light().is_some() {
+            // Light palettes: wash the top too, so the clock reads over dark artwork.
+            gfx.grad_v(0.0, 0.0, lw, 260.0, settings::theme().shade, 215, 0);
+        }
+        deco::ambient(gfx);
 
         // Top bar.
         gfx.text("L A N T E R N", 20.0, true, MARGIN, 58.0, rgba(255, 255, 255, 170), Align::Left);
@@ -1588,9 +2437,20 @@ impl App {
             gfx.pill(x, 52.0, bw + 36.0, 34.0, settings::with_alpha(settings::theme().accent, 230));
             gfx.text(&badge, 17.0, true, x + 18.0, 57.0, WHITE, Align::Left);
         }
+        // Beside the clock: the Poké Bank and Settings.
+        {
+            let (cw, _) = gfx.measure(&clock, 24.0, true);
+            let badge_w = update::badge().map(|b| gfx.measure(&b, 17.0, true).0 + 64.0).unwrap_or(0.0);
+            let xb = controls::by_letter(&self.lib.button_layout, controls::pad_family());
+            let right = lw - MARGIN - cw - 44.0 - badge_w;
+            let items = [("Y", "Poké Bank", None), ("Start", "Settings", None)];
+            let w: f32 = items.iter().map(|(b, l, _)| button_chip_width(gfx, b, l, 20.0, xb)).sum::<f32>() + 28.0 * (items.len() - 1) as f32;
+            gfx.pill(right - w - 18.0, 42.0, w + 36.0, 46.0, rgba(0, 0, 0, 130));
+            button_row_right(gfx, &items, right, 50.0, 20.0, xb);
+        }
 
         if n == 0 {
-            gfx.text("No games yet", 60.0, true, MARGIN, 300.0, WHITE, Align::Left);
+            gfx.text("No Games Yet", 60.0, true, MARGIN, 300.0, WHITE, Align::Left);
             gfx.text(
                 &format!("Add games to {}", Library::path().display()),
                 26.0,
@@ -1608,16 +2468,21 @@ impl App {
         let slide = (1.0 - self.fade) * 24.0;
         let ta = (self.fade * 255.0) as u8;
         let bottom = 338.0;
-        if let Some(logo) = &mut self.arts[self.sel].logo {
+        let title_w = if let Some(logo) = &mut self.arts[self.sel].logo {
             gfx.image_fit(logo, MARGIN + slide, 110.0, 560.0, 200.0, ta);
+            560.0
         } else {
             let lines = wrap(gfx, &g.title, 64.0, 1000.0);
             let lh = 76.0;
             let top = 316.0 - lines.len() as f32 * lh;
+            let mut tw: f32 = 0.0;
             for (i, l) in lines.iter().enumerate() {
-                gfx.text(l, 64.0, true, MARGIN + slide, top + i as f32 * lh, rgba(255, 255, 255, ta), Align::Left);
+                tw = tw.max(gfx.text(l, 64.0, true, MARGIN + slide, top + i as f32 * lh, rgba(255, 255, 255, ta), Align::Left));
             }
-        }
+            tw
+        };
+        // The theme's flourish under the title (it regrows when the game changes).
+        deco::underline(gfx, MARGIN + slide, 326.0, title_w);
         let label = system_label(&g.system);
         let (bw, _) = gfx.measure(label, 17.0, true);
         let ac = accent(&g.system);
@@ -1642,7 +2507,7 @@ impl App {
                 let cur = profiles::current(&g);
                 let fav = profiles::favorite(&g);
                 let pos = list.iter().position(|p| *p == cur).unwrap_or(0) + 1;
-                let label = format!("Save: {}{}   ·   {} of {}   ·   LB / RB to switch", if cur == fav { "★ " } else { "" }, cur, pos, list.len());
+                let label = format!("Save: {}{}   ·   {} of {}   ·   LB / RB to switch", if cur == fav { "★ " } else { "" }, profiles::label(&g, &cur), pos, list.len());
                 let w = gfx.text(&label, 20.0, true, MARGIN + slide, bottom + 44.0, rgba(255, 255, 255, ta), Align::Left);
                 gfx.hit(MARGIN + slide - 6.0, bottom + 38.0, w + 12.0, 34.0, Hit::Key(Keycode::RightBracket));
             }
@@ -1683,18 +2548,35 @@ impl App {
                     continue;
                 }
                 gfx.hit(cx, cy, w, h, Hit::Card(i));
+                deco::card(i, cx, cy, w, h);
                 if i == self.sel && focus {
                     self.sel_card = (cx, cy, w, h);
                     let pad = 5.0;
                     rounded_rect(gfx, cx - pad, cy - pad, w + pad * 2.0, h + pad * 2.0, 17.0, rgba(255, 255, 255, (a as f32 * 0.92) as u8));
                 }
                 let game = &self.lib.games[i];
+                let ball_ink = self.arts[i].ball_ink;
                 match &mut self.arts[i].card {
                     Some(t) => {
                         t.set_alpha_mod(a);
                         let _ = gfx.canvas.copy(t, None, gfx.r(cx, cy, w, h));
+                        if i == self.sel && focus {
+                            deco::selection(gfx, cx, cy, w, h, 12.0);
+                        }
+                        if let Some(ink) = ball_ink {
+                            // The title on the ball's lower half, under the button.
+                            let lines = wrap(gfx, &game.title, 22.0 * z, w - 28.0);
+                            let n = lines.len().min(3);
+                            let top = cy + h * 0.78 - n as f32 * 14.0 * z;
+                            for (li, l) in lines.iter().take(3).enumerate() {
+                                gfx.text(l, 22.0 * z, true, cx + w / 2.0, top + li as f32 * 28.0 * z, rgba(ink.r, ink.g, ink.b, a), Align::Center);
+                            }
+                        }
                     }
                     None => {
+                        if i == self.sel && focus {
+                            deco::selection(gfx, cx, cy, w, h, 12.0);
+                        }
                         let c = accent(&game.system);
                         rounded_rect(gfx, cx, cy, w, h, 12.0, rgba(c.r / 2, c.g / 2, c.b / 2, a));
                         gfx.grad_v(cx, cy, w, h, rgba(c.r, c.g, c.b, a), 255, 40);
@@ -1721,7 +2603,7 @@ impl App {
         } else if self.quit_confirm {
             hints(gfx, &[("A", "Quit Lantern"), ("B", "Stay")], xbox);
         } else {
-            hints(gfx, &[("A", "Options"), ("X", "Add game"), ("Y", "Poké Bank"), ("View", "Saves"), ("Start", "Settings"), ("Esc", "Quit")], xbox);
+            hints(gfx, &[("A", "Options"), ("X", "Add game"), ("View", "Saves"), ("Esc", "Quit")], xbox);
         }
     }
 
@@ -1808,6 +2690,7 @@ fn typing(mode: &Mode) -> bool {
         Mode::Add(v) => v.typing,
         Mode::Bank(v) => v.typing || v.dex.as_ref().is_some_and(|d| d.typing),
         Mode::Settings(v) => v.typing,
+        Mode::Saves(v) => v.typing,
         _ => false,
     }
 }
@@ -1829,26 +2712,77 @@ fn feed_text(mode: &mut Mode, ev: &Event) {
         Mode::Settings(v) => {
             v.text_event(ev);
         }
+        Mode::Saves(v) => {
+            v.text_event(ev);
+        }
         _ => {}
     }
 }
 
-fn hint_label(btn: &str, xbox: bool) -> String {
+/// The physical pad button a hint names (hints use Xbox names).
+fn hint_pad(btn: &str, xbox: bool) -> Option<controls::PadB> {
     use controls::PadB;
+    Some(match btn {
+        "A" => if xbox { PadB::South } else { PadB::East },
+        "B" => if xbox { PadB::East } else { PadB::South },
+        "X" => PadB::West,
+        "Y" => PadB::North,
+        "View" => PadB::Back,
+        "Start" => PadB::Start,
+        "LB" => PadB::LB,
+        "RB" => PadB::RB,
+        "LT" => PadB::LT,
+        "RT" => PadB::RT,
+        _ => return None,
+    })
+}
+
+fn hint_label(btn: &str, xbox: bool) -> String {
     if controls::pad_name().is_none() {
         return btn.to_string();
     }
-    let fam = controls::pad_family();
-    let b = match btn {
-        "A" => Some(if xbox { PadB::South } else { PadB::East }),
-        "B" => Some(if xbox { PadB::East } else { PadB::South }),
-        "X" => Some(PadB::West),
-        "Y" => Some(PadB::North),
-        "View" => Some(PadB::Back),
-        "Start" => Some(PadB::Start),
-        _ => None,
+    hint_pad(btn, xbox).map(|b| b.label(controls::pad_family()).to_string()).unwrap_or_else(|| btn.to_string())
+}
+
+/// PlayStation's symbols are small in the font; draw them larger.
+pub fn glyph_scale(t: &str) -> f32 {
+    match t {
+        "×" => 1.9,
+        "○" | "□" | "△" => 1.45,
+        _ => 1.0,
+    }
+}
+
+/// How a hint's button chip looks: (text, fill, ink). Face buttons take their pad's
+/// colours (and PlayStation its symbols); everything else is a white chip.
+pub fn chip_face(btn: &str, xbox: bool) -> (String, Color, Color) {
+    use controls::{Family, PadB};
+    let style = settings::get().chip_style;
+    let (plain_fill, plain_ink) = match style.as_str() {
+        "dark" => (rgba(62, 66, 78, 255), rgba(255, 255, 255, 255)),
+        "black" => (rgba(0, 0, 0, 255), rgba(255, 255, 255, 255)),
+        _ => (rgba(255, 255, 255, 235), rgba(12, 14, 20, 255)),
     };
-    b.map(|b| b.label(fam).to_string()).unwrap_or_else(|| btn.to_string())
+    let plain = (hint_label(btn, xbox), plain_fill, plain_ink);
+    let Some(b) = hint_pad(btn, xbox) else { return plain };
+    // Without a controller the hints use Xbox letters, so use Xbox colours too.
+    let fam = if controls::pad_name().is_some() { controls::pad_family() } else { Family::Xbox };
+    let Some((fill, ink)) = b.colors(fam) else { return plain };
+    let (fill, ink) = match style.as_str() {
+        "mono" | "dark" => (plain_fill, plain_ink),
+        // Black chips, only the letter in the button's colour (the fill, unless the
+        // fill is a dark PlayStation / Deck button whose symbol carries the colour).
+        "black" => (plain_fill, if fill.r as u32 + fill.g as u32 + fill.b as u32 > 300 { fill } else { ink }),
+        _ => (fill, ink),
+    };
+    let text = match (fam, b) {
+        (Family::PlayStation, PadB::South) => "×".to_string(),
+        (Family::PlayStation, PadB::East) => "○".to_string(),
+        (Family::PlayStation, PadB::West) => "□".to_string(),
+        (Family::PlayStation, PadB::North) => "△".to_string(),
+        _ => plain.0,
+    };
+    (text, fill, ink)
 }
 
 fn rounded_rect(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) {
@@ -1899,7 +2833,7 @@ fn main() {
 }
 
 fn encrypted_dir() -> PathBuf {
-    config::home().join("Games/ROMs/3DS/encrypted (needs decrypting)")
+    config::games_dir().join("ROMs/3DS/encrypted (needs decrypting)")
 }
 
 /// "0004000000055D00 Pokemon X (CTR-P-EKJA) (v0.2.0) (W).legit" -> "Pokémon X"
@@ -1937,7 +2871,7 @@ fn decrypt_cmd(files: &[String], inspect_only: bool) -> Result<(), String> {
         return Ok(());
     }
     let keys = ctr3ds::Keys::load()?;
-    let out_dir = config::home().join("Games/ROMs/3DS");
+    let out_dir = config::games_dir().join("ROMs/3DS");
     let (mut ok, mut failed) = (0, 0);
     // Games before their updates, so updates land after the base title exists.
     list.sort_by_key(|p| ctr3ds::Cia::open(p).map(|c| c.kind() != "game").unwrap_or(true));
@@ -2063,18 +2997,23 @@ fn draw_pc_overlay(gfx: &mut Gfx, game: &Game, sel: usize, speed: u32, hooked: b
     gfx.canvas.set_draw_color(th.bg);
     gfx.canvas.clear();
     gfx.grad_v(0.0, 0.0, lw, 420.0, settings::with_alpha(th.accent, 255), 60, 0);
-    gfx.text(if hooked { "PAUSED" } else { "LANTERN" }, 22.0, true, MARGIN, 120.0, rgba(255, 255, 255, 150), Align::Left);
-    gfx.text(&game.title, 52.0, true, MARGIN, 155.0, WHITE, Align::Left);
+    // Over a game the theme stays in the background: decorations much fainter.
+    deco::set_strength(0.35);
+    deco::ambient(gfx);
+    gfx.text(if hooked { "PAUSED" } else { "LANTERN" }, 22.0, true, MARGIN, 120.0, settings::with_alpha(th.accent, 255), Align::Left);
+    let tw = gfx.text(&game.title, 52.0, true, MARGIN, 155.0, WHITE, Align::Left);
+    deco::underline(gfx, MARGIN, 222.0, tw);
     for (i, item) in pc_menu_items(hooked).iter().enumerate() {
         let y = 290.0 + i as f32 * 62.0;
         let label = match *item {
             "Speed" => format!("Speed: {}", if speed <= 1 { "Normal".to_string() } else { format!("{speed}×") }),
-            other => other.to_string(),
+            other => title_case(other),
         };
         if i == sel {
             let (tw, _) = gfx.measure(&label, 30.0, true);
             gfx.pill(MARGIN - 28.0, y - 8.0, tw + 56.0, 54.0, WHITE);
             gfx.text(&label, 30.0, true, MARGIN, y, rgba(12, 14, 20, 255), Align::Left);
+            deco::selection(gfx, MARGIN - 28.0, y - 8.0, tw + 56.0, 54.0, 27.0);
         } else {
             gfx.text(&label, 30.0, false, MARGIN, y, rgba(255, 255, 255, 200), Align::Left);
         }
@@ -2197,19 +3136,45 @@ fn run() -> Result<(), String> {
         println!("{}", update::check_blocking(a == "--update"));
         return Ok(());
     }
+    if let Some(i) = std::env::args().position(|a| a == "--probe") {
+        return probe::run(&std::env::args().skip(i + 1).collect::<Vec<_>>());
+    }
     let windowed = std::env::args().any(|a| a == "--windowed");
+    // Older installs keep the old ~/Games layout until the player agrees to move into
+    // ~/Games/Lantern (asked below, in the window, or with --move-to-lantern-folder).
+    lanternfolder::startup();
+    if std::env::args().any(|a| a == "--move-to-lantern-folder") {
+        if !lanternfolder::can_move() {
+            println!("Lantern's files are already in {}", lanternfolder::new_dir().display());
+        } else {
+            for l in lanternfolder::move_now() {
+                println!("{l}");
+            }
+        }
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--keep-folders") {
+        if lanternfolder::can_move() {
+            lanternfolder::keep();
+            println!("Keeping Lantern's files where they are in ~/Games. Settings → Lantern folder moves them any time.");
+        } else {
+            println!("Lantern's files are already in {}", lanternfolder::new_dir().display());
+        }
+        return Ok(());
+    }
     let mut lib = Library::load()?;
     let args: Vec<String> = std::env::args().collect();
-    const FLAGS: [&str; 29] = [
+    const FLAGS: [&str; 31] = [
         "--detect", "--scan-art",
         "--windowed", "--fetch-art", "--bank", "--bank-sprites", "--tidy", "--import-pokesprite", "--bank-dump", "--analyze-save", "--import", "--rom", "--bank-selftest", "--bank-crosstest", "--pc-unhook", "--setup", "--gifts", "--send-gift", "--patch", "--build", "--doctor",
         "--decrypt", "--decrypt-inspect", "--decrypt-help", "--decrypt-selftest", "--import-console-files", "--help", "-h", "--version",
+        "--move-to-lantern-folder", "--keep-folders",
     ];
     if let Some(bad) = args.iter().skip(1).find(|a| a.starts_with('-') && !FLAGS.contains(&a.as_str())) {
         return Err(format!("unknown option {bad}. Options: {}", FLAGS.join(" ")));
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("lantern [--windowed]\n\nTools:\n  --doctor            check games, patches, cores, saves\n  --build             build ROM hacks from clean ROM + patch\n  --fetch-art         fill in missing artwork\n  --bank              list every Pokémon in every save\n  --analyze-save FILE work out any Pokémon save on its own (add --import to copy its Pokémon into the bank, --rom FILE for a hack's ROM)\n  --decrypt [FILES]   decrypt 3DS CIAs with your console's keys\n  --decrypt-inspect   show what each CIA is (no keys needed)\n  --decrypt-help      how to get the key files from your 3DS\n  --decrypt-selftest  check the decryptor with made-up keys\n  --import-console-files FILE  import 3DS keys / DS BIOS / firmware from a zip, 7z, folder or file (like Settings → Import console files)");
+        println!("lantern [--windowed]\n\nTools:\n  --doctor            check games, patches, cores, saves\n  --build             build ROM hacks from clean ROM + patch\n  --fetch-art         fill in missing artwork\n  --bank              list every Pokémon in every save\n  --analyze-save FILE work out any Pokémon save on its own (add --import to copy its Pokémon into the bank, --rom FILE for a hack's ROM)\n  --decrypt [FILES]   decrypt 3DS CIAs with your console's keys\n  --decrypt-inspect   show what each CIA is (no keys needed)\n  --decrypt-help      how to get the key files from your 3DS\n  --decrypt-selftest  check the decryptor with made-up keys\n  --import-console-files FILE  import 3DS keys / DS BIOS / firmware from a zip, 7z, folder or file (like Settings → Import console files)\n  --move-to-lantern-folder  move an older install's files from ~/Games into ~/Games/Lantern\n  --keep-folders      keep an older install's files where they are (don't ask again)");
         return Ok(());
     }
     if let Some(i) = args.iter().position(|a| a == "--import-console-files") {
@@ -2373,7 +3338,7 @@ fn run() -> Result<(), String> {
     if args.iter().any(|a| a == "--tidy") {
         bank::tidy_backups();
         let lines = firstrun::adopt(&lib);
-        println!("{}", if lines.is_empty() { "Every library file is already in ~/Games".to_string() } else { lines.join("\n") });
+        println!("{}", if lines.is_empty() { format!("Every library file is already in {}", config::games_dir_label()) } else { lines.join("\n") });
         return Ok(());
     }
     if args.iter().any(|a| a == "--bank-sprites") {
@@ -2459,6 +3424,7 @@ fn run() -> Result<(), String> {
         col_scroll: Vec::new(),
         toast: None,
         notice: None,
+        folder_ask: lanternfolder::should_ask(),
         quit_confirm: false,
         art_dirty: false,
         auto_rx: None,
@@ -2468,15 +3434,15 @@ fn run() -> Result<(), String> {
         osk: osk::Osk::default(),
         lib,
     };
-    // Library files outside ~/Games (Downloads, other programs' folders) are kept in
-    // ~/Games so nothing is lost when those are cleared.
+    // Library files outside ~/Games/Lantern (Downloads, other programs' folders) are kept
+    // in ~/Games/Lantern so nothing is lost when those are cleared.
     crate::bank::tidy_backups();
     let kept = firstrun::adopt(&app.lib);
     if !kept.is_empty() {
         if let Ok(l) = Library::load() {
             app.lib = l;
         }
-        app.toast(format!("Kept {} game file{} in ~/Games", kept.len(), if kept.len() == 1 { "" } else { "s" }));
+        app.toast(format!("Kept {} game file{} in {}", kept.len(), if kept.len() == 1 { "" } else { "s" }, config::games_dir_label()));
     }
     // Anything that stops games from starting (a missing core, no Wine): say so now
     // rather than when a game is opened.
@@ -2573,14 +3539,22 @@ fn run() -> Result<(), String> {
 
     let debug = std::env::var_os("LANTERN_DEBUG").is_some();
     let (mut fps_frames, mut fps_t) = (0u32, Instant::now());
+    // The slowest frame in each second, in ms (a hitch shows here, not in the average).
+    let (mut frame_t, mut worst_ms) = (Instant::now(), 0.0f32);
     // Test hook: LANTERN_TEST_EXT="cmd" runs it as an external game 3 s in; quits at 15 s.
     let mut test_ext = std::env::var("LANTERN_TEST_EXT").ok();
 
     'main: loop {
+        // Theme decorations show fully unless a screen tones them down (in-game menus).
+        deco::set_strength(1.0);
         xbox = controls::by_letter(&app.lib.button_layout, controls::pad_family());
         if debug {
             fps_frames += 1;
+            worst_ms = worst_ms.max(frame_t.elapsed().as_secs_f32() * 1000.0);
+            frame_t = Instant::now();
             if fps_t.elapsed() >= Duration::from_secs(1) {
+                eprint!("lantern: slowest frame {:.1} ms; ", worst_ms);
+                worst_ms = 0.0;
                 eprintln!("lantern: {} fps ({})", fps_frames, match mode { Mode::Library => "library", Mode::Playing(_) => "playing", Mode::External { .. } => "external", Mode::Bank(_) => "bank", Mode::Add(_) => "add", Mode::Settings(_) => "settings", Mode::Controls(_) => "controls", Mode::Saves(_) => "saves", Mode::Route(_) => "route" });
                 fps_frames = 0;
                 fps_t = Instant::now();
@@ -3008,6 +3982,32 @@ fn run() -> Result<(), String> {
                 _ => {}
             }
             let nav = nav_from_event(&ev, &mut pads, xbox);
+            if app.folder_ask {
+                match nav {
+                    Some(Nav::Accept) => {
+                        app.folder_ask = false;
+                        let lines = lanternfolder::move_now();
+                        app.reload(None);
+                        let left: Vec<&String> = lines.iter().filter(|l| !l.starts_with("Moved ")).collect();
+                        let moved = lines.len() - left.len();
+                        let mut msg = format!("Moved {moved} folder{} into ~/Games/Lantern. Your library points at the new places.", if moved == 1 { "" } else { "s" });
+                        for l in left {
+                            msg.push('\n');
+                            msg.push_str(l);
+                        }
+                        msg.push_str("\nThe full list is in ~/.local/share/lantern/lantern-folder.log.");
+                        app.notice = Some(msg);
+                    }
+                    Some(Nav::Back) => {
+                        app.folder_ask = false;
+                        lanternfolder::keep();
+                        app.toast("Kept as they are · Settings → Lantern folder moves them any time");
+                    }
+                    Some(Nav::Menu) => app.folder_ask = false,
+                    _ => {}
+                }
+                continue;
+            }
             if app.notice.is_some() {
                 if matches!(nav, Some(Nav::Accept | Nav::Back | Nav::Menu)) {
                     app.notice = None;
@@ -3026,6 +4026,11 @@ fn run() -> Result<(), String> {
                 };
                 for e in app.osk.event(&ev, xbox, dir) {
                     feed_text(&mut mode, &e);
+                }
+                if let Mode::Saves(v) = &mut mode {
+                    if std::mem::take(&mut v.close_now) {
+                        mode = Mode::Library;
+                    }
                 }
                 continue;
             }
@@ -3060,7 +4065,19 @@ fn run() -> Result<(), String> {
                             if let Err(e) = profiles::set_favorite(&game, &p) {
                                 app.toast(e);
                             }
-                            app.toast(format!("{}: playing save “{p}”", game.title));
+                            app.toast(format!("{}: playing save “{}”", game.title, profiles::label(&game, &p)));
+                        }
+                        Pick::NewSave => {
+                            app.game_menu = None;
+                            match profiles::create(&game, "Save", None) {
+                                Ok(n) => {
+                                    if let Err(e) = profiles::set_favorite(&game, &n) {
+                                        app.toast(e);
+                                    }
+                                    next = Some(Mode::Saves(Box::new(saves_ui::SavesView::nickname_for(app.lib.clone(), game, n))));
+                                }
+                                Err(e) => app.toast(e),
+                            }
                         }
                         Pick::ProfilesScreen => {
                             app.game_menu = None;
@@ -3069,6 +4086,10 @@ fn run() -> Result<(), String> {
                         Pick::Gifts => {
                             app.game_menu = None;
                             next = Some(Mode::Saves(Box::new(saves_ui::SavesView::gifts_for(app.lib.clone(), game))));
+                        }
+                        Pick::CuteCharm => {
+                            app.game_menu = None;
+                            next = Some(Mode::Saves(Box::new(saves_ui::SavesView::cutecharm_for(app.lib.clone(), game))));
                         }
                         Pick::Bank => {
                             app.game_menu = None;
@@ -3162,7 +4183,7 @@ fn run() -> Result<(), String> {
                         Some(n) => v.nav(n == Nav::Up, n == Nav::Down, matches!(n, Nav::Back | Nav::Menu | Nav::Saves)),
                         None => saves_ui::Act::None,
                     };
-                    if let saves_ui::Act::Close = act {
+                    if matches!(act, saves_ui::Act::Close) || std::mem::take(&mut v.close_now) {
                         next = Some(Mode::Library);
                     }
                 }
@@ -3179,6 +4200,10 @@ fn run() -> Result<(), String> {
                         settings_ui::Act::Close => next = Some(Mode::Library),
                         settings_ui::Act::Controls => next = Some(Mode::Controls(Box::new(controls_ui::ControlsView::new(app.lib.clone(), None)))),
                         settings_ui::Act::Import => next = Some(Mode::Add(Box::new(add_ui::AddView::import_system_files(app.lib.clone())))),
+                        settings_ui::Act::MoveFolder => {
+                            app.folder_ask = true;
+                            next = Some(Mode::Library);
+                        }
                         settings_ui::Act::Restart => match update::restart() {
                             Ok(()) => break 'main,
                             Err(e) => app.toast(e),
@@ -3323,9 +4348,14 @@ fn run() -> Result<(), String> {
                     if let Some(t) = view.toast.take() {
                         app.toast(t);
                     }
-                    // View / V: the filter panel.
-                    if n == Some(Nav::Saves) {
+                    // Menu (Start) / S / F1: the filter panel; View (Select) / V: list or tiles
+                    // (with the filter panel open, View closes it).
+                    if n == Some(Nav::Settings) || (n == Some(Nav::Saves) && view.filter_open()) {
                         view.toggle_filter();
+                        continue;
+                    }
+                    if n == Some(Nav::Saves) {
+                        view.toggle_tiles();
                         continue;
                     }
                     let act = view.nav(
@@ -3340,6 +4370,12 @@ fn run() -> Result<(), String> {
                     }
                 }
                 Mode::Playing(s) => {
+                    if s.nuz_view.is_some() {
+                        if let Some(n) = nav {
+                            s.nuz_nav(n);
+                        }
+                        continue;
+                    }
                     if s.browse.is_some() {
                         if let Some(n) = nav {
                             s.browse_nav(n);
@@ -3357,7 +4393,7 @@ fn run() -> Result<(), String> {
                                 s.menu_popup = None;
                                 let item = s.menu_items()[i];
                                 s.menu_choose(item, &choice);
-                                if s.browse.is_some() {
+                                if s.browse.is_some() || s.nuz_view.is_some() {
                                     s.menu = None;
                                 }
                             }
@@ -3379,7 +4415,7 @@ fn run() -> Result<(), String> {
                             if opts.len() == 1 {
                                 // Only one thing to do: do it.
                                 s.menu_choose(item, &opts[0]);
-                                if s.browse.is_some() {
+                                if s.browse.is_some() || s.nuz_view.is_some() {
                                     s.menu = None;
                                 }
                             } else if !opts.is_empty() {
@@ -3410,7 +4446,7 @@ fn run() -> Result<(), String> {
                                 }
                             }
                             "Reset" => {
-                                s.core.reset();
+                                s.reset();
                                 s.close_menu();
                             }
                             _ => next = Some(Mode::Library),
@@ -3492,6 +4528,9 @@ fn run() -> Result<(), String> {
                     app.toast(t);
                 }
                 v.changed = false;
+                if v.typing != video.text_input().is_active() {
+                    if v.typing { video.text_input().start() } else { video.text_input().stop() }
+                }
             }
             Mode::Settings(v) => {
                 if v.want_paste {
@@ -3547,6 +4586,30 @@ fn run() -> Result<(), String> {
                         s.audio.pause();
                     }
                 }
+                // Test hook: LANTERN_TEST_STATE_AT=<seconds> loads the save state once.
+                if let Some(at) = std::env::var("LANTERN_TEST_STATE_AT").ok().and_then(|v| v.parse::<f32>().ok()) {
+                    if t0.elapsed().as_secs_f32() >= at {
+                        std::env::remove_var("LANTERN_TEST_STATE_AT");
+                        eprintln!("lantern: {}", s.load_state());
+                    }
+                }
+                // Test hooks: LANTERN_TEST_HUNT="games@seconds" starts a shiny hunt;
+                // LANTERN_TEST_HUNT_KEEP="game@seconds" keeps one of its games.
+                for (var, start) in [("LANTERN_TEST_HUNT", true), ("LANTERN_TEST_HUNT_KEEP", false)] {
+                    let Some((n, at)) = std::env::var(var).ok().and_then(|v| {
+                        let (n, at) = v.split_once('@')?;
+                        Some((n.parse::<usize>().ok()?, at.parse::<f32>().ok()?))
+                    }) else { continue };
+                    if t0.elapsed().as_secs_f32() >= at {
+                        std::env::remove_var(var);
+                        let msg = if start {
+                            s.start_hunt(n).map(|_| format!("hunt started: {n}")).unwrap_or_else(|e| e)
+                        } else {
+                            s.stop_hunt(n)
+                        };
+                        eprintln!("lantern: {msg}");
+                    }
+                }
                 if s.menu.is_none() {
                     // The game is laid out in output pixels; on a scaled display (HiDPI)
                     // the mouse comes in window coordinates, so convert it first.
@@ -3570,7 +4633,7 @@ fn run() -> Result<(), String> {
                                 });
                             }
                             "reset" => {
-                                s.core.reset();
+                                s.reset();
                                 app.toast("Soft reset");
                             }
                             "save_state" => {
@@ -3595,9 +4658,15 @@ fn run() -> Result<(), String> {
                         std::thread::sleep(Duration::from_millis(1));
                     }
                     s.guide.poll(&mut s.core);
+                    for m in s.poll_battle() {
+                        app.toast(m);
+                    }
                     for m in retro::with_host(|h| std::mem::take(&mut h.messages)).unwrap_or_default() {
                         app.toast(m);
                     }
+                }
+                if let Some(t) = s.note.take() {
+                    app.toast(t);
                 }
                 s.upload(&mut app.gfx);
                 let title = app.lib.games[s.idx].title.clone();
@@ -3642,6 +4711,7 @@ fn run() -> Result<(), String> {
             app.osk.reset();
         }
         app.draw_notice();
+        app.draw_folder_ask();
         app.draw_toast();
         if let Some(path) = &shot {
             if t0.elapsed().as_secs_f32() >= shot_secs {
@@ -3687,4 +4757,21 @@ fn run() -> Result<(), String> {
     }
     drop(mode);
     Ok(())
+}
+
+#[cfg(test)]
+mod title_case_tests {
+    use super::title_case;
+
+    #[test]
+    fn buttons_read_as_titles() {
+        assert_eq!(title_case("Load state"), "Load State");
+        assert_eq!(title_case("Quit to library"), "Quit to Library");
+        assert_eq!(title_case("Import Console files…"), "Import Console Files…");
+        assert_eq!(title_case("Fast-forward speed"), "Fast-Forward Speed");
+        assert_eq!(title_case("Speed: 3×"), "Speed: 3×");
+        assert_eq!(title_case("PokéSprite gen 8"), "PokéSprite Gen 8");
+        assert_eq!(title_case("✓  FireRed"), "✓  FireRed");
+        assert_eq!(title_case("Route guide: panel shown"), "Route Guide: Panel Shown");
+    }
 }

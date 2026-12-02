@@ -12,8 +12,11 @@ pub enum Pick {
     Play,
     /// Play this save profile from now on.
     Profile(String),
+    /// Start a brand-new empty save for this game (and name it).
+    NewSave,
     ProfilesScreen,
     Gifts,
+    CuteCharm,
     Bank,
     Route,
     Controls,
@@ -43,8 +46,10 @@ enum Key {
     Manage,
     Back,
     Profile(String),
+    NewSave,
     Profiles,
     Gifts,
+    CuteCharm,
     Bank,
     Route,
     Controls,
@@ -85,26 +90,30 @@ impl GameMenu {
                 if profiles::supported(g) {
                     let fav = profiles::favorite(g);
                     let star = if self.profile == fav { " ★" } else { "" };
-                    v.push((format!("Save: {}{star}   ▸", self.profile), Key::Save));
+                    v.push((format!("Save: {}{star}   ▸", profiles::label(g, &self.profile)), Key::Save));
                 }
                 v.push(("Misc.   ▸".into(), Key::Misc));
                 v.push(("Manage   ▸".into(), Key::Manage));
             }
             Level::Save => {
-                title = Some("Which save to play".to_string());
+                title = Some("Which Save?".to_string());
                 let fav = profiles::favorite(g);
                 for p in profiles::list(g) {
                     let mark = if p == self.profile { "●  " } else { "    " };
                     let star = if p == fav { " ★" } else { "" };
                     let when = profiles::modified(g, &p).map(|d| format!("  ·  {}", d.format("%b %-d, %H:%M"))).unwrap_or_else(|| "  ·  not saved yet".into());
-                    v.push((format!("{mark}{p}{star}{when}"), Key::Profile(p)));
+                    v.push((format!("{mark}{}{star}{when}", profiles::label(g, &p)), Key::Profile(p)));
                 }
+                v.push(("＋  Start a new save…".into(), Key::NewSave));
                 v.push(("Manage save profiles…".into(), Key::Profiles));
                 v.push(("◀  Back".into(), Key::Back));
             }
             Level::Misc => {
                 if crate::gifts::target(g).is_some() {
                     v.push(("Event gifts…".into(), Key::Gifts));
+                }
+                if crate::cutecharm::supported(g) {
+                    v.push(("Cute Charm shinies…".into(), Key::CuteCharm));
                 }
                 v.push(("Poké Bank".into(), Key::Bank));
                 v.push(("Route guide".into(), Key::Route));
@@ -119,7 +128,7 @@ impl GameMenu {
                 v.push(("◀  Back".into(), Key::Back));
             }
             Level::RemoveHow => {
-                title = Some(format!("Remove {}?  Saves are always kept.", g.title));
+                title = Some(format!("Remove {}? Its saves are always kept.", g.title));
                 v.push(("Remove from the library only".into(), Key::RemoveHow(false)));
                 if crate::add_ui::can_trash(g) {
                     v.push(("Remove and move the game file to the Trash".into(), Key::RemoveHow(true)));
@@ -186,8 +195,10 @@ impl GameMenu {
                 self.show(Level::Top, 0);
                 Pick::Profile(p)
             }
+            Key::NewSave => Pick::NewSave,
             Key::Profiles => Pick::ProfilesScreen,
             Key::Gifts => Pick::Gifts,
+            Key::CuteCharm => Pick::CuteCharm,
             Key::Bank => Pick::Bank,
             Key::Route => Pick::Route,
             Key::Controls => Pick::Controls,
