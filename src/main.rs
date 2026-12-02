@@ -3149,12 +3149,17 @@ fn make_gfx(video: &sdl2::VideoSubsystem, windowed: bool) -> Result<Gfx, String>
 fn run() -> Result<(), String> {
     if std::env::args().any(|a| a == "--log") {
         // Where Lantern's log is, and its end.
+        // Written without println!, which panics when the reader goes away (`| head`).
+        use std::io::Write;
         let p = diag::path();
-        println!("{}", p.display());
         let text = std::fs::read_to_string(&p).unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "{}", p.display());
         for l in &lines[lines.len().saturating_sub(80)..] {
-            println!("{l}");
+            if writeln!(out, "{l}").is_err() {
+                break;
+            }
         }
         return Ok(());
     }
