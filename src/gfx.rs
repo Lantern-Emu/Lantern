@@ -156,6 +156,13 @@ impl Gfx {
         )
     }
 
+    /// A logical rect in window pixels without rounding, for things that move
+    /// smoothly (drawn with the float copies, so they glide between pixels).
+    pub fn rf(&self, x: f32, y: f32, w: f32, h: f32) -> sdl2::rect::FRect {
+        let s = self.s;
+        sdl2::rect::FRect::new(x * s, y * s, (w * s).max(0.5), (h * s).max(0.5))
+    }
+
     /// Registers a clickable logical rect.
     pub fn hit(&mut self, x: f32, y: f32, w: f32, h: f32, what: Hit) {
         let r = self.r(x, y, w, h);

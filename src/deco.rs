@@ -860,7 +860,7 @@ fn sprite(gfx: &mut Gfx, s: Shape, cx: f32, cy: f32, w: f32, h: f32, deg: f32, c
         }
     };
     let add = glows(s) && !crate::settings::light().is_some();
-    let r = gfx.r(cx - w / 2.0, cy - h / 2.0, w, h);
+    let r = gfx.rf(cx - w / 2.0, cy - h / 2.0, w, h);
     SPRITES.with(|m| {
         let mut m = m.borrow_mut();
         if m.len() > 400 {
@@ -876,7 +876,7 @@ fn sprite(gfx: &mut Gfx, s: Shape, cx: f32, cy: f32, w: f32, h: f32, deg: f32, c
             t.set_blend_mode(if add { BlendMode::Add } else { BlendMode::Blend });
             t.set_color_mod(c.r, c.g, c.b);
             t.set_alpha_mod(c.a);
-            let _ = gfx.canvas.copy_ex(t, None, r, deg as f64, None, false, false);
+            let _ = gfx.canvas.copy_ex_f(t, None, r, deg as f64, None, false, false);
         }
     });
 }
@@ -943,13 +943,8 @@ fn flying_img() -> Option<RgbaImage> {
 /// Draws a silhouette (0 standing, 1 flying) with its bottom centre at (cx, bottom):
 /// standing `size` tall, flying `size` long; `ws` / `hs` squash it, `flip` faces it
 /// right. False if there isn't one.
-#[allow(clippy::too_many_arguments)]
-fn silhouette(gfx: &mut Gfx, which: usize, cx: f32, bottom: f32, size: f32, ws: f32, hs: f32, deg: f32, c: Color, flip: bool) -> bool {
-    silhouette_at(gfx, which, cx, bottom, size, ws, hs, deg, c, flip, false)
-}
-
-/// As `silhouette`, turning `deg` about its top centre when `from_top` (hanging and
-/// swinging from its claws) instead of its middle.
+/// Also turning `deg` about its top centre when `from_top` (hanging and swinging from
+/// its claws) instead of its middle.
 #[allow(clippy::too_many_arguments)]
 fn silhouette_at(gfx: &mut Gfx, which: usize, cx: f32, bottom: f32, size: f32, ws: f32, hs: f32, deg: f32, c: Color, flip: bool, from_top: bool) -> bool {
     if size < 1.0 || c.a == 0 {
@@ -971,9 +966,9 @@ fn silhouette_at(gfx: &mut Gfx, which: usize, cx: f32, bottom: f32, size: f32, w
         t.set_alpha_mod(c.a);
         // The flying picture climbs nose-up; level it most of the way.
         let deg = if which == 1 { deg + if flip { 15.0 } else { -15.0 } } else { deg };
-        let r = gfx.r(cx - w / 2.0, bottom - h, w, h);
-        let pivot = from_top.then(|| sdl2::rect::Point::new(r.width() as i32 / 2, 0));
-        let _ = gfx.canvas.copy_ex(t, None, r, deg as f64, pivot, flip, false);
+        let r = gfx.rf(cx - w / 2.0, bottom - h, w, h);
+        let pivot = from_top.then(|| sdl2::rect::FPoint::new(r.width() / 2.0, 0.0));
+        let _ = gfx.canvas.copy_ex_f(t, None, r, deg as f64, pivot, flip, false);
         true
     })
 }
@@ -1109,21 +1104,19 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
     let deep = |a: u8, b: u8| ((a as f32) * 0.72 + (b as f32) * 0.28) as u8;
     let tint = if crate::settings::light().is_some() { rgba(40, 36, 80, 200) } else { rgba(deep(th.bg.r, th.accent.r), deep(th.bg.g, th.accent.g), deep(th.bg.b, th.accent.b), 240) };
     let glow = Color::RGBA(th.accent.r, th.accent.g, th.accent.b, 150);
-    let draw = |gfx: &mut Gfx, which: usize, x: f32, b: f32, ws: f32, hs: f32, deg: f32, flip: bool| {
+    let draw_a = |gfx: &mut Gfx, which: usize, x: f32, b: f32, ws: f32, hs: f32, deg: f32, flip: bool, a: f32, from_top: bool| {
         let size = if which == 0 { TALL } else { LONG };
         // An even rim: the shape in the palette's colour, nudged out each way.
         for (ox, oy) in [(-1.6, 0.0), (1.6, 0.0), (0.0, -1.6), (0.0, 1.6)] {
-            silhouette(gfx, which, x + ox, b + oy, size, ws, hs, deg, fade(glow, 0.6), flip);
+            silhouette_at(gfx, which, x + ox, b + oy, size, ws, hs, deg, fade(glow, 0.6 * a), flip, from_top);
         }
-        silhouette(gfx, which, x, b, size, ws, hs, deg, tint, flip);
+        silhouette_at(gfx, which, x, b, size, ws, hs, deg, fade(tint, a), flip, from_top);
     };
+    let draw = |gfx: &mut Gfx, which: usize, x: f32, b: f32, ws: f32, hs: f32, deg: f32, flip: bool| draw_a(gfx, which, x, b, ws, hs, deg, flip, 1.0, false);
     // Hanging: the same, swinging from its top.
-    let hang = |gfx: &mut Gfx, x: f32, b: f32, ws: f32, hs: f32, deg: f32, flip: bool| {
-        for (ox, oy) in [(-1.6, 0.0), (1.6, 0.0), (0.0, -1.6), (0.0, 1.6)] {
-            silhouette_at(gfx, 0, x + ox, b + oy, TALL, ws, hs, deg, fade(glow, 0.6), flip, true);
-        }
-        silhouette_at(gfx, 0, x, b, TALL, ws, hs, deg, tint, flip, true);
-    };
+    let hang = |gfx: &mut Gfx, x: f32, b: f32, ws: f32, hs: f32, deg: f32, flip: bool| draw_a(gfx, 0, x, b, ws, hs, deg, flip, 1.0, true);
+    // Poses blend for a moment as it lands and takes off, instead of swapping.
+    const BLEND: f32 = 0.14;
     CHOMP.with(|c| {
         let mut c = c.borrow_mut();
         // First seen: away for a few seconds.
@@ -1320,13 +1313,20 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
                 let deg = if right { ang } else { -ang };
                 let speed = (k * PI).sin();
                 for st in 0..7u32 {
-                    let off = (rnd(st, (t * 8.0) as u32) - 0.5) * 30.0;
-                    let len = 40.0 + rnd(st + 9, (t * 8.0) as u32) * 70.0;
+                    // Each streak keeps its lane and stretches smoothly.
+                    let off = (rnd(st, 17) - 0.5) * 30.0 + (t * 6.0 + st as f32 * 1.7).sin() * 2.0;
+                    let len = 55.0 + 35.0 * (t * 9.0 + st as f32 * 2.3).sin() + rnd(st + 9, 18) * 25.0;
                     let back = if right { -1.0 } else { 1.0 };
                     let (hx, hy) = (x + back * (LONG * 0.45 + len * 0.5), y - 18.0 + off);
                     sprite(gfx, Shape::Glow, hx, hy, len, 2.4, deg, fade(rgba(230, 236, 255, 255), speed * 0.75));
                 }
-                draw(gfx, 1, x, y + 12.0, 1.0, 1.0, deg, right);
+                let since_off = t - since;
+                let blend = (since_off / BLEND).clamp(0.0, 1.0);
+                // (Not from off screen, and not from a top hint, where it hung.)
+                if blend < 1.0 && from.0 > -100.0 && from.0 < lw + 100.0 && from.1 > 140.0 {
+                    draw_a(gfx, 0, from.0, from.1, 1.0, 1.0, 0.0, right, 1.0 - blend, false);
+                }
+                draw_a(gfx, 1, x, y + 12.0, 1.0, 1.0, deg, right, blend.max(0.25), false);
             }
             Doing::Perched { on, since, landed, right } => {
                 // Rides its card or hint. On the title it keeps its spot, stepping in
@@ -1348,6 +1348,11 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
                 let turn = ((clock - 1.6) / 0.5).clamp(0.0, 1.0);
                 let facing = if right == next_right || turn < 0.5 { right } else { next_right };
                 let ws = if right == next_right { 1.0 } else { 0.45 + 0.55 * (turn * PI).cos().abs() };
+                // Just landed: the flying pose fades into the standing one.
+                let blend = (clock / BLEND).clamp(0.0, 1.0);
+                if blend < 1.0 {
+                    draw_a(gfx, 1, x, b + 12.0, 1.0, 1.0, 0.0, right, 1.0 - blend, false);
+                }
                 if let Some((_, cy, _, chh)) = hang_from(on) {
                     // Hanging: claws dug into the hint's lower edge, body dangling below
                     // it and swinging from its grip like a pendulum — a big swing as it
@@ -1932,12 +1937,12 @@ fn meteor(gfx: &mut Gfx, t: f32, k: u32, lw: f32) {
         let (tx, ty) = (x - dx * back, y - dy * back);
         let fd = 1.0 - j as f32 / 26.0;
         let c = if j < 5 { rgba(255, 240, 190, 255) } else if j < 12 { rgba(255, 170, 60, 255) } else { rgba(230, 70, 40, 255) };
-        let wob = (rnd(j, (t * 20.0) as u32) - 0.5) * size * 0.3;
+        let wob = ((t * 17.0 + j as f32 * 0.9).sin() * 0.6 + (t * 29.0 + j as f32 * 2.1).sin() * 0.4) * size * 0.15;
         sprite(gfx, Shape::Glow, tx - dy * wob, ty + dx * wob, size * 1.6 * fd + 4.0, size * 1.6 * fd + 4.0, 0.0, fade(c, fd * 0.55));
     }
     for j in 0..5u32 {
         let back = size * (0.9 + j as f32 * 0.75);
-        let wob = (rnd(j + 50, (t * 14.0) as u32) - 0.5) * size * 0.5;
+        let wob = (t * 13.0 + j as f32 * 1.4).sin() * size * 0.25;
         let (tx, ty) = (x - dx * back - dy * wob, y - dy * back + dx * wob);
         let len = size * (2.6 - j as f32 * 0.3);
         sprite(gfx, Shape::Flame, tx, ty, len * 0.5, len, tail_deg, rgba(255, 255, 255, 230));
