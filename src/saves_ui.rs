@@ -665,7 +665,7 @@ impl SavesView {
             }
         }
         let text_w = sx - px - 16.0;
-        let mut line = |gfx: &mut Gfx, label: &str, value: &str, color: Color, yy: &mut f32| {
+        let line = |gfx: &mut Gfx, label: &str, value: &str, color: Color, yy: &mut f32| {
             gfx.text(label, 14.0, true, px, *yy + 4.0, with_alpha(WHITE, 110), Align::Left);
             let v: String = if gfx.measure(value, 19.0, false).0 > text_w - 90.0 {
                 let mut s = value.to_string();

@@ -16,19 +16,13 @@ pub enum Value {
     /// Plain object: class name and instance variables (names keep their "@").
     Object(Rc<str>, Rc<HashMap<String, Value>>),
     /// Custom-serialised data we don't interpret (_dump / marshal_dump / Data).
-    Opaque(Rc<str>),
+    Opaque(#[allow(dead_code)] Rc<str>),
 }
 
 impl Value {
     pub fn ivar(&self, name: &str) -> Option<&Value> {
         match self {
             Value::Object(_, iv) => iv.get(name),
-            _ => None,
-        }
-    }
-    pub fn class(&self) -> Option<&str> {
-        match self {
-            Value::Object(c, _) => Some(c),
             _ => None,
         }
     }
@@ -49,13 +43,6 @@ impl Value {
     pub fn array(&self) -> Option<&[Value]> {
         match self {
             Value::Array(a) => Some(a),
-            _ => None,
-        }
-    }
-    /// Hash lookup by symbol or string key.
-    pub fn get(&self, key: &str) -> Option<&Value> {
-        match self {
-            Value::Hash(h) => h.iter().find(|(k, _)| k.str().as_deref() == Some(key)).map(|(_, v)| v),
             _ => None,
         }
     }

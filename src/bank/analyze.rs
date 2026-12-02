@@ -46,17 +46,13 @@ pub struct Analysis {
     pub mons: Vec<Mon>,
     pub dex_max: Option<u16>,
     /// The Pokémon format found ("pk3" … "pk7").
+    #[allow(dead_code)]
     pub format: Option<&'static str>,
     /// What gave the save away, one line each (for `lantern --analyze-save`).
     pub evidence: Vec<String>,
 }
 
-/// Works out `save`. Err says what the file is when no Pokémon could be found in it.
-pub fn analyze(save: &[u8]) -> Result<Analysis, String> {
-    analyze_with(save, None)
-}
-
-/// [`analyze`], with the game's ROM when Lantern has it: hacks that renumber species and
+/// Works out `save`, with the game's ROM when Lantern has it: hacks that renumber species and
 /// moves (CFRU) are matched to the official numbers from it, so their Pokémon can be
 /// stored in the bank.
 pub fn analyze_with(save: &[u8], rom: Option<&[u8]>) -> Result<Analysis, String> {

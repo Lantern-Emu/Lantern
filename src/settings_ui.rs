@@ -310,12 +310,6 @@ impl SettingsView {
         true
     }
 
-    pub fn hover(&mut self, i: usize) {
-        if self.popup.is_none() {
-            self.sel = i;
-        }
-    }
-
     pub fn nav(&mut self, up: bool, down: bool, back: bool, lib: &Library) -> Act {
         if let Some(s) = &mut self.guide {
             if back {

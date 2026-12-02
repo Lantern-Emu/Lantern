@@ -48,6 +48,7 @@ pub struct BaseFile {
     pub size: u64,
     pub sha256: String,
     #[serde(default)]
+    #[allow(dead_code)]
     pub crc32: String,
 }
 
@@ -106,6 +107,7 @@ impl PatchSet {
 // ---- reading a 3DS image -------------------------------------------------------
 
 /// An unencrypted NCCH (inside a .3ds / .cci, or a .cxi) and the files in it.
+#[allow(dead_code)] // base, exheader, romfs, l3_off: kept with the parsed header
 pub struct Image {
     f: File,
     base: u64,
@@ -248,9 +250,6 @@ impl Image {
         Ok((size, hex(&h.finalize())))
     }
 
-    pub fn title_id(&self) -> u64 {
-        u64le(&self.header, 0x118)
-    }
 }
 
 /// 3DS code.bin "backwards LZ" decompression.

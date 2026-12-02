@@ -6,7 +6,9 @@
 //! The key below is PKHeX's `PokedexAndSaveFile` key (public modulus and the private
 //! exponent PKHeX ships). It signs save data only; it decrypts nothing.
 
-use aes::cipher::{generic_array::GenericArray, BlockDecrypt, BlockEncrypt, KeyInit};
+use aes::cipher::{generic_array::GenericArray, BlockEncrypt, KeyInit};
+#[cfg(test)]
+use aes::cipher::BlockDecrypt;
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
@@ -185,6 +187,7 @@ fn aes_encrypt(data: &mut [u8]) {
     }
 }
 
+#[cfg(test)]
 fn aes_decrypt(data: &mut [u8]) {
     let n = data.len();
     let (payload, sig) = data.split_at_mut(n - SIG_LEN);
@@ -222,6 +225,7 @@ fn sign_region(data: &mut [u8]) {
     sig.copy_from_slice(&to_be(&s, SIG_LEN));
 }
 
+#[cfg(test)]
 fn verify_region(data: &[u8]) -> Option<Vec<u8>> {
     let n = data.len();
     let e = from_be(&DER[0x7B..0x7E]);
@@ -262,6 +266,7 @@ pub fn sign_save(save: &mut [u8]) -> Result<(), String> {
 }
 
 /// Is the save's signature valid for its current checksum table?
+#[cfg(test)]
 pub fn verify_save(save: &[u8]) -> bool {
     let Some((sig, chk, len)) = places(save) else { return false };
     let hash = Sha256::digest(&save[chk..chk + len]);

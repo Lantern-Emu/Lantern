@@ -343,41 +343,6 @@ impl SaveFile {
     }
 }
 
-/// Facts about a stored Pokémon needed for compatibility checks.
-pub struct Pk3Facts {
-    pub internal_species: u16,
-    pub national: Option<u16>,
-    pub moves: [u16; 4],
-    pub item: u16,
-    pub checksum_ok: bool,
-}
-
-pub fn facts(b: &[u8]) -> Option<Pk3Facts> {
-    let pid = u32le(b, 0);
-    let otid = u32le(b, 4);
-    let key = pid ^ otid;
-    let mut data = [0u8; 48];
-    for i in 0..12 {
-        let w = u32le(b, 0x20 + i * 4) ^ key;
-        data[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
-    }
-    let sum = (0..24).fold(0u16, |a, i| a.wrapping_add(u16le(&data, i * 2)));
-    let order = ORDERS[(pid % 24) as usize].as_bytes();
-    let sub = |c: u8| {
-        let i = order.iter().position(|&x| x == c).unwrap_or(0);
-        data[i * 12..i * 12 + 12].to_vec()
-    };
-    let (g, a) = (sub(b'G'), sub(b'A'));
-    let internal = u16le(&g, 0);
-    Some(Pk3Facts {
-        internal_species: internal,
-        national: dex().gen3_national(internal),
-        moves: [u16le(&a, 0), u16le(&a, 2), u16le(&a, 4), u16le(&a, 6)],
-        item: u16le(&g, 2),
-        checksum_ok: sum == u16le(b, 0x1C),
-    })
-}
-
 /// Highest move id that exists in Gen 3 (Psycho Boost).
 pub const MAX_MOVE: u16 = 354;
 
