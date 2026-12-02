@@ -23584,9 +23584,9 @@ x	Santalune Forest		walk	515	4	4	10
 x	Santalune Forest		walk	10	2	2	10	
 x	Santalune Forest		walk	25	3	4	6	
 x	Santalune Forest		walk	14	4	4	4	
-x	Sea Spirit’s Den		static	144	70	70	100	Chespin as starter / Has been unsuccesfully battled 11 times before
-x	Sea Spirit’s Den		static	145	70	70	100	Fennekin as starter / Has been unsuccesfully battled 11 times before
-x	Sea Spirit’s Den		static	146	70	70	100	Froakie as starter / Has been unsuccesfully battled 11 times before
+x	Sea Spirit’s Den		static	144	70	70	100	Chespin as starter / Has been unsuccessfully battled 11 times before
+x	Sea Spirit’s Den		static	145	70	70	100	Fennekin as starter / Has been unsuccessfully battled 11 times before
+x	Sea Spirit’s Den		static	146	70	70	100	Froakie as starter / Has been unsuccessfully battled 11 times before
 x	Shalour City		good-rod	223	25	25	65	
 x	Shalour City		good-rod	170	25	25	35	
 x	Shalour City		old-rod	370	15	15	100	
@@ -24527,9 +24527,9 @@ y	Santalune Forest		walk	515	4	4	10
 y	Santalune Forest		walk	13	2	2	10	
 y	Santalune Forest		walk	25	3	4	6	
 y	Santalune Forest		walk	11	4	4	4	
-y	Sea Spirit’s Den		static	144	70	70	100	Chespin as starter / Has been unsuccesfully battled 11 times before
-y	Sea Spirit’s Den		static	145	70	70	100	Fennekin as starter / Has been unsuccesfully battled 11 times before
-y	Sea Spirit’s Den		static	146	70	70	100	Froakie as starter / Has been unsuccesfully battled 11 times before
+y	Sea Spirit’s Den		static	144	70	70	100	Chespin as starter / Has been unsuccessfully battled 11 times before
+y	Sea Spirit’s Den		static	145	70	70	100	Fennekin as starter / Has been unsuccessfully battled 11 times before
+y	Sea Spirit’s Den		static	146	70	70	100	Froakie as starter / Has been unsuccessfully battled 11 times before
 y	Shalour City		good-rod	223	25	25	65	
 y	Shalour City		good-rod	170	25	25	35	
 y	Shalour City		old-rod	370	15	15	100	
