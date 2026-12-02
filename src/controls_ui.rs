@@ -157,6 +157,13 @@ impl ControlsView {
         true
     }
 
+    /// Left / Right in an open dropdown: the next column over (a long list).
+    pub fn popup_side(&mut self, right: bool) {
+        if let Some(p) = &mut self.popup {
+            p.side(right);
+        }
+    }
+
     pub fn popup_hover(&mut self, i: usize) {
         if let Some(p) = &mut self.popup {
             p.sel = i.min(p.options.len().saturating_sub(1));
