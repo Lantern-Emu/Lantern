@@ -169,9 +169,11 @@ pub fn place_name(s: &str) -> String {
             w.to_uppercase()
         } else if i > 0 && i + 1 < n && SMALL.contains(&low.as_str()) {
             low
-        } else if low == "plus" && i > 0 && out[i - 1].chars().all(|c| c.is_ascii_digit()) {
+        } else if low == "plus" && out.last().is_some_and(|p| p.chars().all(|c| c.is_ascii_digit())) {
             // "26 Plus Different Unown Caught" → "26+ …"
-            out[i - 1].push('+');
+            if let Some(p) = out.last_mut() {
+                p.push('+');
+            }
             continue;
         } else if i == 1 && n > 2 && w.chars().all(|c| c.is_ascii_digit()) && out[0].chars().all(|c| c.is_ascii_digit()) {
             // "0 9 Different Unown Caught" → "0–9 …"
@@ -327,7 +329,7 @@ pub fn version_for(game: &Game) -> Option<&'static str> {
 }
 
 /// The official game a ROM is (or, for a hack, is built on).
-pub(crate) fn base_version(game: &Game) -> Option<&'static str> {
+fn base_version(game: &Game) -> Option<&'static str> {
     match game.system.as_str() {
         "gba" => {
             let h = rom_head(&expand(&game.path));
@@ -392,10 +394,6 @@ pub struct PartyMon {
     pub max_hp: u16,
     pub shiny: bool,
     pub egg: bool,
-    /// Personality value: tells one Pokémon from another of its species.
-    pub pid: u32,
-    /// Move ids (0 = empty slot).
-    pub moves: [u16; 4],
 }
 
 #[derive(Clone, Copy)]
@@ -657,21 +655,16 @@ impl Tracker {
     }
 }
 
-pub(crate) fn read_gen3_party(core: &mut Core, party: u32, count: u32) -> Vec<PartyMon> {
+fn read_gen3_party(core: &mut Core, party: u32, count: u32) -> Vec<PartyMon> {
     let mut n = [0u8; 1];
     if !core.read_mem(count, &mut n) || n[0] == 0 || n[0] > 6 {
         return Vec::new();
     }
-    read_gen3_party_n(core, party, n[0])
-}
-
-/// The first `n` Pokémon of a Gen 3 party array (empty slots skipped).
-pub(crate) fn read_gen3_party_n(core: &mut Core, party: u32, n: u8) -> Vec<PartyMon> {
     let mut raw = vec![0u8; 600];
     if !core.read_mem(party, &mut raw) {
         return Vec::new();
     }
-    (0..n.min(6) as usize)
+    (0..n[0] as usize)
         .filter_map(|i| {
             let b = &raw[i * 100..i * 100 + 100];
             let m = crate::bank::gen3::read_mon(b, true, String::new(), crate::bank::Place::Party(0))?;
@@ -685,15 +678,13 @@ pub(crate) fn read_gen3_party_n(core: &mut Core, party: u32, n: u8) -> Vec<Party
                 max_hp: u16::from_le_bytes([b[0x58], b[0x59]]),
                 shiny: m.shiny,
                 egg: m.egg,
-                pid: u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
-                moves: gen3_moves(b),
             })
         })
         .collect()
 }
 
 /// Gen 4 / Gen 5 Party { capacity, count, Pokémon[6] } (236 / 220 bytes each, encrypted).
-pub(crate) fn read_nds_party(core: &mut Core, addr: u32, size: usize, max_species: u16) -> Vec<PartyMon> {
+fn read_nds_party(core: &mut Core, addr: u32, size: usize, max_species: u16) -> Vec<PartyMon> {
     let n = core.read_u32(addr + 4).unwrap_or(0);
     if n == 0 || n > 6 {
         return Vec::new();
@@ -720,7 +711,7 @@ fn crypt(data: &mut [u8], seed: u32) {
 }
 
 /// One party Pokémon in the DS games' format (PK4 / PK5).
-pub(crate) fn decode_pk45(b: &[u8], max_species: u16) -> Option<PartyMon> {
+fn decode_pk45(b: &[u8], max_species: u16) -> Option<PartyMon> {
     if b.len() < 0x94 {
         return None;
     }
@@ -743,9 +734,10 @@ pub(crate) fn decode_pk45(b: &[u8], max_species: u16) -> Option<PartyMon> {
         return None;
     }
     let otid = u32::from_le_bytes([a[4], a[5], a[6], a[7]]);
-    let bb = block(b'B');
-    let ivw = u32::from_le_bytes([bb[0x10], bb[0x11], bb[0x12], bb[0x13]]);
-    let moves = [0, 2, 4, 6].map(|o| u16::from_le_bytes([bb[o], bb[o + 1]]));
+    let ivw = {
+        let bb = block(b'B');
+        u32::from_le_bytes([bb[0x10], bb[0x11], bb[0x12], bb[0x13]])
+    };
     let mut stats = b[0x88..b.len().min(0xEC)].to_vec();
     crypt(&mut stats, pid);
     let shiny = ((otid & 0xFFFF) ^ (otid >> 16) ^ (pid & 0xFFFF) ^ (pid >> 16)) < 8;
@@ -756,19 +748,7 @@ pub(crate) fn decode_pk45(b: &[u8], max_species: u16) -> Option<PartyMon> {
         max_hp: u16::from_le_bytes([stats[8], stats[9]]),
         shiny,
         egg: (ivw >> 30) & 1 == 1,
-        pid,
-        moves,
     })
-}
-
-/// A Gen 3 Pokémon's moves (the Attacks substructure, decrypted).
-fn gen3_moves(b: &[u8]) -> [u16; 4] {
-    let w = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
-    let key = w(0) ^ w(4);
-    let i = crate::bank::gen3::ORDERS[(w(0) % 24) as usize].bytes().position(|c| c == b'A').unwrap_or(0);
-    let a0 = w(0x20 + i * 12) ^ key;
-    let a1 = w(0x20 + i * 12 + 4) ^ key;
-    [a0 as u16, (a0 >> 16) as u16, a1 as u16, (a1 >> 16) as u16]
 }
 
 pub fn species_name(n: u16) -> String {
