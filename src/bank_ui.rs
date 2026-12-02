@@ -86,6 +86,29 @@ pub(crate) fn draw_sprite_at(gfx: &mut Gfx, t: &mut sdl2::render::Texture, w: f3
     let _ = gfx.canvas.copy(t, None, gfx.r(x + (size - w) / 2.0, y + size - h, w, h));
 }
 
+/// An item icon (PokéSprite's 32×32 pictures) at a whole-number scale, crisp.
+pub(crate) fn item_texture(gfx: &Gfx, path: &std::path::Path, size: f32) -> Option<sdl2::render::Texture> {
+    let img = image::open(path).ok()?.to_rgba8();
+    let k = ((size / img.height().max(1) as f32).round() as u32).max(1);
+    let big = image::imageops::resize(&img, img.width() * k, img.height() * k, image::imageops::FilterType::Nearest);
+    crate::gfx::texture_from_rgba(&gfx.tc, &big)
+}
+
+/// Draws the icon of item `name` (when PokéSprite has one) in a `size` square at (x, y).
+/// Returns whether it drew.
+pub(crate) fn draw_item(gfx: &mut Gfx, cache: &mut std::collections::HashMap<(std::path::PathBuf, u32), Option<sdl2::render::Texture>>, name: &str, x: f32, y: f32, size: f32) -> bool {
+    let Some(path) = crate::sprites::item_icon(name) else { return false };
+    let t = cache.entry((path.clone(), size as u32)).or_insert_with(|| item_texture(gfx, &path, size));
+    match t {
+        Some(t) => {
+            t.set_alpha_mod(255);
+            let _ = gfx.canvas.copy(t, None, gfx.r(x, y, size, size));
+            true
+        }
+        None => false,
+    }
+}
+
 /// A type badge: a rounded chip in the type's colour with its name, dark text on the
 /// light colours. Returns its width.
 pub(crate) fn type_badge(gfx: &mut Gfx, t: usize, x: f32, y: f32) -> f32 {
@@ -185,7 +208,9 @@ pub struct BankView {
     renaming: Option<(usize, usize, String)>,
     pub typing: bool,
     /// Sprites loaded for the detail panel (None = the file couldn't be read).
-    sprite_tex: std::collections::HashMap<std::path::PathBuf, Option<(sdl2::render::Texture, f32, f32)>>,
+    sprite_tex: std::collections::HashMap<(std::path::PathBuf, u32), Option<(sdl2::render::Texture, f32, f32)>>,
+    /// Item icons, by (file, size).
+    item_tex: std::collections::HashMap<(std::path::PathBuf, u32), Option<sdl2::render::Texture>>,
     /// The Pokédex screen, while it's open.
     pub dex: Option<Box<crate::dex_ui::DexView>>,
 }
@@ -195,7 +220,7 @@ pub const DEX_MAX: u16 = 1025;
 
 impl BankView {
     pub fn new(reports: Vec<GameReport>, lib: Library) -> Self {
-        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, query: String::new(), renaming: None, typing: false, sprite_tex: Default::default(), dex: None };
+        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, query: String::new(), renaming: None, typing: false, sprite_tex: Default::default(), item_tex: Default::default(), dex: None };
         crate::sprites::warm(&v.lib, &v.reports);
         let saved = crate::settings::get().bank_closed;
         v.closed = (0..ORIGINS.len()).filter(|&o| saved.iter().any(|s| s == ORIGINS[o])).collect();
@@ -1215,7 +1240,7 @@ impl BankView {
                 if y < top - ROW_H || y > top + visible as f32 * ROW_H {
                     continue;
                 }
-                let mon = &self.reports[ri].mons[mi];
+                let mon = &self.reports[ri].mons[mi].clone();
                 let sel = self.right && i == self.row;
                 if y >= top - 1.0 && y + 46.0 <= top + visible as f32 * ROW_H {
                     gfx.hit(lx - 18.0, y - 7.0, list_w, 46.0, Hit::Item(1, i));
@@ -1227,12 +1252,14 @@ impl BankView {
                 let dim = if sel { rgba(12, 14, 20, 170) } else { rgba(255, 255, 255, 140) };
                 let num = mon.national.map(|n| format!("#{n:03}")).unwrap_or_else(|| "#???".into());
                 gfx.text(&num, 18.0, false, lx, y + 4.0, dim, Align::Left);
+                // Its icon, at the same scale as everywhere else.
+                self.row_sprite(gfx, lx + 60.0, y - 6.0, 40.0, ri, mi);
                 let mut name = mon.species.clone();
                 if mon.egg {
                     name = format!("Egg ({name})");
                 }
-                let w = gfx.text(&name, 24.0, true, lx + 70.0, y, c, Align::Left);
-                let mut x = lx + 70.0 + w + 10.0;
+                let w = gfx.text(&name, 24.0, true, lx + 110.0, y, c, Align::Left);
+                let mut x = lx + 110.0 + w + 10.0;
                 if mon.shiny {
                     x += gfx.text("SHINY", 15.0, true, x, y + 6.0, if sel { rgba(170, 110, 0, 255) } else { rgba(250, 190, 40, 255) }, Align::Left) + 10.0;
                 }
@@ -1244,7 +1271,11 @@ impl BankView {
                 } else {
                     mon.location.clone()
                 };
-                gfx.text(&where_, 20.0, false, lx + list_w - 150.0, y + 3.0, dim, Align::Right);
+                let ww = gfx.text(&where_, 20.0, false, lx + list_w - 150.0, y + 3.0, dim, Align::Right);
+                // The held item's icon, just before where it is.
+                if let Some(item) = &mon.item {
+                    draw_item(gfx, &mut self.item_tex, item, lx + list_w - 150.0 - ww - 40.0, y - 2.0, 32.0);
+                }
                 gfx.text(&format!("Lv {}", mon.level), 21.0, true, lx + list_w - 40.0, y + 2.0, c, Align::Right);
             }
             gfx.canvas.set_clip_rect(None);
@@ -1475,10 +1506,15 @@ impl BankView {
         let (title, mon) = (&self.reports[ri].title, &self.reports[ri].mons[mi]);
         let want = crate::sprites::Want { national: mon.national, species: mon.species.clone(), shiny: mon.shiny, form: mon.form };
         let Some(path) = crate::sprites::find(&self.lib, title, &want) else { return };
-        let tex = self.sprite_tex.entry(path.clone()).or_insert_with(|| sprite_texture(gfx, &path, size, false));
+        let tex = self.sprite_tex.entry((path.clone(), size as u32)).or_insert_with(|| sprite_texture(gfx, &path, size, false));
         if let Some((t, w, h)) = tex {
             draw_sprite_at(gfx, t, *w, *h, x, y, size, 255);
         }
+    }
+
+    /// A Pokémon's icon in a list row.
+    fn row_sprite(&mut self, gfx: &mut Gfx, x: f32, y: f32, size: f32, ri: usize, mi: usize) {
+        self.draw_sprite(gfx, x, y, size, ri, mi);
     }
 
     fn detail(&mut self, gfx: &mut Gfx, x: f32, y: f32, ri: usize, mi: usize, w: f32) {
@@ -1492,8 +1528,9 @@ impl BankView {
             tw += gfx.text(form, 20.0, true, x + tw + 12.0, yy + 10.0, rgba(255, 255, 255, 170), Align::Left) + 12.0;
         }
         if mon.shiny {
-            gfx.text("SHINY", 17.0, true, x + tw + 14.0, yy + 12.0, rgba(250, 190, 40, 255), Align::Left);
+            tw += gfx.text("SHINY", 17.0, true, x + tw + 14.0, yy + 12.0, rgba(250, 190, 40, 255), Align::Left) + 14.0;
         }
+        let mut head_w = tw;
         yy += 48.0;
         let sub = format!(
             "Lv {}{}  ·  {}",
@@ -1501,7 +1538,7 @@ impl BankView {
             mon.nature.as_deref().map(|n| format!("  ·  {n}")).unwrap_or_default(),
             r.title.replace("Pokémon ", "")
         );
-        gfx.text(&sub, 20.0, false, x, yy, rgba(255, 255, 255, 180), Align::Left);
+        head_w = head_w.max(gfx.text(&sub, 20.0, false, x, yy, rgba(255, 255, 255, 180), Align::Left));
         yy += 30.0;
         // Its types, each in the type's colour (lightened to read on the dark panel).
         if let Some((a, b)) = mon.national.and_then(|n| crate::bank::convert::types_form(n, mon.form)) {
@@ -1513,25 +1550,26 @@ impl BankView {
             }
             yy += 30.0;
         }
-        gfx.text(&mon.location, 20.0, false, x, yy, rgba(255, 255, 255, 140), Align::Left);
+        head_w = head_w.max(gfx.text(&mon.location, 20.0, false, x, yy, rgba(255, 255, 255, 140), Align::Left));
+        // The sprite at the top right, beside the name lines and clear of them.
+        let right = x - 24.0 + w - 20.0;
+        let size = (right - (x + head_w + 16.0)).min(130.0);
+        let sprite_at = (size >= 60.0).then(|| (right - size, y - 4.0, size));
         yy += 44.0;
         let label = |gfx: &mut Gfx, t: &str, y: f32| {
             gfx.text(t, 15.0, true, x, y, rgba(255, 255, 255, 120), Align::Left);
         };
-        // The sprite goes beside the moves list: measured so it never touches its text.
-        let moves_top = yy;
-        let mut widest = gfx.measure("MOVES", 15.0, true).0;
         label(gfx, "MOVES", yy);
         yy += 26.0;
         for mv in &mon.moves {
-            widest = widest.max(gfx.text(mv, 21.0, false, x, yy, WHITE, Align::Left));
+            gfx.text(mv, 21.0, false, x, yy, WHITE, Align::Left);
             yy += 30.0;
         }
-        let sprite_at = sprite_box(x, w, widest, moves_top, yy);
         yy += 14.0;
         if let Some(item) = &mon.item {
             label(gfx, "HELD ITEM", yy);
-            gfx.text(item, 21.0, false, vx, yy - 3.0, WHITE, Align::Left);
+            let ix = if draw_item(gfx, &mut self.item_tex, item, vx, yy - 10.0, 32.0) { vx + 40.0 } else { vx };
+            gfx.text(item, 21.0, false, ix, yy - 3.0, WHITE, Align::Left);
             yy += 36.0;
         }
         if let Some(iv) = mon.ivs {
@@ -1586,17 +1624,6 @@ impl BankView {
     }
 }
 
-/// Where the detail panel's sprite goes, as (x, y, size): a square at the panel's right
-/// edge, level with the moves list, left of nothing but empty space. It's never wider
-/// than the gap after the longest move name (plus a margin), never taller than the
-/// moves list (so it stays clear of the held item and IV lines below), and at most 130
-/// px. None when the gap is too small to show anything useful.
-fn sprite_box(x: f32, w: f32, widest: f32, top: f32, bottom: f32) -> Option<(f32, f32, f32)> {
-    let right = x - 24.0 + w - 20.0;
-    let left = x + widest + 24.0;
-    let size = (right - left).min(bottom - top).min(130.0);
-    (size >= 40.0).then(|| (right - size, top, size))
-}
 
 /// A thin scroll indicator: where the visible part sits in the whole list.
 // ---- Pokédex (src/dex_ui.rs) ------------------------------------------------------
@@ -1631,28 +1658,3 @@ pub(crate) fn scroll_bar(gfx: &mut Gfx, x: f32, y: f32, h: f32, scroll: f32, tot
     gfx.fill(x, by, 4.0, bh, rgba(255, 255, 255, 150));
 }
 
-#[cfg(test)]
-mod tests {
-    use super::sprite_box;
-
-    /// The sprite's square never overlaps the moves text or leaves the panel, at any
-    /// panel width the layout uses and with move names up to the longest there are.
-    #[test]
-    fn sprite_clears_the_text() {
-        let (x, top) = (1000.0, 300.0);
-        for w in [360.0, 400.0, 480.0] {
-            for widest in [60.0, 120.0, 180.0, 240.0] {
-                for moves in 0..=4 {
-                    let bottom = top + 26.0 + moves as f32 * 30.0;
-                    if let Some((sx, sy, size)) = sprite_box(x, w, widest, top, bottom) {
-                        assert!(sx >= x + widest + 24.0, "touches the text: w {w} widest {widest}");
-                        assert!(sx + size <= x - 24.0 + w, "past the panel edge");
-                        assert!(sy >= top && sy + size <= bottom, "outside the moves rows");
-                    }
-                }
-            }
-        }
-        // The usual case still gets a full-size sprite.
-        assert_eq!(sprite_box(1000.0, 480.0, 150.0, 300.0, 446.0).map(|b| b.2), Some(130.0));
-    }
-}

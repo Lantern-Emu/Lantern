@@ -167,6 +167,65 @@ pub fn gen8_icon(national: Option<u16>, name: &str, form: u8, shiny: bool) -> Op
     p.exists().then_some(p)
 }
 
+fn items_dir() -> PathBuf {
+    pokesprite_dir().join("items")
+}
+
+/// An item name as a lookup key: lowercase letters and digits ("Poké Ball" -> "pokeball",
+/// "King's Rock" -> "kingsrock", "BlackGlasses" -> "blackglasses").
+fn item_key(s: &str) -> String {
+    s.to_lowercase().replace(['é', 'É'], "e").chars().filter(|c| c.is_ascii_alphanumeric()).collect()
+}
+
+/// PokéSprite's icon for an item, by its name as a game spells it ("Oran Berry",
+/// "Master Ball", "Leftovers", "Charizardite X").
+pub fn item_icon(name: &str) -> Option<PathBuf> {
+    type Index = (Option<std::time::SystemTime>, HashMap<String, PathBuf>);
+    static INDEX: std::sync::Mutex<Option<Index>> = std::sync::Mutex::new(None);
+    let dir = items_dir();
+    let stamp = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
+    let mut g = INDEX.lock().ok()?;
+    if g.as_ref().is_none_or(|(t, _)| *t != stamp) {
+        // Each icon under its own name (the first folder wins when two have it: hold
+        // items, then the rest), and with its category's word added when the game's name
+        // has it ("oran" + "berry", "master" + "ball", "fire" + "gem").
+        let mut cats: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        cats.sort_by_key(|p| (p.file_name().is_none_or(|n| n != "hold-item"), p.clone()));
+        let mut m: HashMap<String, PathBuf> = HashMap::new();
+        let mut suffixed = HashMap::new();
+        for cat in cats {
+            let c = cat.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let word = match c.as_str() {
+                "berry" | "ball" | "gem" | "plate" | "memory" | "mail" | "fossil" | "apricorn" | "incense" | "mulch" | "drive" => Some(c.clone()),
+                _ => None,
+            };
+            let mut files: Vec<PathBuf> = std::fs::read_dir(&cat).into_iter().flatten().flatten().map(|e| e.path()).collect();
+            files.sort();
+            for p in files {
+                let stem = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                m.entry(item_key(&stem)).or_insert(p.clone());
+                if let Some(w) = &word {
+                    suffixed.insert(item_key(&format!("{stem}{w}")), p.clone());
+                }
+            }
+        }
+        m.extend(suffixed);
+        *g = Some((stamp, m));
+    }
+    let m = &g.as_ref()?.1;
+    let key = item_key(name);
+    if let Some(p) = m.get(&key) {
+        return Some(p.clone());
+    }
+    // A name PokéSprite only has variants of ("Secret Key" -> "secret-key-kanto").
+    if key.len() >= 6 {
+        let mut v: Vec<(&String, &PathBuf)> = m.iter().filter(|(k, _)| k.starts_with(&key)).collect();
+        v.sort();
+        return v.first().map(|(_, p)| (*p).clone());
+    }
+    None
+}
+
 /// Is this zip the PokéSprite collection?
 pub fn is_pokesprite(zip: &Path) -> bool {
     std::fs::File::open(zip)
@@ -184,11 +243,34 @@ pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
     let mut z = zip::ZipArchive::new(f).map_err(|e| format!("not a zip file: {e}"))?;
     let dir = gen8_dir();
     let tmp = pokesprite_dir().join("gen8.importing");
+    let items_tmp = pokesprite_dir().join("items.importing");
     let _ = std::fs::remove_dir_all(&tmp);
-    let (mut regular, mut shiny, mut female, mut bad) = (0, 0, 0, 0);
+    let _ = std::fs::remove_dir_all(&items_tmp);
+    let plain = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-');
+    let (mut regular, mut shiny, mut female, mut items, mut bad) = (0, 0, 0, 0, 0);
     for i in 0..z.len() {
         let Ok(mut e) = z.by_index(i) else { continue };
         let name = e.name().to_string();
+        // Item icons: items/<category>/<name>.png.
+        if let Some(rest) = name.split_once("/items/").map(|(_, r)| r) {
+            let parts: Vec<&str> = rest.split('/').collect();
+            let [cat, file] = parts.as_slice() else { continue };
+            let Some(stem) = file.strip_suffix(".png") else { continue };
+            if !plain(cat) || !plain(stem) || e.size() > 64 * 1024 {
+                continue;
+            }
+            let mut b = Vec::new();
+            let img = std::io::Read::read_to_end(&mut e, &mut b).ok().and_then(|_| image::load_from_memory_with_format(&b, image::ImageFormat::Png).ok());
+            let Some(img) = img else {
+                bad += 1;
+                continue;
+            };
+            let out = items_tmp.join(cat);
+            std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+            img.to_rgba8().save(out.join(format!("{stem}.png"))).map_err(|e| e.to_string())?;
+            items += 1;
+            continue;
+        }
         let Some(rest) = name.split_once("pokemon-gen8/").map(|(_, r)| r) else { continue };
         let parts: Vec<&str> = rest.split('/').collect();
         let (kind, fem, file) = match parts.as_slice() {
@@ -197,7 +279,7 @@ pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
             _ => continue,
         };
         let Some(stem) = file.strip_suffix(".png") else { continue };
-        if !(kind == "regular" || kind == "shiny") || stem.is_empty() || !stem.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') {
+        if !(kind == "regular" || kind == "shiny") || !plain(stem) {
             continue;
         }
         if e.size() > 256 * 1024 {
@@ -235,6 +317,10 @@ pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
     for old in ["regular", "shiny"] {
         let _ = std::fs::remove_dir_all(pokesprite_dir().join(old));
     }
+    if items > 0 {
+        let _ = std::fs::remove_dir_all(items_dir());
+        std::fs::rename(&items_tmp, items_dir()).map_err(|e| e.to_string())?;
+    }
     let _ = std::fs::write(pokesprite_dir().join("SOURCE.txt"), format!("Imported from {} on {}\nPokéSprite images are © Nintendo/Creatures Inc./GAME FREAK Inc. For your own use; Lantern doesn't ship them.\n", zip.display(), chrono::Local::now().format("%Y-%m-%d")));
     // Keep the zip itself in ~/Games/Imports, so clearing Downloads doesn't lose it and
     // it can be imported again later.
@@ -245,7 +331,7 @@ pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
             let _ = std::fs::copy(zip, keep.join(name));
         }
     }
-    let mut msg = format!("✓ PokéSprite gen 8: {regular} icons (species and forms), {shiny} shiny and {female} female ones imported; the Bank and Pokédex use them");
+    let mut msg = format!("✓ PokéSprite gen 8: {regular} icons (species and forms), {shiny} shiny and {female} female ones, and {items} item icons imported; Lantern uses them everywhere");
     if bad > 0 {
         msg += &format!(" ({bad} files skipped: not readable images)");
     }
@@ -835,5 +921,24 @@ mod tests {
         // "abcabcabc": 3 literals, then a copy of 6 from 3 back.
         let data = [0x10, 9, 0, 0, 0b0001_0000, b'a', b'b', b'c', 0x30, 0x02];
         assert_eq!(lz77(&data, 0).unwrap(), b"abcabcabc");
+    }
+}
+
+#[cfg(test)]
+mod item_tests {
+    /// Item names as games spell them find PokéSprite's icons. Needs PokéSprite imported;
+    /// run with --ignored --nocapture.
+    #[test]
+    #[ignore]
+    fn item_names() {
+        let names = ["Oran Berry", "ORAN BERRY", "Poké Ball", "Master Ball", "Leftovers", "King's Rock", "Exp. Share", "BlackGlasses", "Black Glasses", "TwistedSpoon", "Charizardite X", "Fire Gem", "Flame Plate", "Lucky Egg", "Rare Candy", "Liberty Pass", "Secret Key", "Choice Scarf", "Life Orb", "Quick Claw", "Mystic Water", "Soothe Bell", "Amulet Coin", "SilverPowder", "Metal Coat"];
+        let mut miss = Vec::new();
+        for n in names {
+            match super::item_icon(n) {
+                Some(p) => println!("{n:16} {}", p.display()),
+                None => miss.push(n),
+            }
+        }
+        println!("missing: {miss:?}");
     }
 }

@@ -53,7 +53,8 @@ pub struct SavesView {
     /// Opened on one page from the library's game menu: leaving it closes the screen.
     direct: bool,
     /// Gift sprites loaded for the details panel (None = the file couldn't be read).
-    sprite_tex: std::collections::HashMap<PathBuf, Option<sdl2::render::Texture>>,
+    sprite_tex: std::collections::HashMap<(PathBuf, u32), Option<(sdl2::render::Texture, f32, f32)>>,
+    item_tex: std::collections::HashMap<(PathBuf, u32), Option<sdl2::render::Texture>>,
 }
 
 fn ext(p: &Path) -> String {
@@ -199,7 +200,7 @@ fn export(lib: &Library) -> Result<PathBuf, String> {
 
 impl SavesView {
     pub fn new(lib: Library, game: Option<Game>) -> Self {
-        SavesView { lib, game, page: Page::Home, sel: 0, scroll: 0.0, toast: None, changed: false, direct: false, sprite_tex: Default::default() }
+        SavesView { lib, game, page: Page::Home, sel: 0, scroll: 0.0, toast: None, changed: false, direct: false, sprite_tex: Default::default(), item_tex: Default::default() }
     }
 
     /// Opens straight on this game's save profiles.
@@ -643,6 +644,11 @@ impl SavesView {
         gfx.text(&gift.what, 18.0, false, px, yy, dim, Align::Left);
         yy += 36.0;
         let Some(mon) = &gift.mon else {
+            // An item gift: its icon (PokéSprite) beside the card's details.
+            let item = gift.what.split_once(" · ").map(|(_, n)| n.to_string()).unwrap_or_default();
+            if crate::bank_ui::draw_item(gfx, &mut self.item_tex, &item, x + w - 28.0 - 96.0, yy - 40.0, 96.0) {
+                yy += 10.0;
+            }
             gfx.text(&format!("Gen {} Wonder Card · {}", gift.gen, gift.source), 17.0, false, px, yy, with_alpha(WHITE, 110), Align::Left);
             return;
         };
@@ -652,14 +658,10 @@ impl SavesView {
         let want = crate::sprites::Want { national: mon.national, species: mon.species.clone(), shiny: mon.shiny == GiftShiny::Always, form: 0 };
         let title = self.game.as_ref().map(|g| g.title.clone()).unwrap_or_default();
         if let Some(path) = crate::sprites::find(&self.lib, &title, &want) {
-            let tex = self.sprite_tex.entry(path.clone()).or_insert_with(|| {
-                let img = image::open(&path).ok()?.to_rgba8();
-                let k = (size as u32 / img.width().max(img.height()).max(1)).max(1);
-                let big = image::imageops::resize(&img, img.width() * k, img.height() * k, image::imageops::FilterType::Nearest);
-                crate::gfx::texture_from_rgba(&gfx.tc, &big)
-            });
-            if let Some(t) = tex {
-                gfx.image_fit(t, sx, sy, size, size, 255);
+            // The same scale as everywhere else in Lantern.
+            let tex = self.sprite_tex.entry((path.clone(), size as u32)).or_insert_with(|| crate::bank_ui::sprite_texture(gfx, &path, size, false));
+            if let Some((t, tw, th)) = tex {
+                crate::bank_ui::draw_sprite_at(gfx, t, *tw, *th, sx, sy, size, 255);
             }
         }
         let text_w = sx - px - 16.0;
@@ -692,6 +694,9 @@ impl SavesView {
             None => "Your trainer".into(),
         };
         line(gfx, "TRAINER", &ot, WHITE, &mut yy);
+        if let Some(item) = &mon.item {
+            crate::bank_ui::draw_item(gfx, &mut self.item_tex, item, px + 58.0, yy - 4.0, 28.0);
+        }
         line(gfx, "ITEM", mon.item.as_deref().unwrap_or("None"), WHITE, &mut yy);
         line(gfx, "NATURE", mon.nature.as_deref().unwrap_or("Random"), WHITE, &mut yy);
         if let Some(b) = mon.ball {
