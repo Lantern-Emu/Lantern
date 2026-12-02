@@ -56,21 +56,6 @@ pub(crate) const TYPE_COLORS: [(u8, u8, u8); 18] = [
     (247, 208, 44), (249, 85, 135), (150, 217, 214), (111, 53, 252), (112, 87, 70), (214, 133, 173),
 ];
 
-/// The picture without its see-through margins.
-pub(crate) fn trim(img: &image::RgbaImage) -> image::RgbaImage {
-    let (w, h) = img.dimensions();
-    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
-    for (x, y, p) in img.enumerate_pixels() {
-        if p[3] > 0 {
-            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
-        }
-    }
-    if x1 < x0 || y1 < y0 {
-        return img.clone();
-    }
-    image::imageops::crop_imm(img, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image()
-}
-
 /// A Pokémon sprite ready to draw in a `size` box: (texture, drawn width, height).
 /// PokéSprite's gen 8 icons share one 68×56 canvas, so the whole canvas is drawn at the
 /// same scale for every species: a Charmander stays smaller than a Charizard. Other

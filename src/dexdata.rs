@@ -3,7 +3,8 @@
 //! - Each game's own Pokédex is read from the game itself, never bundled: species names,
 //!   base stats, types, level-up moves, move data (type, category, power, accuracy, PP),
 //!   Pokédex entries and where each species is found. GBA (Ruby / Sapphire / Emerald /
-//!   FireRed / LeafGreen and hacks such as Unbound: the tables are found by their
+//!   FireRed / LeafGreen and hacks such as Unbound, monomyth (its own species order)
+//!   and pokeemerald-expansion hacks such as Lazarus: the tables are found by their
 //!   shapes), Gen 4 and Gen 5 DS games and hacks (their archives), and Pokémon Essentials
 //!   fan games (PBS/pokemon*.txt, moves*.txt, encounters.txt). Each game is read once in
 //!   the background and cached in ~/.local/share/lantern/dex/ (re-read when it changes),
@@ -119,7 +120,7 @@ fn source_files(g: &Game) -> Vec<PathBuf> {
 
 fn stamp(files: &[PathBuf]) -> String {
     // The version bumps when the reading changes, so old caches are read again.
-    let mut s = String::from("v3");
+    let mut s = String::from("v4");
     for p in files {
         let m = std::fs::metadata(p).ok();
         let size = m.as_ref().map(|m| m.len()).unwrap_or(0);
@@ -567,6 +568,10 @@ fn g3_learnset(rom: &[u8], mut p: usize, f: Learn) -> Option<Vec<(u8, u16)>> {
                 if x == 0xFFFF {
                     break;
                 }
+                // Move 0 and level 0 never appear in this layout.
+                if x & 0x1FF == 0 || x >> 9 == 0 {
+                    return None;
+                }
                 (x & 0x1FF, (x >> 9) as u8, 2)
             }
             Learn::Three | Learn::Four => {
@@ -607,9 +612,102 @@ fn g3_learnsets(rom: &[u8]) -> Option<(usize, Learn)> {
     None
 }
 
+/// A GBA game's Pokédex: the classic tables (FireRed / Emerald and hacks built on
+/// them, in any species order), else pokeemerald-expansion's per-species records.
 fn gba_dex(rom: &[u8]) -> Option<GameDex> {
+    match gba_classic(rom) {
+        Some(d) if d.species.len() > 50 => Some(d),
+        other => gba_expansion(rom).or(other),
+    }
+}
+
+/// The species name table when it doesn't start with Bulbasaur (a hack's own species
+/// order): entry 0 is "??????????", then at least 100 names, 11 bytes each.
+fn g3_names_by_shape(rom: &[u8]) -> Option<(usize, usize)> {
+    let q = [0xACu8; 10];
+    let mut at = 0;
+    while let Some(i) = rom.get(at..).and_then(|h| h.windows(11).position(|w| w[..10] == q && w[10] == 0xFF)) {
+        let o = at + i;
+        at = o + 1;
+        if (1..=100).all(|k| g3_name(rom, o + k * 11, 11).is_some_and(|n| !n.is_empty())) {
+            return Some((o, 11));
+        }
+    }
+    None
+}
+
+/// The base stats table by its shape: records of 20–40 bytes (28 in the official games,
+/// other sizes in some hacks), record 0 all zeros, then records with six non-zero stats
+/// of a believable total and valid types.
+fn g3_stats_by_shape(rom: &[u8]) -> Option<(usize, usize)> {
+    let ok = |e: &[u8]| {
+        let total: u32 = e[..6].iter().map(|&v| v as u32).sum();
+        e[..6].iter().all(|&v| v > 0) && (150..=800).contains(&total) && type_g34(e[6]).is_some() && type_g34(e[7]).is_some()
+    };
+    let mut t = 0;
+    while t + 40 * 26 <= rom.len() {
+        if rom[t..t + 20].iter().all(|&b| b == 0) {
+            for size in [28usize, 24, 32, 36, 20, 40, 26, 30, 34, 38, 22] {
+                if rom[t..t + size].iter().all(|&b| b == 0) && (1..=24).all(|i| ok(&rom[t + i * size..t + i * size + 8])) {
+                    return Some((t + size, size));
+                }
+            }
+        }
+        t += 4;
+    }
+    None
+}
+
+/// The learnset pointer table by its shape: one pointer per species (`count` of them),
+/// every one reading as a learnset of the same layout.
+fn g3_learnsets_by_shape(rom: &[u8], count: usize) -> Option<(usize, Learn)> {
+    let n = count.clamp(13, 400);
+    let mut t = 0;
+    while t + n * 4 <= rom.len() {
+        if g3_ptr(rom, t).is_some() && g3_ptr(rom, t + 4).is_some() {
+            for f in [Learn::Packed, Learn::Four, Learn::Three] {
+                if (1..n).all(|i| g3_ptr(rom, t + 4 * i).and_then(|p| g3_learnset(rom, p, f)).is_some_and(|l| !l.is_empty())) {
+                    return Some((t, f));
+                }
+            }
+        }
+        t += 4;
+    }
+    None
+}
+
+/// A dex entry table by its shape (records of 0x20 / 0x24 bytes: a category name, then
+/// the description pointer at +16), for hacks whose species aren't Bulbasaur first.
+/// Entries are matched to species by position, and only kept when enough of them name
+/// the species they'd belong to.
+fn g3_entries_by_shape(rom: &[u8], names: &[String]) -> Option<HashMap<usize, String>> {
+    let text = |o: usize| g3_ptr(rom, o).and_then(|p| g3_text(rom, p)).filter(|t| t.len() > 30);
+    let mut t = 0;
+    while t + 0x24 * 32 <= rom.len() {
+        for s in [0x20usize, 0x24] {
+            if !(1..=30).all(|i| text(t + i * s + 16).is_some() && g3_name(rom, t + i * s, 12).is_some_and(|c| c.chars().any(|c| c.is_alphabetic()))) {
+                continue;
+            }
+            let mut out = HashMap::new();
+            for i in 1..names.len() {
+                let Some(e) = text(t + i * s + 16) else { break };
+                out.insert(i, e);
+            }
+            // Do the entries talk about the species they'd belong to?
+            let named = out.iter().filter(|(i, e)| names.get(**i).is_some_and(|n| n.len() > 2 && e.to_lowercase().contains(&n.to_lowercase()))).count();
+            if named * 6 >= out.len() {
+                return Some(out);
+            }
+        }
+        t += 4;
+    }
+    None
+}
+
+fn gba_classic(rom: &[u8]) -> Option<GameDex> {
     let mut d = GameDex::default();
-    let (nbase, nw) = g3_name_table(rom, "Bulbasaur", "Ivysaur")?;
+    let bulbasaur_first = g3_name_table(rom, "Bulbasaur", "Ivysaur");
+    let (nbase, nw) = bulbasaur_first.or_else(|| g3_names_by_shape(rom))?;
     let mut names = Vec::new();
     for i in 0..3000 {
         match g3_name(rom, nbase + i * nw, nw) {
@@ -619,8 +717,10 @@ fn gba_dex(rom: &[u8]) -> Option<GameDex> {
     }
     let keys = keys_for(&names);
     // Base stats: HP Atk Def Spe SpA SpD, then the two types.
-    let stats = g3_records(rom, &[45, 49, 49, 45, 65, 65], &[60, 62, 63, 60, 80, 80], 20..=256);
-    let learn = g3_learnsets(rom);
+    let stats = g3_records(rom, &[45, 49, 49, 45, 65, 65], &[60, 62, 63, 60, 80, 80], 20..=256).or_else(|| g3_stats_by_shape(rom));
+    // Bulbasaur's line shows the table in games that start with it; any other order
+    // needs every species to read.
+    let learn = if bulbasaur_first.is_some() { g3_learnsets(rom) } else { None }.or_else(|| g3_learnsets_by_shape(rom, names.len()));
     // Move names and data (Pound, Karate Chop): power, type, accuracy, PP.
     let mnames = g3_name_table(rom, "Pound", "Karate Chop");
     let mdata = g3_records(rom, &[40, 0, 100, 35], &[50, 1, 100, 25], 8..=64);
@@ -665,15 +765,130 @@ fn gba_dex(rom: &[u8]) -> Option<GameDex> {
             d.moves.insert(name.clone(), Move { power: e[0], ty: type_g34(e[1]), acc: e[2], pp: e[3], cat: None });
         }
     }
-    // Dex entries are listed by National Dex number.
-    if let Some(entries) = gba_entries(rom) {
-        for (n, e) in entries {
-            if let Some(sp) = d.species.get_mut(&(n as u32)) {
+    // Dex entries are listed by National Dex number; a hack in its own species order
+    // lists them by its own numbers.
+    if bulbasaur_first.is_some() {
+        if let Some(entries) = gba_entries(rom) {
+            for (n, e) in entries {
+                if let Some(sp) = d.species.get_mut(&(n as u32)) {
+                    sp.entry = Some(e);
+                }
+            }
+        }
+    } else if let Some(entries) = g3_entries_by_shape(rom, &names) {
+        for (i, e) in entries {
+            if let Some(sp) = keys.get(i).copied().flatten().and_then(|k| d.species.get_mut(&k)) {
                 sp.entry = Some(e);
             }
         }
     }
     Some(d)
+}
+
+/// pokeemerald-expansion: one record per species (stats, types, name, pointers to its
+/// entry and level-up moves), in National Dex order. The record size and where each
+/// field sits are worked out from well-known species: their names repeat at the record
+/// size, and their stats (from the built-in table) mark where a record starts.
+fn gba_expansion(rom: &[u8]) -> Option<GameDex> {
+    let enc = |t: &str| -> Vec<u8> { t.bytes().map(|c| if c.is_ascii_uppercase() { 0xBB + c - b'A' } else { 0xD5 + c - b'a' }).chain([0xFF]).collect() };
+    let named = |o: usize| g3_name(rom, o, 13).is_some_and(|n| n.len() >= 3 && n.chars().next().is_some_and(|c| c.is_uppercase()));
+    let anchors: [(u16, &str); 10] = [(133, "Eevee"), (25, "Pikachu"), (129, "Magikarp"), (130, "Gyarados"), (152, "Chikorita"), (700, "Sylveon"), (6, "Charizard"), (448, "Lucario"), (1, "Bulbasaur"), (94, "Gengar")];
+    let mut layout = None;
+    'find: for (n, nm) in anchors {
+        let Some(stats) = crate::bank::convert::base_stats(n) else { continue };
+        let pat = enc(nm);
+        let mut at = 0;
+        while let Some(i) = rom.get(at..).and_then(|h| h.windows(pat.len()).position(|w| w == &pat[..])) {
+            let pos = at + i;
+            at = pos + 1;
+            for s in 0x80..=0x300usize {
+                let near = [1isize, 2, 3, -1, -2, -3].iter().filter(|&&k| {
+                    let o = pos as isize + k * s as isize;
+                    o >= 0 && named(o as usize)
+                }).count();
+                if near < 4 {
+                    continue;
+                }
+                // The record starts where this species' stats are.
+                if let Some(d) = (0..s.min(pos)).find(|&d| rom.get(pos - d..pos - d + 6) == Some(&stats[..])) {
+                    let start = pos - d;
+                    if let Some(base) = start.checked_sub(n as usize * s) {
+                        layout = Some((base, s, d, n));
+                        break 'find;
+                    }
+                }
+            }
+        }
+    }
+    let (base, s, name_off, anchor) = layout?;
+    let rec = |i: usize| base + i * s;
+    // Types: which numbering matches the anchor's real types.
+    let maps: [fn(u8) -> Option<u8>; 3] = [
+        // TYPE_NONE first: Normal 1 … Steel 9, Mystery 10, Fire 11 … Fairy 19.
+        |t| match t {
+            1..=9 => Some(t - 1),
+            11..=19 => Some(t - 2),
+            _ => None,
+        },
+        type_g5,
+        type_g34,
+    ];
+    let real = crate::bank::convert::types(anchor);
+    let tmap = maps.iter().copied().find(|m| {
+        let e = &rom[rec(anchor as usize)..];
+        pair(m(e[6]), m(e[7])) == real
+    })?;
+    // Pointer fields: the description (long text) and the level-up moves.
+    let samples: Vec<usize> = (anchor as usize..anchor as usize + 40).filter(|&i| named(rec(i) + name_off)).take(8).collect();
+    let field = |test: &dyn Fn(usize) -> bool| (0..s).step_by(1).filter(|q| (rec(0) + q) % 4 == 0).max_by_key(|&q| samples.iter().filter(|&&i| test(rec(i) + q)).count()).filter(|&q| samples.iter().filter(|&&i| test(rec(i) + q)).count() * 2 > samples.len());
+    let desc = field(&|o| g3_ptr(rom, o).and_then(|p| g3_text(rom, p)).is_some_and(|t| t.len() > 30));
+    let learn_fmt = [Learn::Four, Learn::Packed, Learn::Three]
+        .into_iter()
+        .filter_map(|f| field(&|o| g3_ptr(rom, o).and_then(|p| g3_learnset(rom, p, f)).is_some_and(|l| l.len() >= 3)).map(|q| (q, f)))
+        .next();
+    let mnames = g3_name_table(rom, "Pound", "Karate Chop");
+    let mut move_names: Vec<String> = Vec::new();
+    if let Some((mb, mw)) = mnames {
+        for i in 0..3000 {
+            match g3_name(rom, mb + i * mw, mw) {
+                Some(n) => move_names.push(n),
+                None => break,
+            }
+        }
+    }
+    let dexm = crate::bank::dex::dex();
+    let move_name = |id: u16| move_names.get(id as usize).filter(|s| !s.trim().is_empty()).cloned().unwrap_or_else(|| dexm.move_name(id));
+    // Every record: its name (blank for species the hack left out).
+    let mut names = Vec::new();
+    let mut empty = 0;
+    for i in 0.. {
+        if rec(i) + s > rom.len() || empty > 200 {
+            break;
+        }
+        let n = g3_name(rom, rec(i) + name_off, 13).unwrap_or_default();
+        empty = if n.trim().is_empty() { empty + 1 } else { 0 };
+        names.push(n);
+    }
+    let keys = keys_for(&names);
+    let mut d = GameDex::default();
+    for (i, k) in keys.iter().enumerate() {
+        let Some(k) = *k else { continue };
+        let e = &rom[rec(i)..rec(i) + s];
+        if e[..6].iter().any(|&v| v == 0) {
+            continue;
+        }
+        let mut sp = Species { name: names[i].clone(), stats: Some([e[0], e[1], e[2], e[4], e[5], e[3]]), types: pair(tmap(e[6]), tmap(e[7])), ..Default::default() };
+        if let Some(q) = desc {
+            sp.entry = g3_ptr(rom, rec(i) + q).and_then(|p| g3_text(rom, p));
+        }
+        if let Some((q, f)) = learn_fmt {
+            if let Some(l) = g3_ptr(rom, rec(i) + q).and_then(|p| g3_learnset(rom, p, f)) {
+                sp.learnset = l.into_iter().map(|(lv, m)| (lv, move_name(m))).collect();
+            }
+        }
+        d.species.insert(k, sp);
+    }
+    (!d.species.is_empty()).then_some(d)
 }
 
 // ---- Gen 4 / Gen 5 DS ------------------------------------------------------------------
