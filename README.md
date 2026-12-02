@@ -30,7 +30,8 @@ saves, and move them between games, from FireRed to Ultra Sun.
 **🎮 Play everything in one place**
 - GBA, DS and 3DS games run inside Lantern (mGBA, melonDS and Azahar libretro cores).
 - PC fan games (RPG Maker / Pokémon Essentials) launch natively or through Wine, with Lantern's menu and a 2×–8× speed-up laid over the game.
-- Save states, fast-forward (2×, 3×, 4×, 8×, Max), soft reset, and several save profiles per game (★ marks the one you play).
+- Save states, fast-forward (2×, 3×, 4×, 8×, Max), soft reset, and several save profiles per game (★ marks the one you play). Start a new save from the game menu and give each save a nickname.
+- Shiny hunt: run 2–9 copies of a GBA or DS game side by side (Pause → Shiny hunt), each a few frames behind the last, and keep the one that hits.
 - DS screens side by side or stacked, swappable on the fly.
 
 **🗺️ Route guide**
@@ -52,7 +53,8 @@ saves, and move them between games, from FireRed to Ultra Sun.
 - Checks compatibility before writing, and backs up every save before it touches it.
 - Works out saves it has never seen (new hacks, moved layouts): `lantern --analyze-save`.
 - Search by name, filter by game, type, IVs, EVs, level, nature or shiny, and rename Pokémon (written into the save).
-- Shows each Pokémon's sprite (read from your own games), types, form (Alolan and others) and where else it can go.
+- Shows each Pokémon's sprite (read from your own games, or your imported PokéSprite icons), held item, types, form (Alolan and others) and where else it can go. List or tile view.
+- A Pokédex of all 1025 species (RB / D in the Bank), coloured in as you catch them: stats, type matchups, Pokédex entries and level-up moves read from your own games, and a separate Pokédex for each ROM hack or fan game.
 - Japanese and Korean text drawn with your system's CJK font.
 
 **🎁 Event gifts**
@@ -60,12 +62,18 @@ saves, and move them between games, from FireRed to Ultra Sun.
 - Special-event keys: Secret Key, Member Card and Oak's Letter for Platinum; Liberty Pass for Black.
 - Cute Charm shinies: set up Gen 4's Cute Charm glitch (Diamond to SoulSilver) from Misc., so about 1 in 5 wild Pokémon of the natures you pick are shiny.
 
+**🎨 Themes**
+- Settings → Theme… dresses Lantern after a Pokémon type (Grass, Fire, Water, Electric, Ice, Ghost, Steel, Fairy, Dragon), with drawn, animated decorations, or mix the parts your own way.
+- Button hints sit beside what they do, in your controller's own names and colours (Xbox, PlayStation, Nintendo, Steam Deck).
+- Games with no cover get a Poké Ball styled from their title.
+
 **🧰 Library that sets itself up**
 - Drop in a ROM, patch, zip/7z or 3DS package and Lantern recognises it, decrypts 3DS games with your own keys, unscrambles raw DS dumps, and tells you what's ready.
 - Patches IPS, BPS and xdelta, including 3DS patch sets such as Pokémon Y Legacy (done natively, no external tools).
 - Cover art, backgrounds and logos from libretro-thumbnails, SteamGridDB, TheGamesDB and the Bulbagarden Archives, or offline from the ROM's own icon.
 - Keeps every game, patch and import in its own folder, `~/Games/Lantern`, so clearing Downloads loses nothing and nothing mixes with your other games (`lantern --tidy`).
 - Warns at startup when a game can't start (no core, no Wine), and Settings → Guide explains the controls and where everything is.
+- Keeps a log and notices freezes (`lantern --log` shows where it is and its last lines, for bug reports).
 - Continues saves you already have in RetroArch, DeSmuME or mGBA the first time you start a game.
 
 See **[FEATURES.md](FEATURES.md)** for the full list and how tested each piece is.
@@ -81,8 +89,8 @@ See **[FEATURES.md](FEATURES.md)** for the full list and how tested each piece i
 How much works varies by game (route tracking, Bank read/write, gifts); FEATURES.md has the details.
 
 > Lantern doesn't include any games, BIOS files or console keys. Use dumps of games
-> and consoles you own. Don't share yours because they may end up on google for anyone to find with a very 
-simple google search!
+> and consoles you own. Don't share yours: posted files end up a simple Google search
+> away for anyone.
 
 ## Getting started
 
@@ -136,14 +144,14 @@ lantern --import-console-files "System Files.zip"
 ```
 
 Lantern keeps copies in its config folder and in `~/Games/Lantern/System Files/`, ready for
-any emulator. Key values are never shown.
-Don't share yours because they may end up on google for anyone to find with a very 
-simple google search!
+any emulator. Key values are never shown. Don't share these files: posted files end up a simple Google
+search away for anyone.
+
 ### Poké Bank sprites
 
-The Poké Bank shows each Pokémon's sprite, read from your own games when it scans
-(GBA, DS and Pokémon Essentials fan games). For Pokémon whose game has none (3DS
-games), you can add the box icons from your own copy of
+The Poké Bank and Pokédex show each Pokémon's sprite, read from your own games when the
+Bank scans (GBA, DS and Pokémon Essentials fan games). For one consistent set of icons
+(every species and form, all at one scale, plus held-item icons), add your own copy of
 [PokéSprite](https://github.com/msikma/pokesprite): download its ZIP, then pick it in
 **Settings → Import console files…**, or:
 
@@ -161,6 +169,7 @@ Everything can be changed in **Settings → Controls**, for all games or for one
 | Action | Keyboard | Controller | Steam Deck |
 |---|---|---|---|
 | Pause menu | Esc | Guide / Home | Click both sticks |
+| Add Game / Poké Bank / Saves / Settings (library) | N / P / V / S | X / Y / View / Start | same |
 | Fast-forward (hold) | Tab | | |
 | Fast-forward on / off | ` | Click both sticks | Click right stick |
 | Save state / Load state | F2 / F4 | Guide + RB / Guide + LB | Pause menu |
@@ -173,6 +182,10 @@ Game buttons follow the console: the arrow keys, X / Z / S / A for A / B / X / Y
 Q / W for L / R, Enter for Start and Right Shift for Select. On a controller, face
 buttons go by letter (Xbox) or by position (Nintendo); **Auto** picks for the pad you
 plug in.
+
+In the Poké Bank: Start / S filter, View / V list or tiles, LB / F search, X / N rescan,
+Y / P rescan from scratch, RB / D Pokédex. Settings → **Guide** lists every screen's
+buttons.
 
 ## Steam Deck
 
@@ -215,7 +228,7 @@ lantern --version
 | | Linux | Windows | macOS |
 |---|---|---|---|
 | Library, settings, controls, console files | `~/.config/lantern` | `%APPDATA%\lantern` | `~/Library/Application Support/lantern` |
-| Saves, states, profiles, play time | `~/.local/share/lantern` | `%LOCALAPPDATA%\lantern` | `~/Library/Application Support/lantern` |
+| Saves, states, profiles, play time, Nuzlocke runs, Pokédex cache, log | `~/.local/share/lantern` | `%LOCALAPPDATA%\lantern` | `~/Library/Application Support/lantern` |
 | Your games (ROMs, Fan Games), patches, gifts, art, console files, imports | `~/Games/Lantern` | `%USERPROFILE%\Games\Lantern` | `~/Games/Lantern` |
 | Save backups (newest 5 per game, older ones in `older-backups.zip`) | `~/.local/share/lantern/bank/backups` | `%LOCALAPPDATA%\lantern\bank\backups` | `~/Library/Application Support/lantern/bank/backups` |
 
@@ -234,6 +247,16 @@ Lantern never updates by itself. Release builds have a **Settings → Check for
 updates** button: if there's a newer version it becomes **Update now**, and updates
 are installed only when they're signed with Lantern's release key. See
 [RELEASING.md](RELEASING.md) for how releases are built and signed.
+
+## Guides
+
+| | |
+|---|---|
+| [FEATURES.md](FEATURES.md) | every feature, and how tested it is |
+| [SPRITES.md](SPRITES.md) | where Pokémon pictures come from; importing PokéSprite |
+| [docs/NUZLOCKE.md](docs/NUZLOCKE.md) | Nuzlocke runs and the battle panel |
+| [docs/DISCORD.md](docs/DISCORD.md) | showing your game on Discord |
+| [RELEASING.md](RELEASING.md) | building and signing releases |
 
 ## Project layout
 

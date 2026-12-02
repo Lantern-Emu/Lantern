@@ -1,7 +1,8 @@
 # Poké Bank sprites
 
-The Poké Bank shows a picture of each Pokémon in its detail panel. Lantern doesn't ship
-any Pokémon images: every picture comes from files already on your computer.
+The Poké Bank (list rows, tiles and the detail panel), the Pokédex and the event-gift
+screen show a picture of each Pokémon, all drawn the same way and at one scale. Lantern
+doesn't ship any Pokémon images: every picture comes from files already on your computer.
 
 ## Where the pictures come from
 
@@ -18,21 +19,23 @@ works offline after that. Each Pokémon is matched by National Dex number and sh
 | Pokémon Essentials fan games | The game's `Graphics` folder |
 | 3DS games, other GBA hacks | No sprites of their own: see below |
 
-A Pokémon whose game has no sprite uses, in order:
+Without PokéSprite, a Pokémon whose game has no sprite borrows the same species' sprite
+from another of your games (official games first).
 
-1. a **PokéSprite** box icon, if you've imported PokéSprite (below);
-2. the same species' sprite from another of your games.
+Once you've imported **PokéSprite** (below), its icons are used for every Pokémon and
+form, so they all match and keep their sizes relative to each other (a Charmander is
+smaller than a Charizard). A fan game's own new Pokémon still use the game's sprite.
+Settings → **Poké Bank pictures** shows which set is in use.
 
-Settings → **Poké Bank pictures** chooses which comes first when both exist: the sprite
-from the Pokémon's own game (the default), or the PokéSprite icon.
+Sprites animated in strips (some fan games) show their first frame.
 
 To see what each game got: `lantern --bank-sprites`.
 
 ## Adding PokéSprite icons
 
 [PokéSprite](https://github.com/msikma/pokesprite) is a collection of the Pokémon box
-icons from the main games, normal and shiny, for every species up to Sword / Shield.
-Lantern can use your own copy of it.
+icons from the main games (normal, shiny and female, megas and regional forms) and item
+icons. Lantern can use your own copy of it.
 
 1. Go to <https://github.com/msikma/pokesprite>, press **Code → Download ZIP**, and save
    `pokesprite-master.zip` (about 9 MB) anywhere, e.g. Downloads.
@@ -43,13 +46,14 @@ Lantern can use your own copy of it.
    lantern --import-pokesprite ~/Downloads/pokesprite-master.zip
    ```
 
-3. Open the Poké Bank. Pokémon without a sprite from their own game now show their box
-   icon (or every Pokémon does, with Settings → Poké Bank pictures → PokéSprite icons
-   first).
+3. Open the Poké Bank or Pokédex: every Pokémon now shows its box icon, and held items
+   and item gifts show their item icon.
 
-Lantern only takes the PNGs in PokéSprite's `pokemon-gen8/regular` and `shiny` folders
-that are named after a species, and saves them as `~/.local/share/lantern/pokesprite/
-regular/0025.png` and so on. Nothing else in the zip is read or run. Importing again
+Lantern only takes PNGs with plain names (a–z, 0–9, -) from PokéSprite's `pokemon-gen8`
+folder (about 1,330 species and forms: regular, shiny, female) and its `items` folder
+(about 1,070 icons). Each is decoded and saved again under
+`~/.local/share/lantern/pokesprite/gen8/` and `…/pokesprite/items/`, so nothing in the
+zip decides where a file goes. Nothing else in the zip is read or run. Importing again
 replaces them; deleting that folder removes them. A copy of the zip itself is kept in
 `~/Games/Lantern/Imports/PokéSprite`, so clearing Downloads doesn't lose it.
 
