@@ -605,6 +605,16 @@ pub fn types(species: u16) -> Option<(u8, u8)> {
     Some((e[6], e[7]))
 }
 
+/// Base stats (HP, Attack, Defense, Speed, Sp. Atk, Sp. Def, as the table orders
+/// them), from the Ultra Sun / Ultra Moon table: #1–#807.
+pub fn base_stats(species: u16) -> Option<[u8; 6]> {
+    if species == 0 || species > 807 {
+        return None;
+    }
+    let e = PERSONAL_UU.get(species as usize * 0x54..species as usize * 0x54 + 6)?;
+    Some([e[0], e[1], e[2], e[3], e[4], e[5]])
+}
+
 /// Types of one form: alternate forms have their own entries in the species table
 /// (Alolan Raichu is Electric / Psychic). Falls back to the species' usual types.
 pub fn types_form(species: u16, form: u8) -> Option<(u8, u8)> {
