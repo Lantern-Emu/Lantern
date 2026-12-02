@@ -52,6 +52,7 @@ saves, and move them between games, from FireRed to Ultra Sun.
 **🎁 Event gifts**
 - PKHeX's official event database is built in (Gen 4–7 Wonder Cards), filtered to what each game can receive.
 - Special-event keys: Secret Key, Member Card and Oak's Letter for Platinum; Liberty Pass for Black.
+- Cute Charm shinies: set up Gen 4's Cute Charm glitch (Diamond to SoulSilver) from Misc., so about 1 in 5 wild Pokémon of the natures you pick are shiny.
 
 **🧰 Library that sets itself up**
 - Drop in a ROM, patch, zip/7z or 3DS package and Lantern recognises it, decrypts 3DS games with your own keys, unscrambles raw DS dumps, and tells you what's ready.

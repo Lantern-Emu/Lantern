@@ -39,6 +39,10 @@ enum Page {
     /// Event gifts this game can receive, and the card ids already waiting in its save.
     Gifts(Vec<crate::gifts::Gift>, Vec<u16>),
     GiftConfirm(crate::gifts::Gift),
+    /// The Cute Charm shiny glitch: the save as it is now (or why it can't be read) and
+    /// every shiny group to pick from.
+    CuteCharm(Result<crate::cutecharm::State, String>, Vec<crate::cutecharm::Group>),
+    CuteCharmConfirm(crate::cutecharm::Group),
 }
 
 pub struct SavesView {
@@ -221,6 +225,29 @@ impl SavesView {
         v
     }
 
+    /// Opens straight on this game's Cute Charm screen.
+    pub fn cutecharm_for(lib: Library, game: Game) -> Self {
+        let mut v = SavesView::new(lib, Some(game));
+        v.cute_charm_page();
+        v.direct = true;
+        v
+    }
+
+    fn cute_charm_page(&mut self) {
+        let Some(g) = self.game.clone() else { return };
+        let st = crate::cutecharm::read(&g);
+        // Open on the group that's set now, if any.
+        let groups = crate::cutecharm::groups();
+        let offset = st.as_ref().map(|s| s.original.is_some() as usize).unwrap_or(0);
+        let at = st.as_ref().ok().and_then(|s| groups.iter().position(|x| x.psv == s.tsv())).map(|i| i + offset).unwrap_or(0);
+        let sprite = st.as_ref().ok().and_then(|s| s.lead.as_ref()).map(|l| (g.title.clone(), crate::sprites::Want { national: Some(l.national), species: l.species.clone(), shiny: false, form: 0 }));
+        if let Some(w) = sprite {
+            crate::sprites::warm_wants(&self.lib, vec![w]);
+        }
+        self.go(Page::CuteCharm(st, groups));
+        self.sel = at;
+    }
+
     fn go(&mut self, p: Page) {
         // A game's gift list: get its gift Pokémon's sprites ready in the background
         // (from that game, or borrowed), whatever game it is.
@@ -343,6 +370,23 @@ impl SavesView {
                 v.push(("Back".into(), String::new(), true));
                 v
             }
+            Page::CuteCharm(st, groups) => {
+                let mut v = Vec::new();
+                let Ok(st) = st else { return vec![("Back".into(), String::new(), true)] };
+                if let Some(o) = st.original {
+                    v.push((format!("Put back my original Secret ID ({o:05})"), "Undo: the save goes back to how it was".into(), true));
+                }
+                for g in groups {
+                    let now = if g.psv == st.tsv() { "● set now · " } else { "" };
+                    v.push((format!("{} · {}", g.lead(), g.natures_text()), format!("{now}≈{:.0}% shiny", g.percent()), true));
+                }
+                v.push(("Back".into(), String::new(), true));
+                v
+            }
+            Page::CuteCharmConfirm(_) => vec![
+                (format!("Set up {}", self.game.as_ref().map(|x| x.title.as_str()).unwrap_or("the game")), "A backup of the save is made first".into(), true),
+                ("Cancel".into(), String::new(), true),
+            ],
             Page::GiftConfirm(_g) => vec![
                 (format!("Send to {}", self.game.as_ref().map(|x| x.title.as_str()).unwrap_or("the game")), "A backup of the save is made first".into(), true),
                 ("Cancel".into(), String::new(), true),
@@ -387,6 +431,7 @@ impl SavesView {
             match self.page {
                 Page::Home => return Act::Close,
                 Page::ProfileActions(_) => self.go(Page::Profiles),
+                Page::CuteCharmConfirm(_) => self.cute_charm_page(),
                 Page::Working(..) | Page::Exporting(_) => {}
                 _ => self.go(Page::Home),
             }
@@ -528,6 +573,29 @@ impl SavesView {
                     self.go(Page::Gifts(list, waiting));
                 }
             }
+            Page::CuteCharm(st, groups) => {
+                let restore = st.as_ref().map(|s| s.original.is_some()).unwrap_or(false);
+                let g = self.game.clone().unwrap();
+                if restore && sel == 0 {
+                    let msg = crate::cutecharm::restore(&g).unwrap_or_else(|e| format!("Nothing changed: {e}"));
+                    self.changed = true;
+                    self.go(Page::Msg(msg));
+                } else if let (Ok(_), Some(gr)) = (&st, groups.get(sel - restore as usize)) {
+                    self.go(Page::CuteCharmConfirm(gr.clone()));
+                } else {
+                    self.go(Page::Home);
+                }
+            }
+            Page::CuteCharmConfirm(gr) => {
+                if sel == 0 {
+                    let g = self.game.clone().unwrap();
+                    let msg = crate::cutecharm::apply(&g, &gr).unwrap_or_else(|e| format!("Nothing changed: {e}"));
+                    self.changed = true;
+                    self.go(Page::Msg(msg));
+                } else {
+                    self.cute_charm_page();
+                }
+            }
             Page::Msg(_) => self.go(Page::Home),
             p => self.page = p,
         }
@@ -574,6 +642,22 @@ impl SavesView {
                 format!("Event gifts · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")),
                 format!("{} Wonder Cards this game can receive (★ unlocks a special event). From PKHeX's event database and your ~/Games/Gifts folder.", list.len()),
             ),
+            Page::CuteCharm(st, _) => (
+                format!("Cute Charm shinies · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")),
+                match st {
+                    Ok(_) => "Generation IV's Cute Charm glitch: with a Cute Charm Pokémon first in your party, wild Pokémon get one of 25 fixed personality values. Lantern sets your save's hidden Secret ID so a group of those comes out shiny. Pick the natures you want; your Trainer ID stays the same.".into(),
+                    Err(e) => format!("Can't set this up: {e}."),
+                },
+            ),
+            Page::CuteCharmConfirm(gr) => (
+                format!("{} · {}", gr.lead(), gr.natures_text()),
+                format!(
+                    "Lantern changes your save's Secret ID so {} from a {} Cute Charm lead are shiny when they have these natures: {}. Your own Pokémon move to the new ID so they keep obeying (any whose shininess would change stay as they are). Close the game first if it's running.",
+                    crate::cutecharm::TABLES[gr.table].target,
+                    if crate::cutecharm::TABLES[gr.table].female_lead { "female" } else { "male" },
+                    gr.natures.join(", ")
+                ),
+            ),
             Page::GiftConfirm(g) => (
                 g.title.clone(),
                 format!("{}. Lantern puts this Wonder Card into your save the way the official distribution did; the deliveryman then hands it over in the game. Close the game first if it's running.", g.what),
@@ -596,7 +680,7 @@ impl SavesView {
         let target = (self.sel as f32 - visible as f32 / 2.0 + 1.0).clamp(0.0, items.len().saturating_sub(visible) as f32);
         self.scroll += (target - self.scroll) * (1.0 - (-dt * 14.0).exp());
         // The gift list leaves room on the right for the highlighted gift's details.
-        let panel_w = if matches!(self.page, Page::Gifts(..)) { 520.0f32.min(lw * 0.36) } else { 0.0 };
+        let panel_w = if matches!(self.page, Page::Gifts(..) | Page::CuteCharm(Ok(_), _)) { 520.0f32.min(lw * 0.36) } else { 0.0 };
         let w = (lw - 2.0 * m - if panel_w > 0.0 { panel_w + 40.0 } else { 0.0 }).min(1300.0);
         gfx.canvas.set_clip_rect(Some(gfx.r(m - 30.0, top - 10.0, w + 60.0, visible as f32 * row_h + 10.0)));
         for (i, (label, detail, enabled)) in items.iter().enumerate() {
@@ -625,8 +709,91 @@ impl SavesView {
             if let Some(gift) = gift {
                 self.gift_panel(gfx, &gift, m + w + 40.0, top - 6.0, panel_w);
             }
+            self.cute_charm_panel(gfx, m + w + 40.0, top - 6.0, panel_w);
         }
         crate::hints(gfx, &[("A", "Choose"), ("B", "Back")], xbox);
+    }
+
+    /// Beside the Cute Charm groups: the save's IDs and what's shiny now, then the
+    /// highlighted group's natures, who it works on, and whether the lead is right.
+    fn cute_charm_panel(&mut self, gfx: &mut Gfx, x: f32, y: f32, w: f32) {
+        let Page::CuteCharm(Ok(st), groups) = &self.page else { return };
+        let restore = st.original.is_some() as usize;
+        let group = self.sel.checked_sub(restore).and_then(|i| groups.get(i)).cloned();
+        let h = 1080.0 - y - 130.0;
+        crate::rounded_rect(gfx, x, y, w, h, 18.0, settings::theme().panel);
+        let (px, mut yy) = (x + 28.0, y + 24.0);
+        let tw = w - 56.0;
+        let gold = Color::RGBA(250, 190, 40, 255);
+        let label = |gfx: &mut Gfx, t: &str, yy: &mut f32| {
+            gfx.text(t, 14.0, true, px, *yy, with_alpha(WHITE, 110), Align::Left);
+            *yy += 24.0;
+        };
+        let para = |gfx: &mut Gfx, t: &str, c: Color, yy: &mut f32| {
+            for l in crate::wrap(gfx, t, 18.0, tw) {
+                gfx.text(&l, 18.0, false, px, *yy, c, Align::Left);
+                *yy += 25.0;
+            }
+        };
+        label(gfx, "YOUR SAVE", &mut yy);
+        para(gfx, &format!("{}  ·  ID {:05}  ·  Secret ID {:05}", st.trainer, st.tid, st.sid), WHITE, &mut yy);
+        let active = st.active();
+        if active.is_empty() {
+            para(gfx, "Not set up: Cute Charm gives no shinies with these IDs.", with_alpha(WHITE, 150), &mut yy);
+        } else {
+            for a in &active {
+                para(gfx, &format!("Set now: {} · {}", a.lead(), a.natures_text()), gold, &mut yy);
+            }
+        }
+        yy += 14.0;
+        let Some(gr) = group else {
+            if restore == 1 && self.sel == 0 {
+                label(gfx, "UNDO", &mut yy);
+                para(gfx, "Puts back the Secret ID this save had before Lantern changed it, and moves your Pokémon back with it. A backup is made first.", WHITE, &mut yy);
+            }
+            return;
+        };
+        let t = &crate::cutecharm::TABLES[gr.table];
+        // The lead: sprite on the right, the check beside it.
+        let size = 96.0f32;
+        if let Some(l) = &st.lead {
+            let want = crate::sprites::Want { national: Some(l.national), species: l.species.clone(), shiny: false, form: 0 };
+            let title = self.game.as_ref().map(|g| g.title.clone()).unwrap_or_default();
+            if let Some(path) = crate::sprites::find(&self.lib, &title, &want) {
+                let tex = self.sprite_tex.entry((path.clone(), size as u32)).or_insert_with(|| crate::bank_ui::sprite_texture(gfx, &path, size, false));
+                if let Some((tx, w2, h2)) = tex {
+                    crate::bank_ui::draw_sprite_at(gfx, tx, *w2, *h2, x + w - 28.0 - size, yy - 6.0, size, 255);
+                }
+            }
+        }
+        label(gfx, "LEAD", &mut yy);
+        let (ok, msg) = crate::cutecharm::lead_check(st.lead.as_ref(), t.female_lead);
+        let lead_top = yy;
+        for l in crate::wrap(gfx, &msg, 18.0, tw - size - 12.0) {
+            gfx.text(&l, 18.0, false, px, yy, if ok { Color::RGBA(120, 220, 140, 255) } else { WHITE }, Align::Left);
+            yy += 25.0;
+        }
+        yy = yy.max(lead_top + size - 10.0) + 12.0;
+        label(gfx, "WORKS ON", &mut yy);
+        para(gfx, &format!("Wild {} ({:.0}% of them shiny).", t.target, gr.percent()), WHITE, &mut yy);
+        yy += 12.0;
+        label(gfx, "SHINY NATURES", &mut yy);
+        para(gfx, &gr.natures.join(", "), gold, &mut yy);
+        let also: Vec<String> = groups.iter().filter(|o| o.psv == gr.psv && o.table != gr.table).map(|o| format!("{} · {}", o.lead(), crate::cutecharm::TABLES[o.table].target)).collect();
+        if !also.is_empty() {
+            yy += 8.0;
+            para(gfx, &format!("Also shiny with this ID: {}", also.join("; ")), with_alpha(WHITE, 150), &mut yy);
+        }
+        yy += 12.0;
+        if yy < y + h - 150.0 {
+            label(gfx, "GOOD TO KNOW", &mut yy);
+            para(
+                gfx,
+                "Cute Charm: Clefairy, Clefable, Cleffa, Jigglypuff, Wigglytuff, Igglybuff, Skitty, Delcatty, Lopunny. It can be fainted. It works 2 times in 3, never on single-gender or genderless Pokémon (so not legendaries but Heatran).",
+                with_alpha(WHITE, 150),
+                &mut yy,
+            );
+        }
     }
 
     /// The highlighted gift: what it is, and for a Pokémon its sprite (from this game,
