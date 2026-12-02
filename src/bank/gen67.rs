@@ -221,6 +221,7 @@ fn block_crc(gen: u8, d: &[u8]) -> u16 {
 
 /// The trainer of a 3DS save (from its trainer card block), for transferred Pokémon.
 #[derive(Clone, Debug)]
+#[allow(dead_code)] // tid, sid, language, gen: read for the record, not used yet
 pub struct Trainer3ds {
     pub name: String,
     pub gender: u8,

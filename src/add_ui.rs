@@ -69,7 +69,7 @@ enum Job {
     Detected(Result<Detected, String>),
     Unpacked(Result<PathBuf, String>),
     /// (title, what Lantern set up for it)
-    Installed(Result<(String, String), String>, Detected),
+    Installed(Result<(String, String), String>, #[allow(dead_code)] Detected),
     Online(bool, String),
     Cands(Vec<ArtCand>, String),
     Saved(Result<(), String>, String),
@@ -616,11 +616,6 @@ impl AddView {
         self.accept();
     }
 
-    pub fn hover_role(&mut self, i: usize, r: usize) {
-        self.sel = i;
-        self.role_sel = r;
-    }
-
     /// Ticks or unticks the highlighted file in the explorer (Space / X / its box).
     pub fn toggle_mark(&mut self) {
         let Page::Browse { entries, .. } = &self.page else { return };
@@ -662,14 +657,6 @@ impl AddView {
         1 + *use_here as usize + (!self.marked.is_empty() && self.want == Want::Games) as usize
     }
 
-    /// The pointer is over entry i: highlight it.
-    pub fn hover(&mut self, i: usize) {
-        if !self.typing && self.popup.is_none() {
-            self.sel = i;
-            self.side = None;
-        }
-    }
-
     pub fn click(&mut self, i: usize) -> bool {
         if self.popup.is_some() {
             self.popup = None;
@@ -679,12 +666,6 @@ impl AddView {
         self.sel = i;
         self.side = None;
         again || !matches!(self.page, Page::Browse { .. } | Page::Confirm { .. } | Page::PatchHow { .. } | Page::Rename { .. })
-    }
-
-    pub fn hover_side(&mut self, i: usize) {
-        if self.popup.is_none() && self.side.is_some() {
-            self.side = Some(i);
-        }
     }
 
     pub fn click_side(&mut self, i: usize) {

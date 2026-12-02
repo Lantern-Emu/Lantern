@@ -923,12 +923,7 @@ pub fn cfru_to_bank(b: &[u8], national: u16, moves: [u16; 4]) -> Result<(Vec<u8>
     Ok((crate::bank::gen67::encode(&p), if gen == 6 { "pk6" } else { "pk7" }))
 }
 
-/// Encodes `raw` (in format `from`) as a box Pokémon for a `to` save.
-pub fn for_target(raw: &[u8], from: &str, to: &str) -> Result<Vec<u8>, String> {
-    for_target_with(raw, from, to, None)
-}
-
-/// `for_target`, with the receiving trainer (needed for 3DS games).
+/// Encodes `raw` (in format `from`) as a box Pokémon for a `to` save, with the receiving trainer (needed for 3DS games).
 pub fn for_target_with(raw: &[u8], from: &str, to: &str, t: Option<&crate::bank::gen67::Trainer3ds>) -> Result<Vec<u8>, String> {
     use crate::bank::gen3::{pk3_to_pk3x, pk3x_ok, pk3x_to_official, PK3X};
     // pokeemerald-expansion hacks: kept as they are between hacks; into official games

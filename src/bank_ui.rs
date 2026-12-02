@@ -780,24 +780,6 @@ impl BankView {
         self.nav(!down, down, false, false, false);
     }
 
-    /// The pointer is over game i: show it (unless a menu is open).
-    pub fn hover_game(&mut self, i: usize) {
-        if self.menu.is_none() && self.confirm.is_none() && i != self.game {
-            self.click_game(i);
-        }
-    }
-
-    /// The pointer is over menu entry i.
-    pub fn hover_menu(&mut self, i: usize) {
-        if self.confirm.is_none() {
-            if let Some(m) = &mut self.menu {
-                if i < m.items.len() {
-                    m.sel = i;
-                }
-            }
-        }
-    }
-
     pub fn click_game(&mut self, i: usize) {
         if self.menu.is_some() || self.confirm.is_some() || self.filter_sel.is_some() {
             return;
@@ -1709,8 +1691,6 @@ impl BankView {
     }
 }
 
-
-/// A thin scroll indicator: where the visible part sits in the whole list.
 // ---- Pokédex (src/dex_ui.rs) ------------------------------------------------------
 
 impl BankView {
@@ -1805,6 +1785,7 @@ fn lighten(c: Color, by: u8) -> Color {
     Color::RGBA(c.r.saturating_add(by), c.g.saturating_add(by), c.b.saturating_add(by), 255)
 }
 
+/// A thin scroll indicator: where the visible part sits in the whole list.
 pub(crate) fn scroll_bar(gfx: &mut Gfx, x: f32, y: f32, h: f32, scroll: f32, total: usize, visible: usize) {
     gfx.fill(x, y, 4.0, h, rgba(255, 255, 255, 30));
     let frac = visible as f32 / total.max(1) as f32;

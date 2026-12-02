@@ -144,17 +144,7 @@ impl ControlsView {
         }
     }
 
-    pub fn capturing(&self) -> bool {
-        self.capture.is_some()
-    }
-
     // ---- input -----------------------------------------------------------------
-
-    pub fn hover(&mut self, i: usize) {
-        if self.capture.is_none() && self.popup.is_none() && matches!(self.rows().get(i), Some(r) if !matches!(r, Row::Heading(_))) {
-            self.sel = i;
-        }
-    }
 
     pub fn click(&mut self, i: usize) -> bool {
         if self.capture.is_some() || self.popup.is_some() {

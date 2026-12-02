@@ -47,7 +47,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-const BG: Color = Color::RGB(9, 11, 16);
 const WHITE: Color = Color::RGBA(255, 255, 255, 255);
 const CARD_W: f32 = 196.0;
 const CARD_H: f32 = 294.0;
@@ -1255,7 +1254,7 @@ fn describe_option(item: &str, era: &str) -> String {
     };
     match item {
         "Resume" => "Back to the game.".into(),
-        "Save state" => format!("Takes a snapshot of this exact moment, separate from the game's own save (one snapshot per save profile; making a new one replaces the old). Handy before a tough battle or a shiny attempt.{}", if era == "pc" { "" } else { "" }),
+        "Save state" => "Takes a snapshot of this exact moment, separate from the game's own save (one snapshot per save profile; making a new one replaces the old). Handy before a tough battle or a shiny attempt.".into(),
         "Load state" => format!("Jumps back to the snapshot you saved with Save state. For shiny hunting: Save state right before talking to the Pokémon, and Load state if it isn't shiny.{}", rng_note),
         "Speed" => "Runs the game faster: 2×, 3×, 4×, 8× or Max (as fast as this computer can), until you set it back to Normal. Sound is muted meanwhile. Holding Tab fast-forwards at the speed set in Settings.".into(),
         "Set as artwork" => "Saves what's on screen right now as this game's cover and background in the library. Works offline; title screens make great covers.".into(),
