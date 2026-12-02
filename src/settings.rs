@@ -35,6 +35,16 @@ pub struct Settings {
     /// Save backups kept as plain files per game; older ones go into older-backups.zip.
     #[serde(default = "d_backups")]
     pub backups_kept: u32,
+    /// How button-hint chips look: "color", "mono", "dark" or "black".
+    #[serde(default = "d_chips")]
+    pub chip_style: String,
+}
+
+/// Button-chip looks: (setting value, name shown in Settings).
+pub const CHIP_STYLES: [(&str, &str); 4] = [("color", "Controller colours"), ("mono", "Monochrome"), ("dark", "Dark"), ("black", "Black, coloured letters")];
+
+fn d_chips() -> String {
+    "color".into()
 }
 
 fn d_backups() -> u32 {
@@ -54,7 +64,7 @@ fn d_ff() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), dex_include: Vec::new(), dex_exclude: Vec::new(), backups_kept: d_backups() }
+        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), dex_include: Vec::new(), dex_exclude: Vec::new(), backups_kept: d_backups(), chip_style: d_chips() }
     }
 }
 
@@ -102,12 +112,14 @@ pub struct Theme {
     pub panel: Color,
 }
 
-pub const THEMES: [Theme; 6] = [
+pub const THEMES: [Theme; 7] = [
     Theme { name: "Midnight", bg: Color::RGB(9, 11, 16), shade: Color::RGB(6, 8, 12), accent: Color::RGB(70, 120, 255), panel: Color::RGB(28, 31, 41) },
     Theme { name: "Ember", bg: Color::RGB(16, 9, 9), shade: Color::RGB(12, 6, 6), accent: Color::RGB(235, 90, 60), panel: Color::RGB(40, 26, 26) },
     Theme { name: "Ocean", bg: Color::RGB(6, 13, 18), shade: Color::RGB(4, 9, 13), accent: Color::RGB(40, 180, 210), panel: Color::RGB(20, 34, 42) },
     Theme { name: "Forest", bg: Color::RGB(8, 14, 10), shade: Color::RGB(5, 10, 7), accent: Color::RGB(80, 200, 120), panel: Color::RGB(22, 36, 27) },
     Theme { name: "Grape", bg: Color::RGB(13, 9, 20), shade: Color::RGB(9, 6, 15), accent: Color::RGB(165, 105, 245), panel: Color::RGB(32, 25, 46) },
+    // An old handheld's green screen.
+    Theme { name: "Retro", bg: Color::RGB(15, 30, 15), shade: Color::RGB(9, 20, 9), accent: Color::RGB(155, 188, 15), panel: Color::RGB(38, 62, 30) },
     Theme { name: "Graphite", bg: Color::RGB(14, 14, 15), shade: Color::RGB(9, 9, 10), accent: Color::RGB(200, 200, 205), panel: Color::RGB(34, 34, 37) },
 ];
 
