@@ -1887,6 +1887,7 @@ impl App {
                     continue;
                 }
                 gfx.hit(cx, cy, w, h, Hit::Card(i));
+                deco::card(i, cx, cy, w, h);
                 if i == self.sel && focus {
                     self.sel_card = (cx, cy, w, h);
                     let pad = 5.0;
