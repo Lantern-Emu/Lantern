@@ -171,11 +171,31 @@ pub struct BankView {
     pub typing: bool,
     /// Sprites loaded for the detail panel (None = the file couldn't be read).
     sprite_tex: std::collections::HashMap<std::path::PathBuf, Option<sdl2::render::Texture>>,
+    /// The Pokédex screen, while it's open.
+    dex: Option<DexScreen>,
+    /// Pokédex sprites: (sprite file, greyed out, size).
+    dex_tex: std::collections::HashMap<(std::path::PathBuf, bool, u32), Option<sdl2::render::Texture>>,
+}
+
+/// Highest National Dex number (real Pokémon only).
+pub const DEX_MAX: u16 = 1025;
+
+/// Hit-list id for the Pokédex grid.
+pub const DEX_LIST: u8 = 15;
+
+struct DexScreen {
+    /// Selected species: National Dex number - 1.
+    sel: usize,
+    scroll: f32,
+    /// Columns in the grid (set when drawn).
+    cols: usize,
+    /// For each species: (save, how many, how many shiny), eggs not counted.
+    owned: Vec<Vec<(usize, usize, usize)>>,
 }
 
 impl BankView {
     pub fn new(reports: Vec<GameReport>, lib: Library) -> Self {
-        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, query: String::new(), renaming: None, typing: false, sprite_tex: Default::default() };
+        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, query: String::new(), renaming: None, typing: false, sprite_tex: Default::default(), dex: None, dex_tex: Default::default() };
         crate::sprites::warm(&v.lib, &v.reports);
         let saved = crate::settings::get().bank_closed;
         v.closed = (0..ORIGINS.len()).filter(|&o| saved.iter().any(|s| s == ORIGINS[o])).collect();
@@ -994,6 +1014,10 @@ impl BankView {
         gfx.canvas.set_draw_color(th.bg);
         gfx.canvas.clear();
         gfx.grad_v(0.0, 0.0, lw, 420.0, th.accent, 70, 0);
+        if self.dex.is_some() {
+            self.draw_dex(gfx, dt, xbox);
+            return;
+        }
         let m = 100.0;
         gfx.text("POKÉ BANK", 20.0, true, m, 50.0, rgba(255, 255, 255, 170), Align::Left);
         let all: usize = self.reports.iter().map(|r| r.mons.len()).sum();
@@ -1079,7 +1103,11 @@ impl BankView {
                 Slot::All => (s, "All Pokémon".to_string(), format!("{total}"), total > 0),
                 Slot::Head(o) => {
                     let open = !self.closed.contains(&o);
-                    let n = self.order.iter().filter(|g| matches!(g, Slot::Game(ri) if self.origin(*ri) == o)).count();
+                    // How many Pokémon the section's saves hold (with the filter applied).
+                    let n: usize = self.order.iter().filter_map(|g| match g {
+                        Slot::Game(ri) if self.origin(*ri) == o => Some(self.count(*ri)),
+                        _ => None,
+                    }).sum();
                     (s, format!("{} {}", if open { "▾" } else { "▸" }, ORIGINS[o].to_uppercase()), if open { String::new() } else { n.to_string() }, false)
                 }
                 Slot::Game(ri) => {
@@ -1254,12 +1282,12 @@ impl BankView {
         } else if self.menu.is_some() {
             crate::hints(gfx, &[("A", "Choose"), ("B", "Close")], xbox);
         } else if self.right {
-            crate::hints(gfx, &[("A", "Actions"), ("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("LB", "Search"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("A", "Actions"), ("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("LB", "Search"), ("RB", "Pokédex"), ("B", "Back")], xbox);
         } else if let Some(o) = self.head {
             let what = if self.closed.contains(&o) { "Open" } else { "Close" };
-            crate::hints(gfx, &[("A", what), ("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("LB", "Search"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("A", what), ("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("LB", "Search"), ("RB", "Pokédex"), ("B", "Back")], xbox);
         } else {
-            crate::hints(gfx, &[("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("LB", "Search"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("X", "Rescan"), ("Y", "Force rescan"), ("View", "Filter"), ("LB", "Search"), ("RB", "Pokédex"), ("B", "Back")], xbox);
         }
     }
 
@@ -1581,6 +1609,238 @@ fn sprite_box(x: f32, w: f32, widest: f32, top: f32, bottom: f32) -> Option<(f32
 }
 
 /// A thin scroll indicator: where the visible part sits in the whole list.
+// ---- Pokédex --------------------------------------------------------------------
+
+const GROWTH: [&str; 7] = ["", "Slow", "Medium Fast", "Fast", "Medium Slow", "Erratic", "Fluctuating"];
+
+fn generation(n: u16) -> u8 {
+    [151, 251, 386, 493, 649, 721, 809, 905, 1025].iter().position(|&last| n <= last).map(|g| g as u8 + 1).unwrap_or(9)
+}
+
+impl BankView {
+    pub fn dex_open(&self) -> bool {
+        self.dex.is_some()
+    }
+
+    /// Opens the Pokédex (RB / D): every real species, coloured in when a save holds one.
+    pub fn open_dex(&mut self) {
+        if self.menu.is_some() || self.confirm.is_some() || self.filter_sel.is_some() || self.typing {
+            return;
+        }
+        let mut owned = vec![Vec::new(); DEX_MAX as usize];
+        for (ri, r) in self.reports.iter().enumerate() {
+            for m in r.mons.iter().filter(|m| !m.egg) {
+                let Some(n) = m.national.filter(|n| (1..=DEX_MAX).contains(n)) else { continue };
+                let list: &mut Vec<(usize, usize, usize)> = &mut owned[n as usize - 1];
+                match list.iter_mut().find(|e| e.0 == ri) {
+                    Some(e) => {
+                        e.1 += 1;
+                        e.2 += m.shiny as usize;
+                    }
+                    None => list.push((ri, 1, m.shiny as usize)),
+                }
+            }
+        }
+        // Start on the species the Bank has selected, else the first one caught.
+        let cur = self.selected().and_then(|(ri, mi)| self.reports[ri].mons[mi].national).filter(|n| (1..=DEX_MAX).contains(n)).map(|n| n as usize - 1);
+        let sel = cur.or_else(|| owned.iter().position(|o| !o.is_empty())).unwrap_or(0);
+        crate::sprites::warm_dex(&self.lib);
+        self.dex = Some(DexScreen { sel, scroll: -1.0, cols: 8, owned });
+    }
+
+    pub fn close_dex(&mut self) {
+        self.dex = None;
+    }
+
+    pub fn dex_nav(&mut self, dx: i32, dy: i32) {
+        let Some(d) = &mut self.dex else { return };
+        let n = DEX_MAX as i32;
+        let s = d.sel as i32 + dx + dy * d.cols as i32;
+        d.sel = s.clamp(0, n - 1) as usize;
+    }
+
+    /// A click on a species: select it; true when it was already selected (open it).
+    pub fn dex_click(&mut self, i: usize) -> bool {
+        let Some(d) = &mut self.dex else { return false };
+        let again = d.sel == i;
+        d.sel = i.min(DEX_MAX as usize - 1);
+        again
+    }
+
+    /// A on a caught species: back to the Bank, showing every one of it.
+    pub fn dex_accept(&mut self) {
+        let Some(d) = &self.dex else { return };
+        if d.owned[d.sel].is_empty() {
+            self.toast = Some("None in your saves right now".into());
+            return;
+        }
+        self.query = crate::bank::dex::dex().name(d.sel as u16 + 1);
+        self.dex = None;
+        self.game = 0;
+        self.head = None;
+        self.right = false;
+        self.row = 0;
+        self.scroll = 0.0;
+    }
+
+    /// The (Bank list) Pokémon under the cursor, if any.
+    fn selected(&self) -> Option<(usize, usize)> {
+        self.rows().get(self.row).copied()
+    }
+
+    /// One Pokédex sprite, in colour or greyed out, fitted in a `size` square.
+    fn dex_sprite(&mut self, gfx: &mut Gfx, n: u16, grey: bool, x: f32, y: f32, size: f32) -> bool {
+        let Some(d) = &self.dex else { return false };
+        // A caught one's own game's sprite first; any of the player's games otherwise.
+        let title = d.owned[n as usize - 1].first().map(|e| self.reports[e.0].title.clone()).unwrap_or_default();
+        let want = crate::sprites::Want { national: Some(n), species: String::new(), shiny: false, form: 0 };
+        let Some(path) = crate::sprites::find(&self.lib, &title, &want) else { return false };
+        let key = (path.clone(), grey, size as u32);
+        let tex = self.dex_tex.entry(key).or_insert_with(|| {
+            let img = trim(&image::open(&path).ok()?.to_rgba8());
+            let k = (size as u32 / img.width().max(img.height()).max(1)).max(1);
+            let mut big = image::imageops::resize(&img, img.width() * k, img.height() * k, image::imageops::FilterType::Nearest);
+            if grey {
+                for p in big.pixels_mut() {
+                    let l = (p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000;
+                    let v = (60 + l * 70 / 255) as u8;
+                    *p = image::Rgba([v, v, v, (p[3] as u32 * 150 / 255) as u8]);
+                }
+            }
+            crate::gfx::texture_from_rgba(&gfx.tc, &big)
+        });
+        match tex {
+            Some(t) => {
+                let q = t.query();
+                let sc = (size / q.width as f32).min(size / q.height as f32).min(1.0);
+                let (w, h) = (q.width as f32 * sc, q.height as f32 * sc);
+                t.set_alpha_mod(255);
+                let _ = gfx.canvas.copy(t, None, gfx.r(x + (size - w) / 2.0, y + (size - h) / 2.0, w, h));
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn draw_dex(&mut self, gfx: &mut Gfx, dt: f32, xbox: bool) {
+        let lw = gfx.lw();
+        let th = crate::settings::theme();
+        let m = 100.0;
+        let caught = self.dex.as_ref().map(|d| d.owned.iter().filter(|o| !o.is_empty()).count()).unwrap_or(0);
+        gfx.text("POKÉ BANK · POKÉDEX", 20.0, true, m, 50.0, rgba(255, 255, 255, 170), Align::Left);
+        gfx.text(&format!("{caught} of {DEX_MAX} in your saves"), 40.0, true, m, 84.0, WHITE, Align::Left);
+        gfx.text("Coloured in: at least one is in a save right now (eggs don't count).", 20.0, false, m, 140.0, rgba(255, 255, 255, 160), Align::Left);
+
+        // Grid on the left, details on the right.
+        let panel_w = (lw * 0.27).clamp(380.0, 500.0);
+        let top = 200.0;
+        let gw = lw - 2.0 * m - panel_w - 40.0;
+        let cell = 104.0;
+        let cols = ((gw / cell).floor() as usize).max(1);
+        let visible = ((1080.0 - top - 110.0) / cell).floor().max(1.0) as usize;
+        let rows = (DEX_MAX as usize).div_ceil(cols);
+        let (sel, owned_sel) = {
+            let d = self.dex.as_mut().unwrap();
+            d.cols = cols;
+            let target = ((d.sel / cols) as f32 - visible as f32 / 2.0 + 1.0).clamp(0.0, rows.saturating_sub(visible) as f32);
+            d.scroll = if d.scroll < 0.0 { target } else { d.scroll + (target - d.scroll) * (1.0 - (-dt * 14.0).exp()) };
+            (d.sel, d.owned[d.sel].clone())
+        };
+        let scroll = self.dex.as_ref().unwrap().scroll;
+        let first = (scroll.floor().max(0.0) as usize) * cols;
+        let last = ((scroll.ceil() as usize + visible + 1) * cols).min(DEX_MAX as usize);
+        gfx.canvas.set_clip_rect(Some(gfx.r(m - 10.0, top - 6.0, gw + 20.0, visible as f32 * cell + 8.0)));
+        for i in first..last {
+            let (c, r) = (i % cols, i / cols);
+            let x = m + c as f32 * cell;
+            let y = top + (r as f32 - scroll) * cell;
+            let have = self.dex.as_ref().is_some_and(|d| !d.owned[i].is_empty());
+            if i == sel {
+                crate::rounded_rect(gfx, x, y, cell - 8.0, cell - 8.0, 14.0, WHITE);
+            } else if have {
+                crate::rounded_rect(gfx, x, y, cell - 8.0, cell - 8.0, 14.0, crate::settings::with_alpha(th.panel, 255));
+            }
+            if y >= top - 1.0 && y + cell <= top + visible as f32 * cell + 1.0 {
+                gfx.hit(x, y, cell - 8.0, cell - 8.0, Hit::Item(DEX_LIST, i));
+            }
+            if !self.dex_sprite(gfx, i as u16 + 1, !have, x + 10.0, y + 4.0, 76.0) {
+                gfx.text("?", 30.0, true, x + (cell - 8.0) / 2.0, y + 22.0, rgba(255, 255, 255, if i == sel { 0 } else { 60 }), Align::Center);
+            }
+            let nc = if i == sel { rgba(12, 14, 20, 200) } else { rgba(255, 255, 255, if have { 170 } else { 70 }) };
+            gfx.text(&format!("{:04}", i + 1), 13.0, true, x + (cell - 8.0) / 2.0, y + cell - 28.0, nc, Align::Center);
+        }
+        gfx.canvas.set_clip_rect(None);
+        if rows > visible {
+            scroll_bar(gfx, m + gw + 4.0, top, visible as f32 * cell, scroll, rows, visible);
+        }
+
+        // Details of the selected species.
+        let n = sel as u16 + 1;
+        let dex = crate::bank::dex::dex();
+        let px = lw - m - panel_w + 24.0;
+        let pw = panel_w;
+        crate::rounded_rect(gfx, px - 24.0, top - 18.0, pw, 1080.0 - top - 110.0, 18.0, th.panel);
+        let have = !owned_sel.is_empty();
+        let mut yy = top;
+        gfx.text(&format!("#{n:04}"), 18.0, true, px, yy, crate::settings::with_alpha(th.accent, 255), Align::Left);
+        yy += 28.0;
+        gfx.text(&dex.name(n), 34.0, true, px, yy, WHITE, Align::Left);
+        yy += 56.0;
+        let big = 160.0;
+        if !self.dex_sprite(gfx, n, !have, px + (pw - 48.0 - big) / 2.0, yy, big) {
+            gfx.text("No picture yet", 18.0, false, px + (pw - 48.0) / 2.0, yy + big / 2.0 - 12.0, rgba(255, 255, 255, 110), Align::Center);
+        }
+        yy += big + 20.0;
+        if let Some((a, b)) = crate::bank::convert::types_form(n, 0) {
+            let mut tx = px;
+            for t in if a == b { vec![a] } else { vec![a, b] } {
+                tx += type_badge(gfx, t as usize, tx, yy) + 10.0;
+            }
+            yy += 48.0;
+        }
+        let info = |gfx: &mut Gfx, k: &str, v: &str, yy: &mut f32| {
+            gfx.text(k, 15.0, true, px, *yy + 3.0, rgba(255, 255, 255, 120), Align::Left);
+            gfx.text(v, 20.0, false, px + 120.0, *yy, WHITE, Align::Left);
+            *yy += 32.0;
+        };
+        info(gfx, "GENERATION", &generation(n).to_string(), &mut yy);
+        if let Some(s) = dex.species.get(&n) {
+            let gender = match s.gender_rate {
+                r if r < 0 => "Genderless".to_string(),
+                0 => "Always male".to_string(),
+                8 => "Always female".to_string(),
+                r => format!("{}% male · {}% female", 100.0 - r as f32 * 12.5, r as f32 * 12.5),
+            };
+            info(gfx, "GENDER", &gender, &mut yy);
+            info(gfx, "GROWTH", GROWTH.get(s.growth).copied().unwrap_or("—"), &mut yy);
+        }
+        yy += 14.0;
+        gfx.text("IN YOUR SAVES", 15.0, true, px, yy, rgba(255, 255, 255, 120), Align::Left);
+        yy += 28.0;
+        if !have {
+            gfx.text("None right now", 20.0, false, px, yy, rgba(255, 255, 255, 150), Align::Left);
+        }
+        let bottom = 1080.0 - 140.0;
+        for (k, (ri, count, shiny)) in owned_sel.iter().enumerate() {
+            if yy + 30.0 > bottom {
+                gfx.text(&format!("…and {} more", owned_sel.len() - k), 18.0, false, px, yy, rgba(255, 255, 255, 150), Align::Left);
+                break;
+            }
+            let r = &self.reports[*ri];
+            let name = if r.is_bank { "Lantern Bank".to_string() } else { r.title.replace("Pokémon ", "") };
+            let right = if *shiny > 0 { format!("{count} ({shiny} shiny)") } else { count.to_string() };
+            gfx.text(&name, 20.0, false, px, yy, WHITE, Align::Left);
+            gfx.text(&right, 20.0, true, px + pw - 56.0, yy, crate::settings::with_alpha(th.accent, 255), Align::Right);
+            yy += 30.0;
+        }
+        if have {
+            crate::hints(gfx, &[("A", "Show in Bank"), ("RB", "Close"), ("B", "Back")], xbox);
+        } else {
+            crate::hints(gfx, &[("RB", "Close"), ("B", "Back")], xbox);
+        }
+    }
+}
+
 fn scroll_bar(gfx: &mut Gfx, x: f32, y: f32, h: f32, scroll: f32, total: usize, visible: usize) {
     gfx.fill(x, y, 4.0, h, rgba(255, 255, 255, 30));
     let frac = visible as f32 / total.max(1) as f32;

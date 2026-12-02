@@ -232,6 +232,21 @@ fn fallbacks(lib: &Library, title: &str) -> Vec<String> {
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
+/// For the Pokédex: decodes, in the background, a sprite of every real species (from
+/// the best of the player's games that has it), after any run already going.
+pub fn warm_dex(lib: &Library) {
+    let lib = lib.clone();
+    std::thread::spawn(move || {
+        while RUNNING.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        let wants = (1..=crate::bank_ui::DEX_MAX).map(|n| (String::new(), Want { national: Some(n), species: String::new(), shiny: false, form: 0 })).collect();
+        if let Some(h) = warm_wants(&lib, wants) {
+            let _ = h.join();
+        }
+    });
+}
+
 /// After a Bank scan: decodes, in the background, every sprite the scanned Pokémon need
 /// and that isn't cached yet. Does nothing while an earlier run is still going.
 pub fn warm(lib: &Library, reports: &[GameReport]) -> Option<std::thread::JoinHandle<()>> {
