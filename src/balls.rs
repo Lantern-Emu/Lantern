@@ -44,10 +44,33 @@ const MAGENTA: [u8; 3] = [204, 40, 110];
 const BROWN: [u8; 3] = [160, 104, 56];
 const ICE: [u8; 3] = [150, 210, 240];
 const BLUE: [u8; 3] = [36, 96, 210];
+const PURPLE: [u8; 3] = [112, 52, 168];
+const VOID: [u8; 3] = [58, 30, 96];
+const LAVENDER: [u8; 3] = [170, 140, 220];
+const INDIGO: [u8; 3] = [72, 60, 170];
+const NAVY: [u8; 3] = [26, 44, 110];
+const TURQUOISE: [u8; 3] = [40, 196, 190];
+const MINT: [u8; 3] = [120, 220, 170];
+const LIME: [u8; 3] = [150, 210, 40];
+const OLIVE: [u8; 3] = [120, 128, 40];
+const COPPER: [u8; 3] = [190, 104, 60];
+const BRONZE: [u8; 3] = [176, 128, 64];
+const MAROON: [u8; 3] = [122, 26, 40];
+const CORAL: [u8; 3] = [248, 118, 100];
+const PEACH: [u8; 3] = [250, 178, 140];
+const SAND: [u8; 3] = [222, 196, 140];
+const GREY: [u8; 3] = [120, 124, 132];
+const CHARCOAL: [u8; 3] = [56, 58, 64];
+const STEEL: [u8; 3] = [130, 150, 170];
+const ROSE_GOLD: [u8; 3] = [226, 150, 140];
+const CRIMSON: [u8; 3] = [176, 20, 44];
+const SKY: [u8; 3] = [110, 180, 240];
+const AMBER: [u8; 3] = [240, 160, 30];
 
-/// Title words → ball, first match wins. A word matches a whole title word, or the
-/// end of one ("FireRed", "HeartGold", "LeafGreen"); one-letter words (X, Y) only match
-/// whole words.
+/// Title words → ball, first match wins. A word matches a whole title word, its
+/// plural ("flames"), or, for words of four letters or more, the end of a title word
+/// ("SoulSilver", "Deepblue"). The order matters: version names come first, so
+/// "Blaze Black" is Black and "Ultra Moon" is Ultra.
 pub const TABLE: &[(&str, Ball)] = &[
     // Real balls named in a title.
     ("master", Ball::Master),
@@ -56,7 +79,19 @@ pub const TABLE: &[(&str, Ball)] = &[
     ("luxury", Ball::Luxury),
     ("great", Ball::Great),
     ("quick", Ball::Quick),
+    ("dive", Ball::Dive),
+    ("dusk", Ball::Dusk),
+    ("heal", Ball::Heal),
+    ("friend", Ball::Friend),
+    ("cherish", Ball::Cherish),
+    ("net", Ball::Net),
     // Version names.
+    ("firered", Ball::Poke),
+    ("leafgreen", Ball::Friend),
+    ("heartgold", Ball::Plain(GOLD)),
+    ("soulsilver", Ball::Plain(SILVER)),
+    ("omegaruby", Ball::Cherish),
+    ("alphasapphire", Ball::Dive),
     ("crystal", Ball::Gs),
     ("gold", Ball::Plain(GOLD)),
     ("silver", Ball::Plain(SILVER)),
@@ -78,7 +113,10 @@ pub const TABLE: &[(&str, Ball)] = &[
     ("violet", Ball::Master),
     ("pikachu", Ball::Plain(YELLOW)),
     ("eevee", Ball::Plain(BROWN)),
-    // Colour words.
+    ("colosseum", Ball::Plain(SAND)),
+    ("xd", Ball::Dusk),
+    ("arceus", Ball::Plain(BROWN)),
+    // Plain colour words.
     ("red", Ball::Poke),
     ("blue", Ball::Great),
     ("yellow", Ball::Plain(YELLOW)),
@@ -86,37 +124,182 @@ pub const TABLE: &[(&str, Ball)] = &[
     ("orange", Ball::Plain(ORANGE)),
     ("purple", Ball::Master),
     ("pink", Ball::Love),
-    ("rose", Ball::Love),
-    ("crimson", Ball::Cherish),
-    ("azure", Ball::Dive),
+    ("brown", Ball::Plain(BROWN)),
+    ("grey", Ball::Plain(GREY)),
+    ("gray", Ball::Plain(GREY)),
     ("cyan", Ball::Plain(CYAN)),
-    ("teal", Ball::Net),
+    ("magenta", Ball::Plain(MAGENTA)),
+    // Shades and named colours.
+    ("crimson", Ball::Plain(CRIMSON)),
+    ("vermilion", Ball::Plain(SCARLET)),
+    ("vermillion", Ball::Plain(SCARLET)),
+    ("cinnabar", Ball::Plain(SCARLET)),
+    ("maroon", Ball::Plain(MAROON)),
+    ("burgundy", Ball::Plain(MAROON)),
+    ("wine", Ball::Plain(MAROON)),
+    ("cherry", Ball::Cherish),
+    ("rose", Ball::Love),
+    ("blush", Ball::Love),
+    ("fuchsia", Ball::Plain(MAGENTA)),
+    ("coral", Ball::Plain(CORAL)),
+    ("salmon", Ball::Plain(CORAL)),
+    ("peach", Ball::Plain(PEACH)),
+    ("apricot", Ball::Plain(PEACH)),
+    ("amber", Ball::Plain(AMBER)),
+    ("saffron", Ball::Plain(AMBER)),
+    ("honey", Ball::Plain(AMBER)),
+    ("goldenrod", Ball::Plain(GOLD)),
+    ("golden", Ball::Plain(GOLD)),
+    ("lemon", Ball::Plain(YELLOW)),
+    ("citrine", Ball::Plain(YELLOW)),
+    ("topaz", Ball::Plain(AMBER)),
+    ("lime", Ball::Plain(LIME)),
+    ("chartreuse", Ball::Plain(LIME)),
+    ("olive", Ball::Plain(OLIVE)),
+    ("olivine", Ball::Plain(OLIVE)),
+    ("moss", Ball::Plain(OLIVE)),
     ("jade", Ball::Plain(EMERALD)),
-    ("amber", Ball::Plain(ORANGE)),
+    ("viridian", Ball::Plain(EMERALD)),
+    ("celadon", Ball::Plain(MINT)),
+    ("mint", Ball::Plain(MINT)),
+    ("teal", Ball::Net),
+    ("turquoise", Ball::Plain(TURQUOISE)),
+    ("aquamarine", Ball::Plain(TURQUOISE)),
+    ("cerulean", Ball::Plain(SKY)),
+    ("azure", Ball::Dive),
+    ("cobalt", Ball::Plain(BLUE)),
+    ("navy", Ball::Plain(NAVY)),
+    ("indigo", Ball::Plain(INDIGO)),
+    ("lavender", Ball::Plain(LAVENDER)),
+    ("lilac", Ball::Plain(LAVENDER)),
+    ("mauve", Ball::Plain(LAVENDER)),
+    ("plum", Ball::Plain(PURPLE)),
+    ("amethyst", Ball::Plain(PURPLE)),
+    ("orchid", Ball::Plain(LAVENDER)),
+    ("ivory", Ball::Premier),
+    ("pearly", Ball::Heal),
+    ("opal", Ball::Plain(MINT)),
+    ("quartz", Ball::Heal),
+    ("garnet", Ball::Plain(MAROON)),
     ("onyx", Ball::Luxury),
     ("obsidian", Ball::Luxury),
-    // Themes.
+    ("jet", Ball::Luxury),
+    ("ebony", Ball::Luxury),
+    ("charcoal", Ball::Plain(CHARCOAL)),
+    ("ash", Ball::Plain(GREY)),
+    ("ashen", Ball::Plain(GREY)),
+    ("slate", Ball::Plain(CHARCOAL)),
+    ("pewter", Ball::Plain(GREY)),
+    ("steel", Ball::Plain(STEEL)),
+    ("iron", Ball::Plain(STEEL)),
+    ("chrome", Ball::Plain(SILVER)),
+    ("titanium", Ball::Plain(STEEL)),
+    ("mercury", Ball::Plain(SILVER)),
+    ("copper", Ball::Plain(COPPER)),
+    ("rust", Ball::Plain(COPPER)),
+    ("bronze", Ball::Plain(BRONZE)),
+    ("brass", Ball::Plain(BRONZE)),
+    ("sienna", Ball::Plain(COPPER)),
+    ("umber", Ball::Plain(BROWN)),
+    ("mahogany", Ball::Plain(MAROON)),
+    ("ochre", Ball::Plain(AMBER)),
+    ("sepia", Ball::Plain(BROWN)),
+    ("tan", Ball::Plain(SAND)),
+    ("beige", Ball::Plain(SAND)),
+    ("sand", Ball::Plain(SAND)),
+    ("desert", Ball::Plain(SAND)),
+    ("rainbow", Ball::Plain(ROSE_GOLD)),
+    ("prism", Ball::Plain(ROSE_GOLD)),
+    ("radiant", Ball::Plain(GOLD)),
+    // Space, light and dark.
+    ("void", Ball::Plain(VOID)),
+    ("abyss", Ball::Plain(VOID)),
+    ("cosmic", Ball::Plain(VOID)),
+    ("cosmos", Ball::Plain(VOID)),
+    ("galaxy", Ball::Plain(INDIGO)),
+    ("nebula", Ball::Plain(PURPLE)),
+    ("astral", Ball::Plain(INDIGO)),
+    ("star", Ball::Plain(NAVY)),
+    ("stellar", Ball::Plain(NAVY)),
+    ("eclipse", Ball::Dusk),
     ("dark", Ball::Dusk),
+    ("darkness", Ball::Dusk),
     ("shadow", Ball::Dusk),
     ("night", Ball::Dusk),
-    ("dusk", Ball::Dusk),
+    ("midnight", Ball::Plain(NAVY)),
+    ("twilight", Ball::Plain(INDIGO)),
+    ("nether", Ball::Plain(VOID)),
+    ("chaos", Ball::Plain(VOID)),
+    ("phantom", Ball::Plain(VOID)),
+    ("ghost", Ball::Plain(VOID)),
+    ("spirit", Ball::Plain(LAVENDER)),
+    ("dream", Ball::Love),
     ("lunar", Ball::Moon),
-    ("ocean", Ball::Dive),
-    ("sea", Ball::Dive),
-    ("aqua", Ball::Dive),
+    ("solar", Ball::Plain(ORANGE)),
+    ("dawn", Ball::Plain(PEACH)),
+    ("sunrise", Ball::Plain(PEACH)),
+    ("sunset", Ball::Plain(ORANGE)),
+    ("light", Ball::Premier),
+    ("holy", Ball::Premier),
+    ("angel", Ball::Premier),
+    ("cloud", Ball::Premier),
+    ("sky", Ball::Plain(SKY)),
+    ("heaven", Ball::Plain(SKY)),
+    // Elements and Pokémon types.
     ("fire", Ball::Poke),
     ("flame", Ball::Poke),
     ("blaze", Ball::Poke),
+    ("inferno", Ball::Poke),
+    ("ember", Ball::Plain(ORANGE)),
+    ("magma", Ball::Plain(SCARLET)),
+    ("lava", Ball::Plain(SCARLET)),
+    ("volcano", Ball::Plain(SCARLET)),
+    ("phoenix", Ball::Plain(ORANGE)),
+    ("water", Ball::Dive),
+    ("ocean", Ball::Dive),
+    ("sea", Ball::Dive),
+    ("aqua", Ball::Dive),
+    ("tide", Ball::Dive),
+    ("wave", Ball::Dive),
+    ("rain", Ball::Dive),
+    ("storm", Ball::Plain(STEEL)),
+    ("thunder", Ball::Quick),
+    ("lightning", Ball::Quick),
+    ("electric", Ball::Quick),
+    ("volt", Ball::Quick),
+    ("spark", Ball::Quick),
+    ("grass", Ball::Friend),
     ("leaf", Ball::Friend),
     ("forest", Ball::Friend),
     ("clover", Ball::Friend),
+    ("flora", Ball::Friend),
+    ("jungle", Ball::Friend),
+    ("gaia", Ball::Friend),
+    ("nature", Ball::Friend),
+    ("uranium", Ball::Plain(LIME)),
+    ("toxic", Ball::Plain(LIME)),
+    ("poison", Ball::Plain(PURPLE)),
+    ("psychic", Ball::Love),
+    ("fairy", Ball::Love),
+    ("dragon", Ball::Plain(INDIGO)),
     ("ice", Ball::Plain(ICE)),
     ("snow", Ball::Plain(ICE)),
     ("frost", Ball::Plain(ICE)),
+    ("frozen", Ball::Plain(ICE)),
+    ("glacier", Ball::Plain(ICE)),
+    ("glazed", Ball::Plain(ICE)),
+    ("winter", Ball::Plain(ICE)),
+    ("rock", Ball::Plain(BROWN)),
+    ("stone", Ball::Plain(GREY)),
+    ("earth", Ball::Plain(BROWN)),
+    ("ground", Ball::Plain(BROWN)),
+    ("blood", Ball::Plain(CRIMSON)),
     ("love", Ball::Love),
     ("heart", Ball::Love),
-    ("volt", Ball::Quick),
-    ("light", Ball::Premier),
+    ("sweet", Ball::Love),
+    ("candy", Ball::Love),
+    ("blossom", Ball::Love),
+    ("sakura", Ball::Love),
 ];
 
 /// Balls a title with no colour word can get.
@@ -124,20 +307,29 @@ const ANY: [Ball; 8] = [Ball::Poke, Ball::Great, Ball::Ultra, Ball::Premier, Bal
 
 /// The ball for a game title.
 pub fn pick(title: &str) -> Ball {
+    matched(title).unwrap_or_else(|| {
+        // FNV-1a: the same title always gets the same ball.
+        let mut h: u32 = 0x811c9dc5;
+        for b in title.bytes() {
+            h = (h ^ b as u32).wrapping_mul(0x01000193);
+        }
+        ANY[(h % ANY.len() as u32) as usize]
+    })
+}
+
+/// The ball `TABLE` gives a title, if one of its words is listed.
+fn matched(title: &str) -> Option<Ball> {
     let lower = title.to_lowercase().replace("pokémon", " ").replace("pokemon", " ");
     let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     for (key, ball) in TABLE {
-        let hit = words.iter().any(|w| *w == *key || (key.len() > 2 && w.len() > key.len() && w.ends_with(key)));
+        let hit = words.iter().any(|w| {
+            *w == *key || w.strip_suffix('s') == Some(key) || w.strip_suffix("es") == Some(key) || (key.len() >= 4 && w.len() > key.len() && w.ends_with(key))
+        });
         if hit {
-            return *ball;
+            return Some(*ball);
         }
     }
-    // FNV-1a: the same title always gets the same ball.
-    let mut h: u32 = 0x811c9dc5;
-    for b in title.bytes() {
-        h = (h ^ b as u32).wrapping_mul(0x01000193);
-    }
-    ANY[(h % ANY.len() as u32) as usize]
+    None
 }
 
 // ---- drawing ------------------------------------------------------------------
@@ -370,6 +562,17 @@ mod tests {
         assert_eq!(pick("Pokémon Volt White"), Ball::Premier);
         assert_eq!(pick("Pokémon Ultra Moon"), Ball::Ultra);
         assert_eq!(pick("Lazarus"), pick("Lazarus"));
+        assert_eq!(pick("Pokémon Void"), Ball::Plain(VOID));
+        assert_eq!(pick("Pokémon Radical Red"), Ball::Poke);
+        assert_eq!(pick("Pokémon Clover"), Ball::Friend);
+        assert_eq!(pick("Pokémon Uranium"), Ball::Plain(LIME));
+        assert_eq!(pick("Pokémon Glazed"), Ball::Plain(ICE));
+        assert_eq!(pick("Pokémon Flames"), Ball::Poke);
+        assert_eq!(pick("Pokémon Stars"), Ball::Plain(NAVY));
+        assert_eq!(pick("Pokémon Sacred Phoenix"), Ball::Plain(ORANGE));
+        assert_eq!(pick("Pokémon Inclement Emerald"), Ball::Plain(EMERALD));
+        // Short words only match whole words: "Hundred" isn't red, "Price" isn't ice.
+        assert_eq!(matched("Hundred Price"), None);
     }
 }
 
