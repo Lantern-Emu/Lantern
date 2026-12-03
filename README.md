@@ -219,7 +219,7 @@ Play on a PC, carry on on a Steam Deck or Mac. Full details: [docs/SYNC.md](docs
 
 1. **Make a new Google account just for Lantern saves** (recommended: nothing from your main account is involved).
 2. On the first device: game menu → **Misc. → Sync saves (Google Drive) → Link Google Drive and sync this game…**
-3. Lantern shows a code. On your phone, open **google.com/device**, sign in with that account, enter the code and **Allow**. Lantern carries on by itself.
+3. Lantern shows a code. Tap or click **Open google.com/device** (it copies the code too), or open it on your phone; sign in with that account, enter the code and **Allow**. Lantern carries on by itself.
 4. On every other device, do the same with the **same account**: saves already on Drive come down.
 5. From then on: **Sync this game's saves now** (or **Sync every game's saves**) before you stop playing, and again on the device you pick up.
 

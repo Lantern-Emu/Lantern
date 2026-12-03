@@ -2205,6 +2205,9 @@ enum Mode {
     Route(Box<route_ui::RouteView>),
 }
 
+/// Hit list id for the notice's link button.
+const NOTICE_LINK: u8 = 24;
+
 struct App {
     gfx: Gfx,
     lib: Library,
@@ -2224,6 +2227,8 @@ struct App {
     toast: Option<(String, Instant)>,
     /// A longer message that stays on screen until dismissed (A / B / Esc).
     notice: Option<String>,
+    /// A web page the notice offers as a tappable button (url, text to copy too).
+    notice_link: Option<(String, String)>,
     /// Asking an older install whether to move its files into ~/Games/Lantern.
     folder_ask: bool,
     quit_confirm: bool,
@@ -2397,7 +2402,10 @@ impl App {
     }
 
     fn draw_notice(&mut self) {
-        let Some(msg) = self.notice.clone() else { return };
+        let Some(msg) = self.notice.clone() else {
+            self.notice_link = None;
+            return;
+        };
         let lw = self.gfx.lw();
         self.gfx.fill_screen(rgba(0, 0, 0, 170));
         let w = 1100.0f32.min(lw - 160.0);
@@ -2407,6 +2415,15 @@ impl App {
         rounded_rect(&mut self.gfx, x, y, w, h, 22.0, settings::with_alpha(settings::theme().panel, 250));
         for (i, l) in lines.iter().enumerate() {
             self.gfx.text(l, 22.0, false, x + 40.0, y + 40.0 + i as f32 * 32.0, rgba(255, 255, 255, 225), Align::Left);
+        }
+        if let Some((url, _)) = &self.notice_link {
+            // A big button a finger can hit (touch arrives as a click): opens the page.
+            let label = format!("Open {}  ↗", url.trim_start_matches("https://").trim_start_matches("www."));
+            let bw = self.gfx.measure(&label, 22.0, true).0 + 64.0;
+            let (bx, by, bh) = (x + 40.0, y + h - 76.0, 56.0);
+            rounded_rect(&mut self.gfx, bx, by, bw, bh, 16.0, settings::with_alpha(settings::theme().accent, 255));
+            self.gfx.text(&label, 22.0, true, bx + bw / 2.0, by + 15.0, rgba(255, 255, 255, 255), Align::Center);
+            self.gfx.hit(bx, by, bw, bh, Hit::Item(NOTICE_LINK, 0));
         }
         self.gfx.text("Press A to close", 20.0, true, x + w - 40.0, y + h - 56.0, settings::with_alpha(settings::theme().accent, 255), Align::Right);
     }
@@ -3691,6 +3708,7 @@ fn run() -> Result<(), String> {
         col_scroll: Vec::new(),
         toast: None,
         notice: None,
+        notice_link: None,
         folder_ask: lanternfolder::should_ask(),
         quit_confirm: false,
         art_dirty: false,
@@ -4131,6 +4149,15 @@ fn run() -> Result<(), String> {
         for h in clicked {
             match (h, &mut mode) {
                 (Hit::Key(k), _) => extra.push(key(k, false)),
+                (Hit::Item(NOTICE_LINK, _), _) => {
+                    if let Some((url, copy)) = app.notice_link.clone() {
+                        let _ = video.clipboard().set_clipboard_text(&copy);
+                        match sdl2::url::open_url(&url) {
+                            Ok(()) => app.toast(format!("Opened {url} · the code is copied, paste it there")),
+                            Err(e) => app.toast(format!("Couldn't open a browser ({e}); go to {url} on your phone")),
+                        }
+                    }
+                }
                 (Hit::Item(osk::LIST, i), m) if typing(m) => extra.extend(app.osk.click(i)),
                 (Hit::Item(ui::POPUP_LIST, i), Mode::Library) if app.game_menu.is_some() => {
                     if let Some(m) = &mut app.game_menu {
@@ -5054,8 +5081,10 @@ fn run() -> Result<(), String> {
             while let Ok(m) = rx.try_recv() {
                 match m {
                     gdrive::Msg::Code { url, code } => {
+                        app.notice_link = Some((url.clone(), code.clone()));
+                        app.toast = None;
                         app.notice = Some(format!(
-                            "Link Google Drive\nOn your phone or computer, open {url} and enter the code:\n\n{code}\n\nTip: use a new Google account made just for Lantern saves, so nothing else is shared.\nLantern carries on by itself once you allow it (this message can be closed)."
+                            "Link Google Drive\nTap or click the button (it copies the code), or open {} on your phone, and enter:\n          Code:  {code}\nTip: use a new Google account made just for Lantern saves, so nothing else is shared.\nLantern carries on by itself once you allow it (this message can be closed).", url.trim_start_matches("https://").trim_start_matches("www.")
                         ));
                     }
                     gdrive::Msg::Progress(t) => app.toast(t),
@@ -5068,6 +5097,7 @@ fn run() -> Result<(), String> {
                     }
                     gdrive::Msg::Failed(e) => {
                         keep = false;
+                        app.notice_link = None;
                         app.toast = None;
                         app.notice = Some(format!("Google Drive sync didn't finish:\n{e}"));
                     }
