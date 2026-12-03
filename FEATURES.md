@@ -191,6 +191,7 @@ Last updated: 2026-12-03
 
 | Feature | Status | Notes |
 |---|---|---|
+| Setup guide in the README (collapsible: Linux, Steam Deck, macOS, Windows, cores, games, console files, saves, Drive sync, troubleshooting) | ✅ | Checked against the code and release workflow |
 | macOS app (.app / .dmg, arm64 cores) | 🟡 | Built by the release workflow; dylib cores, ~/Library paths, Hiragino fallback font, Finder for “Show the file”, forward-compatible GL 3.2–4.1 for Azahar. Not yet run on a Mac |
 
 ## Windows
