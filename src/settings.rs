@@ -71,7 +71,7 @@ pub struct Settings {
     #[serde(default = "d_off")]
     pub discord_presence: String,
     /// Interface style (skin.rs): "lantern", "pixel", "chroma", "hud", "cyber",
-    /// "organic" or "spatial". Shapes, borders and text effects over the palette.
+    /// "organic" or "glass". Shapes, borders and text effects over the palette.
     #[serde(default = "d_ui_style")]
     pub ui_style: String,
 }
@@ -203,8 +203,8 @@ pub const PALETTES: [Theme; 18] = [
     Theme { name: "Neon", bg: Color::RGB(13, 13, 13), shade: Color::RGB(6, 6, 6), accent: Color::RGB(255, 0, 255), panel: Color::RGB(18, 30, 18), light: false, ink: NO_INK },
     // Organic: beige paper, forest-green ink, olive and bark.
     Theme { name: "Grove", bg: Color::RGB(245, 245, 220), shade: Color::RGB(236, 234, 205), accent: Color::RGB(34, 139, 34), panel: Color::RGB(226, 232, 196), light: true, ink: Color::RGB(20, 83, 45) },
-    // iOS dark mode: black, grouped cards in system grey 6, iOS blue.
-    Theme { name: "Glass", bg: Color::RGB(0, 0, 0), shade: Color::RGB(0, 0, 0), accent: Color::RGB(10, 132, 255), panel: Color::RGB(28, 28, 30), light: false, ink: NO_INK },
+    // Glass: dusk slate behind fogged glass, a soft periwinkle accent.
+    Theme { name: "Glass", bg: Color::RGB(20, 22, 32), shade: Color::RGB(13, 14, 22), accent: Color::RGB(150, 185, 255), panel: Color::RGB(52, 56, 72), light: false, ink: NO_INK },
 ];
 
 pub fn theme() -> Theme {
