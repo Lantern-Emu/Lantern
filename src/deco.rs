@@ -2056,7 +2056,8 @@ fn edge(gfx: &mut Gfx, e: Edge, path: &[P], closed: bool, g: f32, bounds: (f32, 
 
 /// Decorates a selected rect (a game card, a Pokémon tile, a list row): drawn after it.
 pub fn selection(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, radius: f32) {
-    crate::skin::selection(gfx, x, y, w, h, radius);
+    // The style's mark is drawn later too, unclipped (flush_edges): it sits outside the rect.
+    PENDING_MARKS.with(|p| p.borrow_mut().push((x, y, w, h, radius)));
     // The theme's edge goes round the style's own highlight, so both show.
     let o = crate::skin::selection_outset();
     let (x, y, w, h, radius) = (x - o, y - o, w + 2.0 * o, h + 2.0 * o, radius + o);
@@ -2083,6 +2084,8 @@ pub fn selection(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, radius: f32) {
 thread_local! {
     /// Selection edges waiting to be drawn on top: (edge, path, growth, bounds).
     static PENDING_EDGES: RefCell<Vec<(Edge, Vec<P>, f32, (f32, f32, f32, f32))>> = const { RefCell::new(Vec::new()) };
+    /// Interface-style selection marks waiting to be drawn: (x, y, w, h, radius).
+    static PENDING_MARKS: RefCell<Vec<(f32, f32, f32, f32, f32)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Draws the selection edges held back this frame, over everything drawn so far and
@@ -2090,11 +2093,15 @@ thread_local! {
 /// covers the screen (a dialog's dimming, a pop-up), the overlay and the frame's end.
 pub fn flush_edges(gfx: &mut Gfx) {
     let pending = PENDING_EDGES.with(|p| std::mem::take(&mut *p.borrow_mut()));
-    if pending.is_empty() {
+    let marks = PENDING_MARKS.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    if pending.is_empty() && marks.is_empty() {
         return;
     }
     let clip = gfx.canvas.clip_rect();
     gfx.canvas.set_clip_rect(None);
+    for (x, y, w, h, r) in marks {
+        crate::skin::selection(gfx, x, y, w, h, r);
+    }
     for (e, path, g, bounds) in pending {
         edge(gfx, e, &path, true, g, bounds);
     }
