@@ -41,6 +41,7 @@ mod routes;
 mod saves_ui;
 mod settings;
 mod settings_ui;
+mod skin;
 mod firstrun;
 mod lanternfolder;
 mod sysfiles;
@@ -942,7 +943,7 @@ impl Session {
         self.views.clear();
         // The route guide takes a column on the right; the game fits in the rest.
         let hud_on = self.hud && self.menu.is_none() && self.guide.has_panel() && self.hunt.is_none();
-        let panel_px = if hud_on { (HUD_W * oh as f32 / 1080.0).round() as u32 } else { 0 };
+        let panel_px = if hud_on { (HUD_W * gfx.s).round() as u32 } else { 0 };
         if self.hunt.is_some() {
             self.draw_hunt(gfx, ow, oh);
         } else if fw > 0 {
@@ -1000,14 +1001,14 @@ impl Session {
         }
         if self.nuz_view.is_some() {
             let lw = gfx.lw();
-            gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 200));
+            gfx.fill_screen(rgba(5, 6, 10, 200));
             let w = 1100.0f32.min(lw - 120.0);
             self.draw_nuz_view(gfx, (lw - w) / 2.0, w);
             return;
         }
         if self.browse.is_some() {
             let lw = gfx.lw();
-            gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 200));
+            gfx.fill_screen(rgba(5, 6, 10, 200));
             let w = 1100.0f32.min(lw - 120.0);
             self.draw_guide(gfx, (lw - w) / 2.0, w, true);
             return;
@@ -1017,20 +1018,28 @@ impl Session {
             // The palette over the game: its background, a glow of its accent, and the
             // theme's drifting background, title flourish and selection.
             let th = settings::theme();
-            gfx.fill(0.0, 0.0, lw, 1080.0, settings::with_alpha(th.bg, 200));
-            gfx.grad_h(0.0, 0.0, 900.0, 1080.0, settings::with_alpha(th.shade, 255), 240, 0);
+            gfx.fill_screen(settings::with_alpha(th.bg, 200));
+            { let (_, sy, _, sh) = gfx.screen(); gfx.grad_h(0.0, sy, 900.0, sh, settings::with_alpha(th.shade, 255), 240, 0); }
             gfx.grad_v(0.0, 0.0, lw, 420.0, settings::with_alpha(th.accent, 255), 55, 0);
             // Over a game the theme stays in the background: decorations much fainter.
             deco::set_strength(0.35);
             deco::ambient(gfx);
-            gfx.text("PAUSED", 22.0, true, MARGIN, 210.0, settings::with_alpha(th.accent, 255), Align::Left);
-            let tw = gfx.text(title, 52.0, true, MARGIN, 245.0, WHITE, Align::Left);
-            deco::underline(gfx, MARGIN, 312.0, tw);
-            if self.profile != profiles::MAIN {
-                gfx.text(&format!("Save: {}", self.profile_label), 22.0, true, MARGIN + tw + 24.0, 268.0, rgba(255, 255, 255, 170), Align::Left);
-            }
+            // One panel down the left: the header, then the menu.
             let n_items = self.menu_items().len();
-            let (top, step, fs) = if n_items > 8 { (330.0, 50.0, 27.0) } else { (360.0, 60.0, 30.0) };
+            let (pw, py) = (640.0f32, 70.0);
+            rounded_rect(gfx, MARGIN - 56.0, py, pw, 920.0, 22.0, settings::with_alpha(th.panel, 235));
+            gfx.text("PAUSED", 18.0, true, MARGIN, py + 40.0, settings::with_alpha(th.accent, 255), Align::Left);
+            let title = fit_text(gfx, title, 44.0, true, pw - 112.0);
+            let tw = gfx.text(&title, 44.0, true, MARGIN, py + 66.0, WHITE, Align::Left);
+            deco::underline(gfx, MARGIN, py + 126.0, tw);
+            if self.profile != profiles::MAIN {
+                let save = fit_text(gfx, &format!("Save: {}", self.profile_label), 19.0, true, pw - 112.0);
+                gfx.text(&save, 19.0, true, MARGIN, py + 140.0, rgba(255, 255, 255, 170), Align::Left);
+            }
+            // The list fills the rest of the panel, its rows spaced to fit.
+            let top = py + 200.0;
+            let step = ((py + 900.0 - top) / n_items.max(1) as f32).clamp(46.0, 60.0);
+            let fs = if step < 54.0 { 26.0 } else { 29.0 };
             for (i, item) in self.menu_items().iter().enumerate() {
                 let y = top + i as f32 * step;
                 gfx.hit(MARGIN - 28.0, y - 8.0, 560.0, step - 4.0, Hit::Item(2, i));
@@ -1075,7 +1084,7 @@ impl Session {
                 // Beside the list on a wide window, under it otherwise.
                 let side = lw >= 1500.0;
                 let (bx, y0, w) = if side {
-                    let bx = MARGIN + 600.0;
+                    let bx = MARGIN - 56.0 + 640.0 + 40.0;
                     (bx, top + 14.0, 720.0f32.min(lw - bx - MARGIN))
                 } else {
                     (MARGIN - 28.0, top + n_items as f32 * step + 30.0, 1000.0f32.min(lw - 2.0 * MARGIN))
@@ -1422,7 +1431,7 @@ impl Session {
     /// Pause → Nuzlocke → Show the run: team, graveyard and places.
     fn draw_nuz_view(&mut self, gfx: &mut Gfx, x: f32, w: f32) {
         let th = settings::theme();
-        rounded_rect(gfx, x, 0.0, w + 30.0, 1080.0, 0.0, settings::with_alpha(th.panel, 250));
+        { let (_, sy, _, sh) = gfx.screen(); rounded_rect(gfx, x, sy, w + 30.0, sh, 0.0, settings::with_alpha(th.panel, 250)); }
         let (x0, iw) = (x + 44.0, w - 88.0);
         let dim = rgba(255, 255, 255, 150);
         gfx.text("NUZLOCKE", 16.0, true, x0, 60.0, settings::with_alpha(th.accent, 255), Align::Left);
@@ -1505,7 +1514,7 @@ impl Session {
     /// The route guide: the panel beside the game (`full` false) or the Pause → Route guide view.
     fn draw_guide(&mut self, gfx: &mut Gfx, x: f32, w: f32, full: bool) {
         let th = settings::theme();
-        rounded_rect(gfx, x, 0.0, w + 30.0, 1080.0, if full { 0.0 } else { 18.0 }, settings::with_alpha(th.panel, if full { 250 } else { 238 }));
+        { let (_, sy, _, sh) = gfx.screen(); rounded_rect(gfx, x, sy, w + 30.0, sh, if full { 0.0 } else { 18.0 }, settings::with_alpha(th.panel, if full { 250 } else { 238 })); }
         let pad = if full { 44.0 } else { 26.0 };
         let (x0, iw) = (x + pad, w - 2.0 * pad);
         let mut y = if full { 60.0 } else { 30.0 };
@@ -1582,8 +1591,6 @@ impl Session {
         // Encounter list, as lines so it can scroll.
         enum L {
             Head(String),
-            Sub(String),
-            Row(String, String, String, &'static str),
             Text(String),
             /// Name on the left, a coloured note on the right.
             Pair(String, String, Color),
@@ -1596,6 +1603,27 @@ impl Session {
         }
         let mut lines: Vec<L> = Vec::new();
         let battle = if full { None } else { self.battle.clone() };
+        // A place's encounters: the same list as the library's route guide (icons,
+        // levels, rate bars; two columns in the full guide when there's room).
+        if let (None, Some(i)) = (&battle, shown) {
+            let el = route_ui::lines(&locs[i]);
+            let skip = if full { self.browse.map(|b| b.1).unwrap_or(0).min(el.len().saturating_sub(1)) } else { 0 };
+            if let (true, Some((l, _))) = (full, self.browse) {
+                self.browse = Some((l, skip));
+            }
+            let bottom = if full { 940.0 } else { 1030.0 };
+            let hidden = route_ui::draw_encounters(gfx, &el, skip, x0, y, iw, bottom, !full);
+            if full {
+                route_ui::more(gfx, skip, hidden, x0, bottom + 8.0);
+                hints(gfx, &[("A", "Show beside game"), ("B", "Back")], self.xbox);
+            } else {
+                if hidden > 0 {
+                    gfx.text(&format!("{hidden} more ▼ (Pause → Route guide)"), 14.0, false, x0, 1052.0, dim, Align::Left);
+                }
+                gfx.text("H / R3 hides", 14.0, false, x0 + iw, 1052.0, rgba(255, 255, 255, 90), Align::Right);
+            }
+            return;
+        }
         if let Some(b) = &battle {
             let gen = self.battle_reader.gen;
             let label = |s: u16| self.guide.species_label(s);
@@ -1721,25 +1749,7 @@ impl Session {
             }
         } else {
         match shown {
-            Some(i) => {
-                let loc = &locs[i];
-                for a in &loc.areas {
-                    if loc.areas.len() > 1 && !a.name.is_empty() {
-                        lines.push(L::Sub(a.name.to_string()));
-                    }
-                    let mut last = "";
-                    for e in &a.encs {
-                        let m = routes::method_label(e.method);
-                        if m != last {
-                            lines.push(L::Head(m.to_string()));
-                            last = m;
-                        }
-                        let lv = if e.min == e.max { format!("Lv {}", e.min) } else { format!("Lv {}–{}", e.min, e.max) };
-                        let rate = if e.rate == "100" && matches!(e.method, "gift" | "gift-egg" | "static" | "npc-trade") { String::new() } else { format!("{}%", e.rate.replace('-', "–")) };
-                        lines.push(L::Row(e.display_name(), lv, rate, e.note));
-                    }
-                }
-            }
+            Some(_) => {}
             None if self.guide.rom_pending => lines.push(L::Text("Reading this game's wild Pokémon from its own files…".into())),
             None if locs.is_empty() => lines.push(L::Text(routes::NO_DATA.into())),
             None if self.guide.place.is_some() => lines.push(L::Text("No wild Pokémon here.".into())),
@@ -1757,8 +1767,6 @@ impl Session {
         for (k, line) in lines.iter().enumerate().skip(skip) {
             let h = match line {
                 L::Head(_) => rs + 22.0,
-                L::Sub(_) => rs + 26.0,
-                L::Row(_, _, _, n) => rs + 12.0 + if n.is_empty() { 0.0 } else { rs - 2.0 },
                 L::Text(_) => 30.0,
                 L::Pair(..) => rs + 10.0,
                 L::Types(_) => 34.0,
@@ -1770,20 +1778,8 @@ impl Session {
                 break;
             }
             match line {
-                L::Sub(t) => {
-                    gfx.text(t, rs + 2.0, true, x0, y + 6.0, WHITE, Align::Left);
-                }
                 L::Head(t) => {
                     gfx.text(&t.to_uppercase(), rs - 4.0, true, x0, y + 8.0, settings::with_alpha(th.accent, 230), Align::Left);
-                }
-                L::Row(name, lv, rate, note) => {
-                    gfx.text(name, rs, true, x0, y, WHITE, Align::Left);
-                    gfx.text(rate, rs, true, x0 + iw, y, WHITE, Align::Right);
-                    gfx.text(lv, rs - 2.0, false, x0 + iw - if full { 170.0 } else { 80.0 }, y + 1.0, dim, Align::Right);
-                    if !note.is_empty() {
-                        let n = fit_text(gfx, note, rs - 4.0, false, iw);
-                        gfx.text(&n, rs - 4.0, false, x0 + 12.0, y + rs + 4.0, rgba(255, 210, 120, 220), Align::Left);
-                    }
                 }
                 L::Text(t) => {
                     for (j, l) in wrap(gfx, t, 19.0, iw).iter().enumerate() {
@@ -2392,7 +2388,7 @@ impl App {
     fn draw_notice(&mut self) {
         let Some(msg) = self.notice.clone() else { return };
         let lw = self.gfx.lw();
-        self.gfx.fill(0.0, 0.0, lw, 1080.0, rgba(0, 0, 0, 170));
+        self.gfx.fill_screen(rgba(0, 0, 0, 170));
         let w = 1100.0f32.min(lw - 160.0);
         let lines: Vec<String> = msg.split('\n').flat_map(|p| wrap(&mut self.gfx, p, 22.0, w - 80.0)).collect();
         let h = lines.len() as f32 * 32.0 + 150.0;
@@ -2414,7 +2410,7 @@ impl App {
             Moving renames the folders (nothing is copied or deleted), updates your library and Steam shortcuts to match, and backs up library.toml first. Saves, play time and settings aren't touched.\n\n\
             Keep them as they are and Lantern carries on exactly as before. You can move them any time from Settings → Lantern folder.";
         let lw = self.gfx.lw();
-        self.gfx.fill(0.0, 0.0, lw, 1080.0, rgba(0, 0, 0, 170));
+        self.gfx.fill_screen(rgba(0, 0, 0, 170));
         let w = 1100.0f32.min(lw - 160.0);
         let lines: Vec<String> = msg
             .split('\n')
@@ -2469,7 +2465,7 @@ impl App {
             let art = &mut self.arts[i];
             let al = (a * 255.0) as u8;
             if let Some(t) = &mut art.backdrop {
-                gfx.image_cover(t, 0.0, 0.0, lw, 1080.0, al);
+                { let (sx, sy, sw, sh) = gfx.screen(); gfx.image_cover(t, sx, sy, sw, sh, al); }
             }
             if let Some(t) = &mut art.hero {
                 let q = t.query();
@@ -2478,7 +2474,7 @@ impl App {
                 let _ = gfx.canvas.copy(t, None, gfx.r(0.0, 0.0, lw, h));
             }
         }
-        gfx.grad_h(0.0, 0.0, lw * 0.7, 1080.0, settings::theme().shade, 225, 0);
+        { let (_, sy, _, sh) = gfx.screen(); gfx.grad_h(0.0, sy, lw * 0.7, sh, settings::theme().shade, 225, 0); }
         gfx.grad_v(0.0, 300.0, lw, 300.0, settings::theme().shade, 0, 235);
         gfx.fill(0.0, 590.0, lw, 490.0, settings::with_alpha(settings::theme().shade, 235));
         if settings::light().is_some() {
@@ -2655,7 +2651,7 @@ impl App {
 
         let xbox = controls::by_letter(&self.lib.button_layout, controls::pad_family());
         if let Some(m) = &mut self.game_menu {
-            gfx.fill(0.0, 0.0, lw, 1080.0, rgba(0, 0, 0, 110));
+            gfx.fill_screen(rgba(0, 0, 0, 110));
             let (x, y, w, _) = self.sel_card;
             m.popup.x = x + w + 18.0;
             m.popup.y = y;
@@ -3739,6 +3735,14 @@ fn run() -> Result<(), String> {
             }
             mode = Mode::Bank(Box::new(view));
         }
+        // LANTERN_SHOT_ROUTE=n: the selected game's route guide, n places down.
+        if let Some(n) = std::env::var("LANTERN_SHOT_ROUTE").ok().and_then(|v| v.parse::<usize>().ok()) {
+            if let Some(g) = app.lib.games.get(i).cloned() {
+                let mut v = route_ui::RouteView::new(&g);
+                v.test_down(n);
+                mode = Mode::Route(Box::new(v));
+            }
+        }
         if let Ok(p) = std::env::var("LANTERN_TEST_ADD") {
             let mut v = add_ui::AddView::new(app.lib.clone(), None);
             v.test_detect(PathBuf::from(p));
@@ -3906,11 +3910,8 @@ fn run() -> Result<(), String> {
                     app.draw_toast();
                     if let Some(path) = &shot {
                         if t0.elapsed().as_secs_f32() >= shot_secs {
-                            let (w, h) = app.gfx.canvas.output_size().unwrap_or((1, 1));
-                            if let Ok(px) = app.gfx.canvas.read_pixels(None, PixelFormatEnum::ABGR8888) {
-                                if let Some(img) = image::RgbaImage::from_raw(w, h, px) {
-                                    let _ = img.save(path);
-                                }
+                            if let Some(img) = app.gfx.screenshot() {
+                                let _ = img.save(path);
                             }
                         }
                     }
@@ -4017,7 +4018,7 @@ fn run() -> Result<(), String> {
                 }
                 Event::MouseWheel { y, mouse_x, .. } if matches!(mode, Mode::Bank(_)) => {
                     let (px, _) = to_px(*mouse_x, 0, &app.gfx);
-                    let lx = px as f32 / app.gfx.scale();
+                    let (lx, _) = app.gfx.to_logical(px, 0);
                     if let Mode::Bank(v) = &mut mode {
                         if *y != 0 {
                             v.wheel(lx, *y < 0);
@@ -4028,16 +4029,16 @@ fn run() -> Result<(), String> {
                 Event::MouseButtonDown { mouse_btn: MouseButton::Left, x, y, .. }
                     if {
                         let (px, py) = to_px(*x, *y, &app.gfx);
-                        let sc = app.gfx.scale();
+                        let (lx, ly) = app.gfx.to_logical(px, py);
                         match &mut mode {
-                            Mode::Bank(v) => v.bar_press(px as f32 / sc, py as f32 / sc),
+                            Mode::Bank(v) => v.bar_press(lx, ly),
                             _ => false,
                         }
                     } => {}
                 Event::MouseMotion { y, mousestate, .. } if mousestate.left() && matches!(&mode, Mode::Bank(v) if v.dragging) => {
                     let (_, py) = to_px(0, *y, &app.gfx);
                     if let Mode::Bank(v) = &mut mode {
-                        v.bar_drag(py as f32 / app.gfx.scale());
+                        v.bar_drag(app.gfx.to_logical(0, py).1);
                     }
                 }
                 Event::MouseButtonUp { mouse_btn: MouseButton::Left, .. } if matches!(&mode, Mode::Bank(v) if v.dragging) => {
@@ -4984,11 +4985,8 @@ fn run() -> Result<(), String> {
         app.draw_toast();
         if let Some(path) = &shot {
             if t0.elapsed().as_secs_f32() >= shot_secs {
-                let (w, h) = app.gfx.canvas.output_size().unwrap_or((1, 1));
-                if let Ok(px) = app.gfx.canvas.read_pixels(None, PixelFormatEnum::ABGR8888) {
-                    if let Some(img) = image::RgbaImage::from_raw(w, h, px) {
-                        let _ = img.save(path);
-                    }
+                if let Some(img) = app.gfx.screenshot() {
+                    let _ = img.save(path);
                 }
                 // Test hook: LANTERN_DUMP_RAM=prefix writes main RAM (and GBA IWRAM) to prefix.ewram / prefix.iwram.
                 if let (Ok(dump), Mode::Playing(s)) = (std::env::var("LANTERN_DUMP_RAM"), &mut mode) {

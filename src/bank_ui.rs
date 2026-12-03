@@ -1458,7 +1458,7 @@ impl BankView {
     /// Scrolls when long.
     fn draw_filter(&mut self, gfx: &mut Gfx, lw: f32, sel: usize, dt: f32) {
         let gs = groups();
-        gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 170));
+        gfx.fill_screen(rgba(5, 6, 10, 170));
         let (w, row_h, col_w) = ((lw - 200.0).clamp(560.0, 1500.0), 46.0f32, 250.0f32);
         self.filter_cols = (((w - 110.0) / col_w).floor() as usize).max(1);
         let lines = self.filter_lines();
@@ -1546,7 +1546,7 @@ impl BankView {
 
     /// The once-only question: download PokéSprite's and PKHeX's icons?
     fn draw_ask_icons(&self, gfx: &mut Gfx, lw: f32) {
-        gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 170));
+        gfx.fill_screen(rgba(5, 6, 10, 170));
         let w = 860.0f32.min(lw - 120.0);
         let x = (lw - w) / 2.0;
         let rest = crate::spritefetch::some_installed();
@@ -1580,7 +1580,7 @@ impl BankView {
         let (items, sel, heading) = (menu.items.clone(), menu.sel, menu.heading.clone());
         let sel = &sel;
         let plans: Vec<Plan> = items.iter().map(|e| e.plan.clone()).collect();
-        gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 170));
+        gfx.fill_screen(rgba(5, 6, 10, 170));
         let w = 760.0f32.min(lw - 200.0);
         let x = (lw - w) / 2.0;
         let row_h = 46.0;

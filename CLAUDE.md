@@ -22,4 +22,5 @@ files (FEATURES holds status and testing; the guides hold how-to).
 
 `LANTERN_SHOT=out.png LANTERN_SHOT_SECS=n` saves a frame; `LANTERN_TEST_INPUT="1.5:S;2.0:Down;2.5:Return"`
 sends keys at times; `LANTERN_SHOT_GAME=0` selects a game (needed for the shot to save).
-Bank / Pokédex hooks: `LANTERN_SHOT_BANK=game,row`, `LANTERN_SHOT_BANK_DEX=1`.
+Bank / Pokédex hooks: `LANTERN_SHOT_BANK=game,row`, `LANTERN_SHOT_BANK_DEX=1`. Route guide: `LANTERN_SHOT_ROUTE=n`.
+`LANTERN_STYLE=pixel` (interface style + its palette), `LANTERN_VIEW=900x700` (lay out for that size; tiling WMs ignore `LANTERN_WINDOW`).

@@ -32,7 +32,7 @@ move them between games from FireRed to Ultra Sun.
 - Shiny hunt: 2–9 copies of a GBA or DS game side by side, each a few frames apart; keep the one that hits.
 
 **🗺️ Route guide**
-- Every wild Pokémon in every official game, FireRed to Ultra Sun, offline; browsable from the library.
+- Every wild Pokémon in every official game, FireRed to Ultra Sun, offline; browsable from the library with icons, levels and encounter-rate bars, in two columns on wide screens.
 - A side panel follows your place and party live (FireRed, HeartGold, Black and more), and reads hacks' own data (Blaze Black, Heartfelt Gold, Unbound).
 
 **⚔️ Nuzlocke, battles, Discord** ([Nuzlocke guide](docs/NUZLOCKE.md), [Discord guide](docs/DISCORD.md))
@@ -52,6 +52,8 @@ move them between games from FireRed to Ultra Sun.
 
 **🎨 Look**
 - Themes after Pokémon types (Grass, Fire, Water, Electric, Ice, Ghost, Steel, Fairy, Dragon) with animated decorations, or your own mix.
+- Interface styles over any theme: Lantern, Pixel art, RGB split, Sci-fi HUD, Cyberpunk, Organic, Spatial glass.
+- Scales to any window size: narrow windows shrink the layout instead of overlapping it.
 - Button hints beside what they do, shaped like the real controls, in your pad's names and colours (Xbox, PlayStation, Nintendo, Steam Deck).
 - Games without a cover get a Poké Ball styled from their title.
 

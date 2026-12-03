@@ -276,11 +276,16 @@ impl SettingsView {
         let b: Vec<(&str, &str)> = BACKS.iter().map(|x| (x.0, x.1)).collect();
         vec![
             Item {
+                label: "Interface style".into(),
+                value: Some(crate::skin::name(&s.ui_style).to_string()),
+                desc: "How panels, highlights and headings are drawn: Lantern's rounded look, Pixel art, RGB split, Sci-fi HUD, Cyberpunk, Organic or Spatial glass. Each brings its own palette.".into(),
+            },
+            Item {
                 label: "Preset".into(),
                 value: Some(crate::deco::preset_name(&s).to_string()),
                 desc: "A whole theme at once (or Classic for none). Change any part below for Custom.".into(),
             },
-            Item { label: "Palette".into(), value: Some(s.theme.clone()), desc: "Menu and background colours. Retro and Blossom are light.".into() },
+            Item { label: "Palette".into(), value: Some(s.theme.clone()), desc: "Menu and background colours. Retro, Blossom and Grove are light.".into() },
             Item { label: "Around the selection".into(), value: Some(name(&e, &sel)), desc: "What surrounds the game, Pokémon or row you've picked.".into() },
             Item { label: "Under the title".into(), value: Some(name(&e, &title)), desc: "What runs under the selected game's title.".into() },
             Item { label: "Button hint shape".into(), value: Some(name(&c, &chip)), desc: "The shape around button hints.".into() },
@@ -324,6 +329,7 @@ impl SettingsView {
         let (sel, title, chip, back) = crate::deco::part_values(&s);
         let edges = || EDGES.iter().map(|e| e.1.to_string()).collect::<Vec<_>>();
         match label.as_ref() {
+            "Interface style" => pick(crate::skin::SKINS.iter().map(|k| k.1.to_string()).collect(), crate::skin::SKINS.iter().position(|k| k.0 == s.ui_style)),
             "Preset" => {
                 // Custom is listed only while the parts match no preset.
                 let custom = s.style == "custom";
@@ -386,6 +392,7 @@ impl SettingsView {
         let mut s = settings::get();
         let at = |n: usize| k.min(n.saturating_sub(1));
         match label.as_ref() {
+            "Interface style" => crate::skin::apply(&mut s, crate::skin::SKINS[at(crate::skin::SKINS.len())].0),
             "Preset" => {
                 let custom = s.style == "custom";
                 let list: Vec<&crate::deco::Preset> = PRESETS.iter().filter(|p| !p.id.is_empty() && (p.id != "custom" || custom)).collect();
@@ -777,11 +784,14 @@ impl SettingsView {
         }
         let sx = m + w + 40.0;
         if self.page == Page::Main && sx + 200.0 < lw {
+            // Spaced to end above the button hints however many palettes there are.
+            let pitch = ((940.0 - 210.0) / PALETTES.len() as f32).min(44.0);
+            let sw = (pitch - 10.0).clamp(18.0, 30.0);
             for (i, t) in PALETTES.iter().enumerate() {
-                let y = 210.0 + i as f32 * 44.0;
-                crate::rounded_rect(gfx, sx, y, 36.0, 30.0, 8.0, t.accent);
+                let y = 210.0 + i as f32 * pitch;
+                crate::rounded_rect(gfx, sx, y, sw * 1.2, sw, 8.0, t.accent);
                 let cur = t.name == th.name;
-                gfx.text(t.name, 18.0, cur, sx + 50.0, y + 3.0, with_alpha(WHITE, if cur { 255 } else { 140 }), Align::Left);
+                gfx.text(t.name, 18.0, cur, sx + sw * 1.2 + 14.0, y + (sw - 24.0) / 2.0, with_alpha(WHITE, if cur { 255 } else { 140 }), Align::Left);
             }
         }
         if let (Some(p), Some((x, y))) = (&mut self.popup, popup_at) {
@@ -925,6 +935,8 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "Game menu → Save → Start a new save… · Saves → Nickname… names a save."),
     ("", "Saves → Import saves…: zip, folder or .sav .srm .dsv .dsz .sa1 .rxdata file."),
     ("", "Settings → Theme… for type themes (Grass, Fire, Dragon…) or your own mix."),
+    ("", "Settings → Theme… → Interface style: Lantern, Pixel art, RGB split, Sci-fi HUD, Cyberpunk, Organic or Spatial glass (works with any type theme)."),
+    ("", "Small or narrow windows scale the whole screen down rather than crowding it."),
     ("Playing", ""),
     ("", "{Guide} or [Esc] pause menu (Steam Deck: both sticks)."),
     ("", "{Guide} + {RB} or [F2] save state · {Guide} + {LB} or [F4] load state · hold [Tab] fast-forward · {R3} or [H] route panel."),
