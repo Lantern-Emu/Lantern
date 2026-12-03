@@ -1185,15 +1185,6 @@ fn essentials_dex(files: &[PathBuf]) -> Option<GameDex> {
 
 // ---- where each species is found (official games) --------------------------------
 
-/// The official game names encounter versions stand for, in release order.
-const VERSIONS: [(&str, &str); 22] = [
-    ("ruby", "Ruby"), ("sapphire", "Sapphire"), ("firered", "FireRed"), ("leafgreen", "LeafGreen"), ("emerald", "Emerald"),
-    ("diamond", "Diamond"), ("pearl", "Pearl"), ("platinum", "Platinum"), ("heartgold", "HeartGold"), ("soulsilver", "SoulSilver"),
-    ("black", "Black"), ("white", "White"), ("black-2", "Black 2"), ("white-2", "White 2"), ("x", "X"), ("y", "Y"),
-    ("omega-ruby", "Omega Ruby"), ("alpha-sapphire", "Alpha Sapphire"), ("sun", "Sun"), ("moon", "Moon"),
-    ("ultra-sun", "Ultra Sun"), ("ultra-moon", "Ultra Moon"),
-];
-
 /// (game, places) where species `n` can be found, in release order.
 pub fn found_in(n: u16) -> &'static [(&'static str, Vec<String>)] {
     static M: OnceLock<HashMap<u16, Vec<(&'static str, Vec<String>)>>> = OnceLock::new();
@@ -1202,7 +1193,7 @@ pub fn found_in(n: u16) -> &'static [(&'static str, Vec<String>)] {
         for l in include_str!("../data/encounters.tsv").lines().filter(|l| !l.starts_with('#')) {
             let f: Vec<&str> = l.split('\t').collect();
             let (Some(v), Some(loc), Some(sp)) = (f.first(), f.get(1), f.get(4).and_then(|s| s.parse::<u16>().ok())) else { continue };
-            let Some(&(_, game)) = VERSIONS.iter().find(|(k, _)| k == v) else { continue };
+            let Some(game) = crate::official::game(v).map(|g| g.name) else { continue };
             let list = m.entry(sp).or_default();
             let i = match list.iter().position(|(g, _)| *g == game) {
                 Some(i) => i,
@@ -1221,7 +1212,7 @@ pub fn found_in(n: u16) -> &'static [(&'static str, Vec<String>)] {
             }
         }
         for list in m.values_mut() {
-            list.sort_by_key(|(g, _)| VERSIONS.iter().position(|(_, n)| n == g));
+            list.sort_by_key(|(g, _)| crate::official::game_named(g).and_then(|g| crate::official::release_order(g.id)));
         }
         m
     });

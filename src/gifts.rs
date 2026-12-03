@@ -59,10 +59,7 @@ pub struct GiftMon {
     pub moves: Vec<String>,
 }
 
-const NATURES: [&str; 25] = [
-    "Hardy", "Lonely", "Brave", "Adamant", "Naughty", "Bold", "Docile", "Relaxed", "Impish", "Lax", "Timid", "Hasty", "Serious", "Jolly", "Naive",
-    "Modest", "Mild", "Quiet", "Bashful", "Rash", "Calm", "Gentle", "Sassy", "Careful", "Quirky",
-];
+use crate::official::NATURES;
 
 fn ball_name(b: u8) -> Option<&'static str> {
     Some(match b {
@@ -186,17 +183,8 @@ fn pcd_mon(c: &[u8]) -> Option<GiftMon> {
 /// Which gifts a game takes: (generation, the game's bit in the cards' compatibility).
 pub fn target(g: &Game) -> Option<(u8, u16)> {
     if g.system == "3ds" {
-        let t = match crate::routes::version_for(g)? {
-            "x" => (6, 1),
-            "y" => (6, 2),
-            "alpha-sapphire" => (6, 4),
-            "omega-ruby" => (6, 8),
-            "sun" => (7, 1),
-            "moon" => (7, 2),
-            "ultra-sun" => (7, 4),
-            "ultra-moon" => (7, 8),
-            _ => return None,
-        };
+        let v = crate::official::game(crate::routes::version_for(g)?)?;
+        let t = (v.gen, v.gift_bit);
         // Gen 7 saves are re-signed when written; see gen67::GEN7_WRITABLE.
         return (t.0 == 6 || crate::bank::gen67::GEN7_WRITABLE).then_some(t);
     }
@@ -204,18 +192,8 @@ pub fn target(g: &Game) -> Option<(u8, u16)> {
         return None;
     }
     let code = head(&expand(&g.path))?;
-    Some(match &code[..] {
-        b"ADA" => (4, 1 << 10),
-        b"APA" => (4, 1 << 11),
-        b"CPU" => (4, 1 << 12),
-        b"IPK" => (4, 1 << 7),
-        b"IPG" => (4, 1 << 8),
-        b"IRA" => (5, 1),
-        b"IRB" => (5, 2),
-        b"IRD" => (5, 4),
-        b"IRE" => (5, 8),
-        _ => return None,
-    })
+    let v = crate::official::game_by_code("nds", &code)?;
+    (v.gift_bit != 0).then_some((v.gen, v.gift_bit))
 }
 
 fn head(p: &Path) -> Option<Vec<u8>> {

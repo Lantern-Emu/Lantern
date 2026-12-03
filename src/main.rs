@@ -28,6 +28,7 @@ mod gifts;
 mod hunt;
 mod ndscrypt;
 mod nuzlocke;
+mod official;
 mod patch;
 mod patchset;
 mod pchook;
@@ -235,8 +236,78 @@ struct Art {
     logo: Option<gfx::Tex>,
 }
 
-fn load_art(gfx: &Gfx, g: &Game) -> Art {
+/// A game's artwork worked out on the CPU (decoded, cropped, blurred), before upload.
+/// Kept between windows, so rebuilding the window after a game only uploads it again.
+struct ArtImages {
+    card: Option<image::RgbaImage>,
+    ball_ink: Option<Color>,
+    backdrop: Option<image::RgbaImage>,
+    hero: Option<image::RgbaImage>,
+    logo: Option<image::RgbaImage>,
+}
+
+/// What a game's artwork depends on: its title (the Poké Ball cover) and each picture's
+/// path, size and time, so a picture replaced in place is worked out again.
+type ArtKey = (String, Vec<(String, u64, Option<std::time::SystemTime>)>);
+
+fn art_key(g: &Game) -> ArtKey {
+    let files = [&g.cover, &g.hero, &g.logo]
+        .iter()
+        .map(|p| {
+            let p: String = (*p).clone().unwrap_or_default();
+            let m = (!p.is_empty()).then(|| std::fs::metadata(expand(&p)).ok()).flatten();
+            let (len, time) = m.map(|m| (m.len(), m.modified().ok())).unwrap_or((0, None));
+            (p, len, time)
+        })
+        .collect();
+    (g.title.clone(), files)
+}
+
+/// Every game's artwork as textures for this window. Pictures not worked out before are
+/// done in parallel (decoding and blurring are the slow part); the rest come from memory.
+fn load_arts(gfx: &Gfx, games: &[Game]) -> Vec<Art> {
     let _s = diag::step("loading game art");
+    let tex = |i: &Option<image::RgbaImage>| i.as_ref().and_then(|i| gfx::texture_from_rgba(&gfx.tc, i));
+    art_set(games)
+        .iter()
+        .map(|a| Art { card: tex(&a.card), ball_ink: a.ball_ink, backdrop: tex(&a.backdrop), hero: tex(&a.hero), logo: tex(&a.logo) })
+        .collect()
+}
+
+/// Each game's [`ArtImages`], from memory or worked out now (in parallel).
+fn art_set(games: &[Game]) -> Vec<std::sync::Arc<ArtImages>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+    static CACHE: Mutex<Vec<(ArtKey, Arc<ArtImages>)>> = Mutex::new(Vec::new());
+    let keys: Vec<ArtKey> = games.iter().map(art_key).collect();
+    let mut have: HashMap<usize, Arc<ArtImages>> = {
+        let c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        keys.iter().enumerate().filter_map(|(i, k)| c.iter().find(|(ck, _)| ck == k).map(|(_, a)| (i, a.clone()))).collect()
+    };
+    let todo: Vec<usize> = (0..games.len()).filter(|i| !have.contains_key(i)).collect();
+    if !todo.is_empty() {
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(todo.len());
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let done = Mutex::new(Vec::new());
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                s.spawn(|| loop {
+                    let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(&i) = todo.get(n) else { break };
+                    let a = Arc::new(art_images(&games[i]));
+                    done.lock().unwrap_or_else(|e| e.into_inner()).push((i, a));
+                });
+            }
+        });
+        have.extend(done.into_inner().unwrap_or_else(|e| e.into_inner()));
+    }
+    // Keep only what this library uses.
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = keys.iter().cloned().enumerate().filter_map(|(i, k)| Some((k, have.get(&i)?.clone()))).collect();
+    (0..games.len()).map(|i| have[&i].clone()).collect()
+}
+
+fn art_images(g: &Game) -> ArtImages {
+    let _s = diag::step("working out game art");
     let open = |p: &Option<String>| p.as_ref().and_then(|p| gfx::open_image(&expand(p)));
     let cover = open(&g.cover);
     let hero = open(&g.hero);
@@ -294,8 +365,7 @@ fn load_art(gfx: &Gfx, g: &Game) -> Art {
         }
         img
     });
-    let tex = |i: Option<image::RgbaImage>| i.and_then(|i| gfx::texture_from_rgba(&gfx.tc, &i));
-    Art { card: tex(card), ball_ink, backdrop: tex(backdrop), hero: tex(hero), logo: tex(logo) }
+    ArtImages { card, ball_ink, backdrop, hero, logo }
 }
 
 // ---- playing a libretro game ----------------------------------------------
@@ -2252,7 +2322,7 @@ impl App {
                 drop(t);
             }
         }
-        self.arts = self.lib.games.iter().map(|g| load_art(&self.gfx, g)).collect();
+        self.arts = load_arts(&self.gfx, &self.lib.games);
         self.zoom.clear();
         self.build_rows();
         let target = select
@@ -3568,7 +3638,7 @@ fn run() -> Result<(), String> {
         }
         drop(st);
     }
-    let arts = lib.games.iter().map(|g| load_art(&gfx, g)).collect();
+    let arts = load_arts(&gfx, &lib.games);
     let mut app = App {
         gfx,
         stats: Stats::load(),
@@ -3785,7 +3855,7 @@ fn run() -> Result<(), String> {
                 match make_gfx(&video, !fullscreen) {
                     Ok(g) => {
                         drop(std::mem::replace(&mut app.gfx, g));
-                        app.arts = app.lib.games.iter().map(|g| load_art(&app.gfx, g)).collect();
+                        app.arts = load_arts(&app.gfx, &app.lib.games);
                         *overlay = Some(0);
                     }
                     Err(e) => eprintln!("lantern: couldn't open the menu over the game ({e})"),
@@ -3859,7 +3929,7 @@ fn run() -> Result<(), String> {
                 match make_gfx(&video, !fullscreen) {
                     Ok(g) => {
                         drop(std::mem::replace(&mut app.gfx, g));
-                        app.arts = app.lib.games.iter().map(|g| load_art(&app.gfx, g)).collect();
+                        app.arts = load_arts(&app.gfx, &app.lib.games);
                     }
                     Err(e) => {
                         eprintln!("lantern: could not recreate the window ({e}); re-showing the old one");
@@ -4671,7 +4741,7 @@ fn run() -> Result<(), String> {
                 match make_gfx(&video, !fullscreen) {
                     Ok(g) => {
                         drop(std::mem::replace(&mut app.gfx, g));
-                        app.arts = app.lib.games.iter().map(|g| load_art(&app.gfx, g)).collect();
+                        app.arts = load_arts(&app.gfx, &app.lib.games);
                     }
                     Err(e) => eprintln!("lantern: could not rebuild the window after the game ({e})"),
                 }
@@ -4976,3 +5046,4 @@ mod title_case_tests {
         assert_eq!(title_case("Route guide: panel shown"), "Route Guide: Panel Shown");
     }
 }
+

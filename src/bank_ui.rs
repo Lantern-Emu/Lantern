@@ -45,18 +45,7 @@ enum Slot {
     Game(usize),
 }
 
-/// Pokémon types in the games' own order (the type bytes of the species tables).
-pub(crate) const TYPES: [&str; 18] = [
-    "Normal", "Fighting", "Flying", "Poison", "Ground", "Rock", "Bug", "Ghost", "Steel", "Fire", "Water", "Grass", "Electric", "Psychic", "Ice",
-    "Dragon", "Dark", "Fairy",
-];
-
-/// Badge colours for the types (same order as TYPES): Lantern's own badges.
-pub(crate) const TYPE_COLORS: [(u8, u8, u8); 18] = [
-    (168, 167, 122), (194, 46, 40), (169, 143, 243), (163, 62, 161), (226, 191, 101), (182, 161, 54),
-    (166, 185, 26), (115, 87, 151), (183, 183, 206), (238, 129, 48), (99, 144, 240), (122, 199, 76),
-    (247, 208, 44), (249, 85, 135), (150, 217, 214), (111, 53, 252), (112, 87, 70), (214, 133, 173),
-];
+pub(crate) use crate::official::{TYPES, TYPE_COLORS};
 
 /// A Pokémon sprite ready to draw in a `size` box: (texture, drawn width, height).
 /// PokéSprite's gen 8 icons share one 68×56 canvas, so the whole canvas is drawn at the
@@ -125,10 +114,6 @@ pub(crate) fn type_badge(gfx: &mut Gfx, t: usize, x: f32, y: f32) -> f32 {
     w
 }
 
-const NATURES: [&str; 25] = [
-    "Adamant", "Bashful", "Bold", "Brave", "Calm", "Careful", "Docile", "Gentle", "Hardy", "Hasty", "Impish", "Jolly", "Lax", "Lonely", "Mild",
-    "Modest", "Naive", "Naughty", "Quiet", "Quirky", "Rash", "Relaxed", "Sassy", "Serious", "Timid",
-];
 
 /// One dropdown of the filter panel: its name and its (label, settings word) ticks.
 /// Ticks in one dropdown widen the match (Fire or Water); dropdowns narrow it.
@@ -156,7 +141,7 @@ fn groups() -> Vec<Group> {
         ),
         g("EVs", vec![("None (untrained)", "ev:none"), ("Some", "ev:some"), ("Fully trained (510)", "ev:max")]),
         g("Level", vec![("1–25", "lv:1"), ("26–50", "lv:26"), ("51–75", "lv:51"), ("76–100", "lv:76")]),
-        Group { name: "Nature", items: NATURES.iter().map(|n| (n.to_string(), format!("nature:{}", n.to_lowercase()))).collect() },
+        Group { name: "Nature", items: { let mut n = crate::official::NATURES; n.sort(); n }.iter().map(|n| (n.to_string(), format!("nature:{}", n.to_lowercase()))).collect() },
         g("Other", vec![("Shiny only", "shiny"), ("Hide eggs", "no-eggs")]),
         // Not a filter: how the Pokémon are laid out.
         g("View", vec![("Tiles, like the Pokédex", "tiles")]),
@@ -234,7 +219,7 @@ pub struct BankView {
 }
 
 /// Highest National Dex number (real Pokémon only).
-pub const DEX_MAX: u16 = 1025;
+pub use crate::official::DEX_MAX;
 
 impl BankView {
     pub fn new(reports: Vec<GameReport>, lib: Library) -> Self {
@@ -361,7 +346,8 @@ impl BankView {
                         Ok(m) => m,
                         Err(e) => format!("Not renamed: {e}"),
                     });
-                    self.reports = crate::bank::scan_with(&self.lib, true).0;
+                    let touched = vec![self.reports[ri].title.clone()];
+                    self.reports = crate::bank::rescan_games(&self.lib, &touched);
                     self.sort_games();
                 }
                 Event::KeyDown { keycode: Some(Keycode::Escape), .. } => {
@@ -876,7 +862,12 @@ impl BankView {
                 };
                 self.toast = Some(msg);
                 self.menu = None;
-                self.reports = crate::bank::scan_with(&self.lib, true).0;
+                // The games written to: the one it came from, and the one it went into.
+                let mut touched = vec![self.reports[ri].title.clone()];
+                if let Op::CopyInto(t) | Op::MoveInto(t) = op {
+                    touched.extend(self.reports.get(t).map(|r| r.title.clone()));
+                }
+                self.reports = crate::bank::rescan_games(&self.lib, &touched);
                 self.sort_games();
                 crate::sprites::warm(&self.lib, &self.reports);
                 let n = self.rows().len();
