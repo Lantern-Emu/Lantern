@@ -687,6 +687,7 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "{A} or [Enter] game menu: Play, saves, route guide, gifts, artwork."),
     ("", "{Y} or [P] Poké Bank · {View} or [V] Saves · {Start} or [S] Settings · {LB} {RB} or [[] []] switch save."),
     ("", "Game menu → Save → Start a new save… · Saves → Nickname… names a save."),
+    ("", "Saves → Import saves…: zip, folder or .sav .srm .dsv .dsz .sa1 .rxdata file."),
     ("", "Settings → Theme… for type themes (Grass, Fire, Dragon…) or your own mix."),
     ("Playing", ""),
     ("", "{Guide} or [Esc] pause menu (Steam Deck: both sticks)."),
