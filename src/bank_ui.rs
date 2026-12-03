@@ -1212,8 +1212,8 @@ impl BankView {
             crate::button_chip(gfx, "View", if self.tiles() { "List" } else { "Tiles" }, x, sy + 6.0, 19.0, xbox, None);
         }
 
-        // Game list.
-        let top = 200.0;
+        // Game list (clear of the search row, room for a style's selection frame).
+        let top = 212.0;
         // Column widths follow the window: games | Pokémon | details.
         let col_w = (lw * 0.21).clamp(300.0, 400.0);
         let detail_w = (lw * 0.27).clamp(360.0, 480.0);
