@@ -138,6 +138,102 @@ pub struct Host {
     pub fbo: u32,
     /// Memory regions the core published with SET_MEMORY_MAPS.
     pub mem_maps: Vec<MemDesc>,
+    /// The options the core declared (SET_VARIABLES), for Settings → Emulator cores.
+    decls: Vec<CoreOpt>,
+}
+
+/// One option a core declares: its key, description and choices (the first is the default).
+#[derive(Clone, Debug)]
+pub struct CoreOpt {
+    pub key: String,
+    pub desc: String,
+    pub choices: Vec<String>,
+}
+
+/// Parses SET_VARIABLES' "Description; first|second|third".
+fn parse_decl(key: String, raw: &str) -> CoreOpt {
+    let (desc, choices) = raw.split_once("; ").unwrap_or((raw, ""));
+    CoreOpt { key, desc: desc.trim().to_string(), choices: choices.split('|').filter(|c| !c.is_empty()).map(str::to_string).collect() }
+}
+
+/// Options seen per core file this run: from a game that ran it, or from `core_options`.
+static KNOWN_OPTS: Mutex<Option<HashMap<std::path::PathBuf, Vec<CoreOpt>>>> = Mutex::new(None);
+/// What the probe's environment callback collects.
+static PROBED: Mutex<Vec<CoreOpt>> = Mutex::new(Vec::new());
+
+unsafe extern "C" fn probe_environment(cmd: c_uint, data: *mut c_void) -> bool {
+    match cmd & !0x10000 {
+        // GET_CORE_OPTIONS_VERSION: 0 makes cores fall back to SET_VARIABLES.
+        52 if !data.is_null() => {
+            *(data as *mut c_uint) = 0;
+            true
+        }
+        16 if !data.is_null() => {
+            let mut out = PROBED.lock().unwrap_or_else(|e| e.into_inner());
+            out.clear();
+            let mut p = data as *const Variable;
+            while !(*p).key.is_null() {
+                let key = CStr::from_ptr((*p).key).to_string_lossy().into_owned();
+                let raw = if (*p).value.is_null() { String::new() } else { CStr::from_ptr((*p).value).to_string_lossy().into_owned() };
+                out.push(parse_decl(key, &raw));
+                p = p.add(1);
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+fn opts_cache(core_path: &Path) -> std::path::PathBuf {
+    let stem = core_path.file_stem().unwrap_or_default().to_string_lossy();
+    crate::config::data_dir().join("core-options").join(format!("{stem}.txt"))
+}
+
+/// The options a core offers. Most cores declare them when handed their environment
+/// callback, so the library is opened (never run) to ask; cores that declare them later
+/// are read from what they said the last time a game ran them.
+pub fn core_options(core_path: &Path) -> Vec<CoreOpt> {
+    let mut known = KNOWN_OPTS.lock().unwrap_or_else(|e| e.into_inner());
+    let known = known.get_or_insert_with(HashMap::new);
+    if let Some(v) = known.get(core_path) {
+        return v.clone();
+    }
+    let mut opts = Vec::new();
+    if core_path.is_file() {
+        unsafe {
+            if let Ok(lib) = Library::new(core_path) {
+                if let Ok(set_env) = lib.get::<unsafe extern "C" fn(unsafe extern "C" fn(c_uint, *mut c_void) -> bool)>(b"retro_set_environment\0") {
+                    PROBED.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                    set_env(probe_environment);
+                    opts = std::mem::take(&mut *PROBED.lock().unwrap_or_else(|e| e.into_inner()));
+                }
+                // Kept mapped, like a running core (see Core::_lib).
+                std::mem::forget(lib);
+            }
+        }
+    }
+    if opts.is_empty() {
+        opts = std::fs::read_to_string(opts_cache(core_path))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.split_once('\t'))
+            .map(|(k, v)| parse_decl(k.to_string(), v))
+            .collect();
+    }
+    known.insert(core_path.to_path_buf(), opts.clone());
+    opts
+}
+
+/// Remembers the options a running core declared (and saves them for next time).
+fn remember_options(core_path: &Path, opts: Vec<CoreOpt>) {
+    if opts.is_empty() {
+        return;
+    }
+    let text: String = opts.iter().map(|o| format!("{}\t{}; {}\n", o.key, o.desc, o.choices.join("|"))).collect();
+    let p = opts_cache(core_path);
+    let _ = std::fs::create_dir_all(p.parent().unwrap_or(Path::new(".")));
+    let _ = crate::config::write_atomic(&p, text.as_bytes());
+    KNOWN_OPTS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(core_path.to_path_buf(), opts);
 }
 
 /// One region of the emulated console's address space (from SET_MEMORY_MAPS).
@@ -184,6 +280,11 @@ thread_local! {
 /// Makes this thread's cores use host slot `k` (0 = the game on the main thread).
 pub fn set_slot(k: usize) {
     SLOT.with(|s| s.set(k.min(SLOTS - 1)));
+}
+
+/// True on the game's own slot (not a shiny-hunt copy, which runs a copied core file).
+fn slot_is_main() -> bool {
+    SLOT.with(|s| s.get()) == 0
 }
 
 fn host_slot() -> &'static Mutex<Option<Host>> {
@@ -259,9 +360,12 @@ unsafe extern "C" fn environment(cmd: c_uint, data: *mut c_void) -> bool {
                 } else {
                     CStr::from_ptr((*p).value).to_string_lossy().into_owned()
                 };
-                let choices = desc.split_once("; ").map(|x| x.1).unwrap_or("");
-                let default = choices.split('|').next().unwrap_or("").to_string();
-                let val = h.overrides.get(&key).cloned().unwrap_or(default);
+                let decl = parse_decl(key.clone(), &desc);
+                let default = decl.choices.first().cloned().unwrap_or_default();
+                // An override the core doesn't offer (a stale setting) is ignored.
+                let val = h.overrides.get(&key).filter(|v| decl.choices.is_empty() || decl.choices.contains(v)).cloned().unwrap_or(default);
+                h.decls.retain(|d| d.key != key);
+                h.decls.push(decl);
                 if std::env::var_os("LANTERN_DEBUG").is_some() {
                     eprintln!("option {key} = {val}   [{desc}]");
                 }
@@ -536,6 +640,7 @@ impl Core {
             hw: None,
             fbo: 0,
             mem_maps: Vec::new(),
+            decls: Vec::new(),
         });
 
         unsafe {
@@ -597,6 +702,9 @@ impl Core {
                 return Err(format!("{name} could not load {}", rom.display()));
             }
             set_port(0, 1);
+            if slot_is_main() {
+                remember_options(core_path, with_host(|h| h.decls.clone()).unwrap_or_default());
+            }
             let mut av = AvInfo::default();
             get_av(&mut av);
 

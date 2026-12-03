@@ -111,7 +111,9 @@ when bundled ones aren't there:
 | 3DS | Azahar (Citra works as a fallback) |
 
 On first launch Lantern finds installed cores and ROM folders (RetroArch's Flatpak and
-EmuDeck's included) and writes `library.toml`.
+EmuDeck's included) and writes `library.toml`. **Settings → Emulator cores…** shows each
+core's own options as dropdowns (saved to `[core_options]` in `library.toml`), plus a
+HUD switch for PokéDaisy cores.
 
 ### Add games
 
@@ -203,7 +205,7 @@ lantern --version
 | | Linux | Windows | macOS |
 |---|---|---|---|
 | Library, settings, controls, console files | `~/.config/lantern` | `%APPDATA%\lantern` | `~/Library/Application Support/lantern` |
-| Saves, states, profiles, play time, Nuzlocke runs, Pokédex cache, log | `~/.local/share/lantern` | `%LOCALAPPDATA%\lantern` | `~/Library/Application Support/lantern` |
+| Saves, states, profiles, play time, Nuzlocke runs, Pokédex cache, core options seen, log | `~/.local/share/lantern` | `%LOCALAPPDATA%\lantern` | `~/Library/Application Support/lantern` |
 | Your games (ROMs, Fan Games), patches, gifts, art, console files, imports | `~/Games/Lantern` | `%USERPROFILE%\Games\Lantern` | `~/Games/Lantern` |
 | Save backups (newest 5 per game, older ones in `older-backups.zip`) | `~/.local/share/lantern/bank/backups` | `%LOCALAPPDATA%\lantern\bank\backups` | `~/Library/Application Support/lantern/bank/backups` |
 
