@@ -934,6 +934,7 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "{Y} or [P] Poké Bank · {View} or [V] Saves · {Start} or [S] Settings · {LB} {RB} or [[] []] switch save."),
     ("", "Game menu → Save → Start a new save… · Saves → Nickname… names a save."),
     ("", "Saves → Import saves…: zip, folder or .sav .srm .dsv .dsz .sa1 .rxdata file."),
+    ("", "Hints show keys or pad buttons, whichever you used last (the mouse doesn't switch them)."),
     ("", "Settings → Theme… for type themes (Grass, Fire, Dragon…) or your own mix."),
     ("", "Settings → Theme… → Interface style: Lantern, Pixel art, RGB split, Sci-fi HUD, Cyberpunk, Organic or Glass (works with any type theme)."),
     ("", "Small or narrow windows scale the whole screen down rather than crowding it."),
@@ -1026,7 +1027,7 @@ impl SettingsView {
                         let w = if s.trim().is_empty() { space * s.len() as f32 } else { gfx.measure(s.trim(), size, false).0 + space * (lead + trail) as f32 };
                         (Some((s.trim().to_string(), lead)), w)
                     }
-                    Piece::Pad(b) => (None, crate::button_w(gfx, b, PH, xbox) + 4.0),
+                    Piece::Pad(b) => (None, crate::controls::with_pad_hints(|| crate::button_w(gfx, b, PH, xbox)) + 4.0),
                     Piece::Key(k) => (None, crate::keycap_w(gfx, k, PH) + 4.0),
                 };
                 if x + tw > m + w && x > m {
@@ -1040,7 +1041,7 @@ impl SettingsView {
                         }
                     }
                     (Piece::Pad(b), None) => {
-                        crate::draw_button(gfx, b, x, y + 1.0, PH, xbox);
+                        crate::controls::with_pad_hints(|| crate::draw_button(gfx, b, x, y + 1.0, PH, xbox));
                     }
                     (Piece::Key(k), None) => {
                         crate::draw_keycap(gfx, k, x, y + 1.0, PH);

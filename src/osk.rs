@@ -259,14 +259,14 @@ impl Osk {
             let px = if matches!(k, K::Ch(..)) { 24.0 } else { 20.0 };
             gfx.text(label, px, true, bx + bw / 2.0, by + bh / 2.0 - px * 0.62, c, Align::Center);
         }
-        let hint = format!(
+        let hint = crate::controls::with_pad_hints(|| format!(
             "{} type   {} delete   {} space   {} shift   {} done",
             crate::hint_label("A", xbox),
             crate::hint_label("B", xbox),
             crate::hint_label("X", xbox),
             crate::hint_label("Y", xbox),
             crate::hint_label("Start", xbox)
-        );
+        ));
         gfx.text(&hint, 16.0, true, x + w / 2.0, y + h - PAD - 22.0, crate::settings::with_alpha(Color::RGBA(255, 255, 255, 255), 150), Align::Center);
     }
 }

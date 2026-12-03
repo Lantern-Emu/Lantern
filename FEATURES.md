@@ -44,6 +44,7 @@ Last updated: 2026-12-03
 | Hints beside what they do; Title Case labels | ✅ | Bottom bar keeps the main actions; the rest sit on screen by what they act on (Bank search LB, Filter Menu, List / Tiles View, Rescan / Pokédex top right; Pokédex chips, page dots, tabs; Library's Bank and Settings by the clock). All clickable |
 | Pad's own names and colours | ✅ | Xbox green A / red B / blue X / yellow Y; PlayStation ✕ ○ □ △; Nintendo red A / yellow B / blue X / green Y; Steam Deck grey with L1 / R1 / STEAM |
 | Shaped like the controls | 🟡 | Face buttons round, bumpers bars, triggers rounded on top, Menu / View / + / − / Share / Home / Guide as icons, arrows as a d-pad, keys as keycaps. Themed chip shapes still wrap them. With a pad in, the Esc hint shows the Guide button (PS, Home, or L3 + R3 on a Deck). Settings → Guide draws the same way. Not checked on every pad family |
+| Follow the last device used | ✅ | Hints show keys after a key press, pad buttons after a button or a firm stick push (pad connected); the mouse never switches them. Settings → Guide and the on-screen keyboard always show pad buttons. Screenshot-checked with LANTERN_TEST_PAD + LANTERN_TEST_INPUT |
 | Chip styles (Settings → Button Chips) | ✅ | Controller colours, Monochrome, Dark, or Black with only the letter coloured |
 
 ## Route guide and in-game panel
