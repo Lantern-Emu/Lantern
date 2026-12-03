@@ -328,6 +328,25 @@ fn ribbons_4_to_3(r4: u32) -> u32 {
     out | (((r4 >> 20) & 0xFFF) << 15)
 }
 
+/// Is a Pokémon whose save keeps no gender (Gen 3, Essentials) female? From its
+/// personality value and its species' gender ratio, as the games work it out.
+pub fn female_from_pid(national: Option<u16>, pid: u32) -> bool {
+    let Some(rate) = national.and_then(|n| super::dex::dex().species.get(&n).map(|s| s.gender_rate)) else { return false };
+    let ratio = match rate {
+        r if r < 0 => 255,
+        0 => 0,
+        8 => 254,
+        r => (r as u16 * 32 - 1) as u8, // 1/8 -> 31, 1/4 -> 63, 1/2 -> 127, 3/4 -> 191
+    };
+    gender_flags(pid, ratio) == 2
+}
+
+/// Gen 3 Unown's letter (its form: 0 = A … 25 = Z, 26 = !, 27 = ?), from its personality value.
+pub fn unown3(pid: u32) -> u8 {
+    let l = ((pid >> 24) & 3) << 6 | ((pid >> 16) & 3) << 4 | ((pid >> 8) & 3) << 2 | (pid & 3);
+    (l % 28) as u8
+}
+
 fn gender_flags(pid: u32, ratio: u8) -> u8 {
     match ratio {
         255 => 4,                                  // genderless

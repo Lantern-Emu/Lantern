@@ -60,6 +60,8 @@ pub struct Mon {
     pub raw: Option<Vec<u8>>,
     /// Alternate form (0 = the usual one): Alolan forms, Rotom's appliances, Unown letters…
     pub form: u8,
+    /// Female: picks PokéSprite's female icon for species that look different.
+    pub female: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

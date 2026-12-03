@@ -138,7 +138,8 @@ pub fn read_mon(b: &[u8], party: bool, location: String, place: Place) -> Option
         problem: (!checksum_ok).then(|| "checksum mismatch (bad egg?)".to_string()),
         format: "pk3".into(),
         raw: Some(b.to_vec()),
-        form: 0,
+        form: if national == Some(201) { super::convert::unown3(pid) } else { 0 },
+        female: super::convert::female_from_pid(national, pid),
     })
 }
 
@@ -601,7 +602,8 @@ pub fn cfru_mon(b: &[u8], t: Option<&CfruTables>, location: String, place: Place
         problem,
         format,
         raw: Some(raw),
-        form: 0,
+        form: if national == Some(201) { super::convert::unown3(pid) } else { 0 },
+        female: super::convert::female_from_pid(national, pid),
     }
 }
 
@@ -942,7 +944,8 @@ pub fn read_pk3x(raw: &[u8], party: bool, location: String, place: Place) -> Opt
         problem,
         format: PK3X.into(),
         raw: Some(raw[..80].to_vec()),
-        form: 0,
+        form: if national == Some(201) { super::convert::unown3(pid) } else { 0 },
+        female: super::convert::female_from_pid(national, pid),
     })
 }
 

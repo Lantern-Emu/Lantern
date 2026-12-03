@@ -8,6 +8,7 @@ mod diag;
 mod discord;
 mod icons;
 mod sprites;
+mod spritefetch;
 mod auto;
 mod bank;
 mod bank_ui;
@@ -3318,9 +3319,9 @@ fn run() -> Result<(), String> {
     }
     let mut lib = Library::load()?;
     let args: Vec<String> = std::env::args().collect();
-    const FLAGS: [&str; 31] = [
+    const FLAGS: [&str; 32] = [
         "--detect", "--scan-art",
-        "--windowed", "--fetch-art", "--bank", "--bank-sprites", "--tidy", "--import-pokesprite", "--bank-dump", "--analyze-save", "--import", "--rom", "--bank-selftest", "--bank-crosstest", "--pc-unhook", "--setup", "--gifts", "--send-gift", "--patch", "--build", "--doctor",
+        "--windowed", "--fetch-art", "--bank", "--bank-sprites", "--tidy", "--import-pokesprite", "--get-sprites", "--bank-dump", "--analyze-save", "--import", "--rom", "--bank-selftest", "--bank-crosstest", "--pc-unhook", "--setup", "--gifts", "--send-gift", "--patch", "--build", "--doctor",
         "--decrypt", "--decrypt-inspect", "--decrypt-help", "--decrypt-selftest", "--import-console-files", "--help", "-h", "--version",
         "--move-to-lantern-folder", "--keep-folders",
     ];
@@ -3437,7 +3438,7 @@ fn run() -> Result<(), String> {
             let wants: Vec<sprites::Want> = list
                 .iter()
                 .filter_map(|x| x.mon.as_ref())
-                .map(|m| sprites::Want { national: m.national, species: m.species.clone(), shiny: m.shiny == gifts::GiftShiny::Always, form: 0 })
+                .map(|m| sprites::Want { national: m.national, species: m.species.clone(), shiny: m.shiny == gifts::GiftShiny::Always, form: 0, female: false, gen: 0 })
                 .collect();
             if let Some(h) = sprites::warm_wants(&lib, wants.iter().map(|w| (g.title.clone(), w.clone())).collect()) {
                 let _ = h.join();
@@ -3487,6 +3488,10 @@ fn run() -> Result<(), String> {
     if let Some(i) = args.iter().position(|a| a == "--import-pokesprite") {
         let zip = args.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("--import-pokesprite needs the PokéSprite zip")?;
         println!("{}", sprites::import_pokesprite(Path::new(zip))?);
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--get-sprites") {
+        println!("{}", spritefetch::download(|m| println!("{m}"))?);
         return Ok(());
     }
     if args.iter().any(|a| a == "--tidy") {
@@ -4701,6 +4706,9 @@ fn run() -> Result<(), String> {
         }
         app.gfx.hits.clear();
         app.gfx.field = None;
+        if let Some(m) = spritefetch::take_finished() {
+            app.toast(m);
+        }
         match &mut mode {
             Mode::Library => app.draw_library(dt),
             Mode::Route(v) => v.draw(&mut app.gfx, dt, xbox),
