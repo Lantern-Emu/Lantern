@@ -28,6 +28,7 @@ move them between games from FireRed to Ultra Sun.
 - GBA, DS and 3DS games inside Lantern (mGBA, melonDS, Azahar); PC fan games (RPG Maker / Essentials) natively or through Wine, with Lantern's menu and a 2×–8× speed-up over them.
 - Save states, fast-forward (2×–8×, Max), soft reset, DS screens side by side or stacked.
 - Several saves per game (★ the one you play): start a new one from the game menu and nickname each.
+- Saves → Import saves… takes a zip, folder or file: .sav, .srm, DeSmuME .dsv / gzipped .dsz, .sa1, .rxdata.
 - Shiny hunt: 2–9 copies of a GBA or DS game side by side, each a few frames apart; keep the one that hits.
 
 **🗺️ Route guide**

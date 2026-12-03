@@ -144,7 +144,7 @@ Last updated: 2026-12-03
 | Themes (Settings → Theme…) | ✅ | Presets Grass, Fire, Water, Electric, Ice, Ghost, Steel, Fairy, Dragon (with a perching, flying Garchomp), or Custom: selection, title, chips, palette, pictures, background, amount, motion. Drawn in code; also over the pause menu. Retro palette |
 | Settings with dropdowns; Import console files… | ✅ | Finds keys / BIOS / firmware by name, checks contents, copies to Lantern and ~/Games/Lantern/System Files; replaced files kept as `.old-<date>`; keys never shown |
 | Settings → Guide | ✅ | Controls per screen (library, playing, Bank, Pokédex), drawn like the hints; Nuzlocke, Discord, shiny hunt; where files live |
-| Save export / import (zip) | ✅ | |
+| Save export / import (zip, folder, file; .sav .srm .dsv .dsz .gz .sa1 .rxdata) | ✅ | gzip unpacked and DeSmuME footer cut whatever the name; ROM code in the name picks the game ("SS IPGE" → SoulSilver). Unit-tested; a real 512 KB SoulSilver .dsz checked |
 | Everything kept in ~/Games/Lantern (`lantern --tidy`) | ✅ | Moved from Downloads, copied from elsewhere |
 | Lantern folder move for older installs | ✅ | Asked once (A move, B keep, Esc later); also Settings and `--move-to-lantern-folder` / `--keep-folders`. Renames only, backs up library / art tomls, updates Steam shortcuts. Tested on 176,796 files (276 GB), none lost |
 | Log and freeze watchdog (`lantern --log`) | ✅ | `~/.local/share/lantern/logs/lantern.log`: screens, slow frames / steps, panics. A 2 s freeze logs where the main thread is stuck (and all stacks with gdb / eu-stack). Tested with LANTERN_TEST_STALL |

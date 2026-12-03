@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 
 const WHITE: Color = Color::RGBA(255, 255, 255, 255);
-const SAVE_EXTS: [&str; 6] = ["srm", "sav", "dsv", "sa1", "sav1", "rxdata"];
+const SAVE_EXTS: [&str; 8] = ["srm", "sav", "dsv", "dsz", "sa1", "sav1", "rxdata", "gz"];
 
 pub enum Act {
     None,
@@ -72,12 +72,32 @@ fn ext(p: &Path) -> String {
     p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
 
-/// DeSmuME .dsv = raw save + a footer ending in "|-DESMUME SAVE-|": keep the raw part.
-fn raw_save(name: &str, b: Vec<u8>) -> Vec<u8> {
-    if name.to_lowercase().ends_with(".dsv") && b.ends_with(b"|-DESMUME SAVE-|") && b.len() > 122 {
-        return b[..b.len() - 122].to_vec();
+/// Unwraps a save: gzip (.dsz, .gz) is unpacked, and a DeSmuME footer (ending in
+/// "|-DESMUME SAVE-|", whatever the file is called) is cut off.
+fn raw_save(b: Vec<u8>) -> Vec<u8> {
+    let mut b = b;
+    if b.starts_with(&[0x1f, 0x8b]) {
+        let mut v = Vec::new();
+        let gz = flate2::read::MultiGzDecoder::new(&b[..]).take((8 << 20) + 1).read_to_end(&mut v);
+        if gz.is_ok() {
+            b = v;
+        }
+    }
+    if b.ends_with(b"|-DESMUME SAVE-|") {
+        let cut = b.windows(8).rposition(|w| w == b"|<--Snip").unwrap_or(b.len().saturating_sub(122));
+        b.truncate(cut);
     }
     b
+}
+
+/// The official game whose ROM code is a word of the save's name ("SS IPGE" → IPG).
+fn code_in_name(name: &str) -> Option<&'static crate::official::Game> {
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() == 3 || w.len() == 4)
+        .find_map(|w| {
+            let c = w.to_ascii_uppercase();
+            crate::official::GAMES.iter().find(|g| !g.code.is_empty() && g.code == &c.as_bytes()[..3])
+        })
 }
 
 fn guess_game(name: &str, len: usize, lib: &Library) -> Option<String> {
@@ -97,7 +117,14 @@ fn guess_game(name: &str, len: usize, lib: &Library) -> Option<String> {
     if let Some(g) = by_name {
         return Some(g.title.clone());
     }
-    // 2. Save size tells the system; prefer official games over hacks.
+    // 2. A ROM code in the name ("POKEMON SS IPGE") picks that game, official before hacks.
+    if let Some(v) = code_in_name(name) {
+        let on = emu.iter().filter(|g| crate::routes::base_version(g) == Some(v.id));
+        if let Some(g) = on.min_by_key(|g| g.kind.as_deref() == Some("hack")) {
+            return Some(g.title.clone());
+        }
+    }
+    // 3. Save size tells the system; prefer official games over hacks.
     let sys = match len {
         0x8000 | 0x10000 | 0x20000 => "gba",
         0x2000 | 0x40000 | 0x80000 | 0x100000 => "nds",
@@ -112,7 +139,7 @@ fn guess_game(name: &str, len: usize, lib: &Library) -> Option<String> {
 fn collect(path: &Path, lib: &Library) -> Result<Vec<Found>, String> {
     let mut out = Vec::new();
     let mut push = |name: String, bytes: Vec<u8>, when: Option<chrono::NaiveDateTime>| {
-        let bytes = raw_save(&name, bytes);
+        let bytes = raw_save(bytes);
         if bytes.is_empty() || bytes.len() > 4 << 20 {
             return;
         }
@@ -161,7 +188,7 @@ fn collect(path: &Path, lib: &Library) -> Result<Vec<Found>, String> {
     // Newest first.
     out.sort_by(|a, b| b.when.cmp(&a.when));
     if out.is_empty() {
-        return Err("no save files found there (.srm, .sav, .dsv, .sa1, .rxdata)".into());
+        return Err("no save files found there (.srm, .sav, .dsv, .dsz, .sa1, .rxdata)".into());
     }
     Ok(out)
 }
@@ -997,4 +1024,31 @@ impl SavesView {
         }
         gfx.text(&format!("Gen {} Wonder Card · {}", gift.gen, gift.source), 15.0, false, px, y + h - 34.0, with_alpha(WHITE, 100), Align::Left);
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unwraps_gzip_and_desmume_footer() {
+        let mut dsv = vec![0xAAu8; 0x2000];
+        dsv.extend_from_slice(b"|<--Snip above here to create a raw sav by excluding this DeSmuME savedata footer:");
+        dsv.extend_from_slice(&[1, 0, 4, 0, 0, 0, 8, 0]);
+        dsv.extend_from_slice(b"|-DESMUME SAVE-|");
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(&dsv).unwrap();
+        let dsz = gz.finish().unwrap();
+        assert_eq!(raw_save(dsz), vec![0xAA; 0x2000]);
+        assert_eq!(raw_save(dsv), vec![0xAA; 0x2000]);
+        assert_eq!(raw_save(vec![1, 2, 3]), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn rom_code_in_name() {
+        assert_eq!(code_in_name("sav-POKEMON SS IPGE 4.dsz").map(|g| g.id), Some("soulsilver"));
+        assert_eq!(code_in_name("Emerald (BPEE).sav").map(|g| g.id), Some("emerald"));
+        assert!(code_in_name("my save.sav").is_none());
+    }
+
 }
