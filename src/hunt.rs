@@ -95,6 +95,7 @@ impl Hunt {
             let lib = core_copy(&src.core_path, k)?;
             let save_dir = crate::config::data_dir().join("hunt").join(format!("saves-{k}"));
             let _ = std::fs::create_dir_all(&save_dir);
+            copy_core_settings(&save_dir);
             let (jtx, jrx) = channel::<Job>();
             let (rtx, rrx) = channel::<Reply>();
             let (src, state, sram) = (src.clone(), state.clone(), sram.clone());
@@ -307,6 +308,22 @@ fn worker(
 /// Copy `k`'s own copy of the core library. Opening the same file twice gives the
 /// same loaded library (and the same emulator globals), so each copy needs its own
 /// file. Written once per run of Lantern: a library still loaded must not change.
+/// Gives a copy the game's core settings: cores such as PokéDaisy keep theirs in
+/// `saves/<core>/settings.ini`, and without it a copy starts with the defaults (its HUD
+/// shown even when you turned it off).
+fn copy_core_settings(save_dir: &Path) {
+    let main = crate::config::data_dir().join("saves");
+    let Ok(dirs) = std::fs::read_dir(&main) else { return };
+    for d in dirs.flatten() {
+        let ini = d.path().join("settings.ini");
+        if ini.is_file() {
+            let dst = save_dir.join(d.file_name());
+            let _ = std::fs::create_dir_all(&dst);
+            let _ = std::fs::copy(&ini, dst.join("settings.ini"));
+        }
+    }
+}
+
 fn core_copy(core: &Path, k: usize) -> Result<PathBuf, String> {
     static DONE: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
     let dir = crate::config::data_dir().join("hunt");

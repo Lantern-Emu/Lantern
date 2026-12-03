@@ -8,6 +8,8 @@ use crate::update::{self, State as Upd};
 use sdl2::event::Event;
 use sdl2::keyboard::Keycode;
 use sdl2::pixels::Color;
+use std::borrow::Cow;
+use std::path::PathBuf;
 
 const WHITE: Color = Color::RGBA(255, 255, 255, 255);
 
@@ -38,14 +40,53 @@ pub struct SettingsView {
     popup: Option<Popup>,
     /// The guide page is open, scrolled this many lines.
     guide: Option<usize>,
-    /// The Theme page is open (its rows replace the main ones).
-    theme_page: bool,
-    /// The main list's selection while the Theme page is open.
-    main_sel: usize,
+    /// Which page's rows are shown.
+    page: Page,
+    /// The selection on each page under the open one, to return to.
+    back_sel: Vec<usize>,
     /// The list's scroll, in rows.
     scroll: f32,
 }
 
+
+/// The pages of Settings.
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Main,
+    Theme,
+    /// Emulator cores: one row per core.
+    Cores,
+    /// One core's options (the index into `core_list`).
+    Core(usize),
+}
+
+/// The cores in library.toml: (systems' names, core file), one row per core file.
+fn core_list(lib: &Library) -> Vec<(String, PathBuf)> {
+    const ORDER: [(&str, &str); 5] = [("gba", "Game Boy Advance"), ("gb", "Game Boy"), ("gbc", "Game Boy Color"), ("nds", "DS"), ("3ds", "3DS")];
+    let mut sys: Vec<(&String, &String)> = lib.cores.iter().collect();
+    sys.sort_by_key(|(k, _)| (ORDER.iter().position(|o| o.0 == k.as_str()).unwrap_or(99), k.to_string()));
+    let mut out: Vec<(String, PathBuf)> = Vec::new();
+    for (k, v) in sys {
+        let name = ORDER.iter().find(|o| o.0 == k.as_str()).map(|o| o.1.to_string()).unwrap_or_else(|| k.to_uppercase());
+        let path = crate::config::expand(v);
+        match out.iter_mut().find(|o| o.1 == path) {
+            Some(o) => o.0 = format!("{} · {name}", o.0),
+            None => out.push((name, path)),
+        }
+    }
+    out
+}
+
+/// A core's short name: its file without `_libretro` and the extension.
+fn core_name(p: &std::path::Path) -> String {
+    let s = p.file_stem().unwrap_or_default().to_string_lossy();
+    s.trim_end_matches("_libretro").to_string()
+}
+
+/// An option's current value: library.toml's if the core offers it, else the default.
+fn core_value<'a>(o: &'a crate::retro::CoreOpt, lib: &'a Library) -> Option<&'a String> {
+    lib.core_options.get(&o.key).filter(|v| o.choices.contains(v)).or(o.choices.first())
+}
 
 /// Choices for "Save backups kept".
 const BACKUPS: [u32; 5] = [3, 5, 10, 20, 50];
@@ -109,21 +150,23 @@ pub fn set_library_value(key: &str, value: &str) -> Result<(), String> {
 
 /// One settings row: label, current value (dropdown rows), description.
 struct Item {
-    label: &'static str,
+    label: Cow<'static, str>,
     value: Option<String>,
-    desc: &'static str,
+    desc: Cow<'static, str>,
 }
 
 impl SettingsView {
     pub fn new() -> Self {
-        SettingsView { sel: 0, typing: false, typed: String::new(), want_paste: false, key_for: Svc::SteamGridDb, toast: None, reload: false, popup: None, guide: None, theme_page: false, main_sel: 0, scroll: 0.0 }
+        SettingsView { sel: 0, typing: false, typed: String::new(), want_paste: false, key_for: Svc::SteamGridDb, toast: None, reload: false, popup: None, guide: None, page: Page::Main, back_sel: Vec::new(), scroll: 0.0 }
     }
 
     fn items(&self, lib: &Library) -> Vec<Item> {
-        if self.theme_page {
-            return self.theme_items();
+        match self.page {
+            Page::Main => self.main_items(lib),
+            Page::Theme => self.theme_items(),
+            Page::Cores => cores_items(lib),
+            Page::Core(i) => core_items(i, lib),
         }
-        self.main_items(lib)
     }
 
     fn main_items(&self, lib: &Library) -> Vec<Item> {
@@ -131,86 +174,94 @@ impl SettingsView {
         let fam = crate::controls::pad_family();
         vec![
             Item {
-                label: "Theme…",
+                label: "Theme…".into(),
                 value: Some(format!("{} · {}", crate::deco::preset_name(&s), s.theme)),
-                desc: "Pokémon-type themes, or mix your own: decorations, button hints, palette, background. Live preview.",
+                desc: "Pokémon-type themes, or mix your own: decorations, button hints, palette, background. Live preview.".into(),
             },
             Item {
-                label: "Fast-forward speed",
+                label: "Fast-forward speed".into(),
                 value: Some(ff_label(s.ff_speed)),
-                desc: "Speed while fast-forwarding (hold Tab, or your hotkey). Max is as fast as your computer can; sound is muted.",
+                desc: "Speed while fast-forwarding (hold Tab, or your hotkey). Max is as fast as your computer can; sound is muted.".into(),
             },
             Item {
-                label: "Face buttons",
+                label: "Face buttons".into(),
                 value: Some(match lib.button_layout.as_str() {
                     "xbox" => "By letter".into(),
                     "nintendo" => "By position".into(),
                     _ => format!("Auto ({})", if crate::controls::by_letter("auto", fam) { "by letter" } else { "by position" }),
                 }),
-                desc: "By letter: the button marked A is A (Xbox). By position: the right-hand button is A, like the DS. Auto picks per controller.",
+                desc: "By letter: the button marked A is A (Xbox). By position: the right-hand button is A, like the DS. Auto picks per controller.".into(),
             },
             Item {
-                label: "DS screens",
+                label: "DS screens".into(),
                 value: Some(if lib.ds_screens == "stacked" { "Stacked".into() } else { "Side by side".into() }),
-                desc: "Side by side: biggest on a wide screen. Stacked: one above the other, like the console.",
+                desc: "Side by side: biggest on a wide screen. Stacked: one above the other, like the console.".into(),
             },
             Item {
-                label: "Route guide panel",
+                label: "Route guide panel".into(),
                 value: Some(if s.route_hud { "Shown".into() } else { "Hidden".into() }),
-                desc: "The panel beside the game: your place, party and its wild Pokémon. H or R3 toggles it while playing.",
+                desc: "The panel beside the game: your place, party and its wild Pokémon. H or R3 toggles it while playing.".into(),
             },
             Item {
-                label: "Poké Bank pictures",
+                label: "Poké Bank pictures".into(),
                 value: Some(crate::spritefetch::status_line()),
-                desc: "A downloads PokéSprite's and PKHeX's box icons (about 3 MB, every Pokémon to #1025, forms, shiny, female, items), each checked by SHA-256. Without them, sprites come from your games.",
+                desc: "A downloads PokéSprite's and PKHeX's box icons (about 3 MB, every Pokémon to #1025, forms, shiny, female, items), each checked by SHA-256. Without them, sprites come from your games.".into(),
             },
             Item {
-                label: "Save backups kept",
+                label: "Save backups kept".into(),
                 value: Some(s.backups_kept.to_string()),
-                desc: "Backups per game kept as files; older ones go into older-backups.zip, never deleted.",
+                desc: "Backups per game kept as files; older ones go into older-backups.zip, never deleted.".into(),
             },
             Item {
-                label: "Discord status",
+                label: "Discord status".into(),
                 value: Some(crate::discord::LEVELS.iter().find(|l| l.0 == s.discord_presence).map(|l| l.1).unwrap_or("Off").to_string()),
-                desc: "Shows your game (and optionally place, battles, Nuzlocke and team) on Discord. Local Discord app only; needs the app ID below. From the next game.",
+                desc: "Shows your game (and optionally place, battles, Nuzlocke and team) on Discord. Local Discord app only; needs the app ID below. From the next game.".into(),
             },
             Item {
-                label: "Discord app ID",
+                label: "Discord app ID".into(),
                 value: Some(if has_key(Svc::Discord) { "Added ✓".into() } else { "Not added".into() }),
-                desc: "Make an application named Lantern at discord.com/developers/applications and paste its Application ID. Not a secret; stored locally.",
+                desc: "Make an application named Lantern at discord.com/developers/applications and paste its Application ID. Not a secret; stored locally.".into(),
             },
             Item {
-                label: "SteamGridDB key",
+                label: "SteamGridDB key".into(),
                 value: Some(if has_key(Svc::SteamGridDb) { "Added ✓".into() } else { "Not added".into() }),
-                desc: "Optional free key (steamgriddb.com → Preferences → API): finds art for fan games and ROM hacks. Stored locally.",
+                desc: "Optional free key (steamgriddb.com → Preferences → API): finds art for fan games and ROM hacks. Stored locally.".into(),
             },
             Item {
-                label: "TheGamesDB key",
+                label: "TheGamesDB key".into(),
                 value: Some(if has_key(Svc::TheGamesDb) { "Added ✓".into() } else { "Not added".into() }),
-                desc: "Optional free key (thegamesdb.net): finds box art and logos for console games. Stored locally.",
+                desc: "Optional free key (thegamesdb.net): finds box art and logos for console games. Stored locally.".into(),
             },
             Item {
-                label: update_label(),
+                label: update_label().into(),
                 value: None,
-                desc: "Never automatic. A checks GitHub, A again updates (signed releases only). Library, saves and settings are kept.",
+                desc: "Never automatic. A checks GitHub, A again updates (signed releases only). Library, saves and settings are kept.".into(),
             },
-            Item { label: "Controls…", value: None, desc: "Game buttons and Lantern's hotkeys, for all games or one." },
             Item {
-                label: "Import console files…",
+                label: "Emulator cores…".into(),
+                value: Some(match core_list(lib).len() {
+                    1 => "1 core".into(),
+                    n => format!("{n} cores"),
+                }),
+                desc: "Each core's own options (screen layout, resolution, BIOS…), as the core offers them.".into(),
+            },
+            Item { label: "Controls…".into(), value: None, desc: "Game buttons and Lantern's hotkeys, for all games or one.".into() },
+            Item {
+                label: "Import console files…".into(),
                 value: None,
-                desc: "3DS keys, seeddb, DS / GBA BIOS, or a PokéSprite zip (its icons checked by SHA-256): pick a zip, 7z, folder or file. Copied to System Files; replaced files kept as .old.",
+                desc: "3DS keys, seeddb, DS / GBA BIOS, or a PokéSprite zip (its icons checked by SHA-256): pick a zip, 7z, folder or file. Copied to System Files; replaced files kept as .old.".into(),
             },
             Item {
-                label: "Lantern folder",
+                label: "Lantern folder".into(),
                 value: Some(if crate::lanternfolder::can_move() { "Old layout (~/Games)".into() } else { "~/Games/Lantern ✓".into() }),
-                desc: if crate::lanternfolder::can_move() {
+                desc: Cow::Borrowed(if crate::lanternfolder::can_move() {
                     "Your files are loose in ~/Games (old layout). A moves them into ~/Games/Lantern: renamed, never copied or deleted; library and Steam shortcuts follow."
                 } else {
                     "Everything Lantern uses is in ~/Games/Lantern."
-                },
+                }),
             },
-            Item { label: "Guide…", value: None, desc: "Controls, and where Lantern keeps everything." },
-            Item { label: "Back", value: None, desc: "Back to the library. Changes save as you go." },
+            Item { label: "Guide…".into(), value: None, desc: "Controls, and where Lantern keeps everything.".into() },
+            Item { label: "Back".into(), value: None, desc: "Back to the library. Changes save as you go.".into() },
         ]
     }
 
@@ -225,28 +276,28 @@ impl SettingsView {
         let b: Vec<(&str, &str)> = BACKS.iter().map(|x| (x.0, x.1)).collect();
         vec![
             Item {
-                label: "Preset",
+                label: "Preset".into(),
                 value: Some(crate::deco::preset_name(&s).to_string()),
-                desc: "A whole theme at once (or Classic for none). Change any part below for Custom.",
+                desc: "A whole theme at once (or Classic for none). Change any part below for Custom.".into(),
             },
-            Item { label: "Palette", value: Some(s.theme.clone()), desc: "Menu and background colours. Retro and Blossom are light." },
-            Item { label: "Around the selection", value: Some(name(&e, &sel)), desc: "What surrounds the game, Pokémon or row you've picked." },
-            Item { label: "Under the title", value: Some(name(&e, &title)), desc: "What runs under the selected game's title." },
-            Item { label: "Button hint shape", value: Some(name(&c, &chip)), desc: "The shape around button hints." },
+            Item { label: "Palette".into(), value: Some(s.theme.clone()), desc: "Menu and background colours. Retro and Blossom are light.".into() },
+            Item { label: "Around the selection".into(), value: Some(name(&e, &sel)), desc: "What surrounds the game, Pokémon or row you've picked.".into() },
+            Item { label: "Under the title".into(), value: Some(name(&e, &title)), desc: "What runs under the selected game's title.".into() },
+            Item { label: "Button hint shape".into(), value: Some(name(&c, &chip)), desc: "The shape around button hints.".into() },
             Item {
-                label: "Button hint colours",
+                label: "Button hint colours".into(),
                 value: Some(CHIP_STYLES.iter().find(|c| c.0 == s.chip_style).map(|c| c.1).unwrap_or(CHIP_STYLES[0].1).to_string()),
-                desc: "Controller colours, Monochrome (white), Dark, or Black with a coloured letter.",
+                desc: "Controller colours, Monochrome (white), Dark, or Black with a coloured letter.".into(),
             },
             Item {
-                label: "Menu buttons",
+                label: "Menu buttons".into(),
                 value: Some(if s.menu_pictures { "Pictures".into() } else { "Words".into() }),
-                desc: "Pictures: a themed box and Pokédex in place of the words Poké Bank and Pokédex. Words: the names.",
+                desc: "Pictures: a themed box and Pokédex in place of the words Poké Bank and Pokédex. Words: the names.".into(),
             },
-            Item { label: "Background", value: Some(name(&b, &back)), desc: "What drifts across the background." },
-            Item { label: "Amount", value: Some(name(&AMOUNTS, if s.fx_amount.is_empty() { "normal" } else { &s.fx_amount })), desc: "How much decoration there is." },
-            Item { label: "Motion", value: Some(name(&MOTIONS, &s.fx_motion)), desc: "How fast it moves. Still keeps it all in place." },
-            Item { label: "Back", value: None, desc: "Back to Settings. Changes save as you go." },
+            Item { label: "Background".into(), value: Some(name(&b, &back)), desc: "What drifts across the background.".into() },
+            Item { label: "Amount".into(), value: Some(name(&AMOUNTS, if s.fx_amount.is_empty() { "normal" } else { &s.fx_amount })), desc: "How much decoration there is.".into() },
+            Item { label: "Motion".into(), value: Some(name(&MOTIONS, &s.fx_motion)), desc: "How fast it moves. Still keeps it all in place.".into() },
+            Item { label: "Back".into(), value: None, desc: "Back to Settings. Changes save as you go.".into() },
         ]
     }
 
@@ -254,11 +305,25 @@ impl SettingsView {
     fn options(&self, i: usize, lib: &Library) -> Option<(Vec<String>, usize)> {
         use crate::deco::{AMOUNTS, BACKS, CHIPS, EDGES, MOTIONS, PRESETS};
         let s = settings::get();
-        let label = self.items(lib).get(i)?.label;
+        if let Page::Core(c) = self.page {
+            let path = core_list(lib).get(c)?.1.clone();
+            let ini = daisy_ini(&path);
+            if let Some(ini) = &ini {
+                if i == 0 {
+                    return Some((vec!["Shown".into(), "Hidden".into()], (!daisy_hud(ini)) as usize));
+                }
+            }
+            let opts = crate::retro::core_options(&path);
+            let o = opts.get(i - ini.is_some() as usize).filter(|o| !o.choices.is_empty())?;
+            let cur = core_value(o, lib).and_then(|v| o.choices.iter().position(|x| x == v)).unwrap_or(0);
+            let names = o.choices.iter().enumerate().map(|(k, c)| if k == 0 { format!("{c} (default)") } else { c.clone() }).collect();
+            return Some((names, cur));
+        }
+        let label = self.items(lib).get(i)?.label.clone();
         let pick = |names: Vec<String>, cur: Option<usize>| Some((names, cur.unwrap_or(0)));
         let (sel, title, chip, back) = crate::deco::part_values(&s);
         let edges = || EDGES.iter().map(|e| e.1.to_string()).collect::<Vec<_>>();
-        match label {
+        match label.as_ref() {
             "Preset" => {
                 // Custom is listed only while the parts match no preset.
                 let custom = s.style == "custom";
@@ -295,10 +360,32 @@ impl SettingsView {
 
     fn choose(&mut self, row: usize, k: usize, lib: &Library) {
         use crate::deco::{AMOUNTS, BACKS, CHIPS, EDGES, MOTIONS, PRESETS};
-        let Some(label) = self.items(lib).get(row).map(|i| i.label) else { return };
+        if let Page::Core(c) = self.page {
+            let Some((_, path)) = core_list(lib).get(c).cloned() else { return };
+            let ini = daisy_ini(&path);
+            if let Some(ini) = &ini {
+                if row == 0 {
+                    self.toast = Some(match set_daisy_hud(ini, k == 0) {
+                        Ok(()) => "Takes effect from the next game you start".into(),
+                        Err(e) => e,
+                    });
+                    return;
+                }
+            }
+            let opts = crate::retro::core_options(&path);
+            let Some(o) = opts.get(row - ini.is_some() as usize) else { return };
+            let value = (k > 0).then(|| o.choices.get(k)).flatten();
+            match crate::config::set_core_option(&o.key, value.map(|v| v.as_str())) {
+                Ok(()) => self.toast = Some("Takes effect from the next game you start".into()),
+                Err(e) => self.toast = Some(e),
+            }
+            self.reload = true;
+            return;
+        }
+        let Some(label) = self.items(lib).get(row).map(|i| i.label.clone()) else { return };
         let mut s = settings::get();
         let at = |n: usize| k.min(n.saturating_sub(1));
-        match label {
+        match label.as_ref() {
             "Preset" => {
                 let custom = s.style == "custom";
                 let list: Vec<&crate::deco::Preset> = PRESETS.iter().filter(|p| !p.id.is_empty() && (p.id != "custom" || custom)).collect();
@@ -339,7 +426,7 @@ impl SettingsView {
                 return;
             }
             "SteamGridDB key" | "TheGamesDB key" | "Discord app ID" => {
-                self.key_for = match label {
+                self.key_for = match label.as_ref() {
                     "SteamGridDB key" => Svc::SteamGridDb,
                     "TheGamesDB key" => Svc::TheGamesDb,
                     _ => Svc::Discord,
@@ -473,16 +560,27 @@ impl SettingsView {
         if down && self.sel + 1 < n {
             self.sel += 1;
         }
-        if back && self.theme_page {
-            self.leave_theme();
+        if back && self.page != Page::Main {
+            self.leave_page();
             return Act::None;
         }
         if back { Act::Close } else { Act::None }
     }
 
-    fn leave_theme(&mut self) {
-        self.theme_page = false;
-        self.sel = self.main_sel;
+    /// Back to the page under this one (Core → Cores → Main, Theme → Main).
+    fn leave_page(&mut self) {
+        self.page = match self.page {
+            Page::Core(_) => Page::Cores,
+            _ => Page::Main,
+        };
+        self.sel = self.back_sel.pop().unwrap_or(0);
+        self.scroll = 0.0;
+    }
+
+    fn open_page(&mut self, page: Page) {
+        self.back_sel.push(self.sel);
+        self.page = page;
+        self.sel = 0;
         self.scroll = 0.0;
     }
 
@@ -491,7 +589,7 @@ impl SettingsView {
             self.guide = None;
             return Act::None;
         }
-        if self.items(lib).get(self.sel).map(|i| i.label) == Some("Guide…") {
+        if self.items(lib).get(self.sel).map(|i| i.label.clone()).as_deref() == Some("Guide…") {
             self.guide = Some(0);
             return Act::None;
         }
@@ -503,20 +601,46 @@ impl SettingsView {
             self.popup = Some(Popup::new(self.sel, o, cur));
             return Act::None;
         }
-        let label = self.items(lib).get(self.sel).map(|i| i.label);
-        if label == Some(update_label()) && !self.theme_page {
+        let label = self.items(lib).get(self.sel).map(|i| i.label.clone());
+        if label.as_deref() == Some(update_label()) && self.page == Page::Main {
             return self.update_pressed();
         }
-        match label {
+        match self.page {
+            Page::Cores if label.as_deref() != Some("Back") => {
+                if self.sel < core_list(lib).len() {
+                    self.open_page(Page::Core(self.sel));
+                }
+                return Act::None;
+            }
+            Page::Core(c) if label.as_deref() == Some("Reset to defaults") => {
+                let opts = core_list(lib).get(c).map(|x| crate::retro::core_options(&x.1)).unwrap_or_default();
+                let mut n = 0;
+                for o in opts.iter().filter(|o| lib.core_options.contains_key(&o.key)) {
+                    match crate::config::set_core_option(&o.key, None) {
+                        Ok(()) => n += 1,
+                        Err(e) => self.toast = Some(e),
+                    }
+                }
+                if n > 0 {
+                    self.reload = true;
+                    self.toast = Some(format!("{n} option{} back to default", if n == 1 { "" } else { "s" }));
+                }
+                return Act::None;
+            }
+            Page::Core(_) if label.as_deref() != Some("Back") => return Act::None,
+            _ => {}
+        }
+        match label.as_deref() {
             Some("Theme…") => {
-                self.main_sel = self.sel;
-                self.theme_page = true;
-                self.sel = 0;
-                self.scroll = 0.0;
+                self.open_page(Page::Theme);
                 Act::None
             }
-            Some("Back") if self.theme_page => {
-                self.leave_theme();
+            Some("Emulator cores…") => {
+                self.open_page(Page::Cores);
+                Act::None
+            }
+            Some("Back") if self.page != Page::Main => {
+                self.leave_page();
                 Act::None
             }
             Some("Controls…") => Act::Controls,
@@ -558,16 +682,32 @@ impl SettingsView {
         crate::deco::ambient(gfx);
         let m = 100.0;
         gfx.text("SETTINGS", 20.0, true, m, 50.0, with_alpha(WHITE, 170), Align::Left);
-        gfx.text(if self.guide.is_some() { "Guide" } else if self.theme_page { "Theme" } else { "Lantern" }, 40.0, true, m, 84.0, WHITE, Align::Left);
+        let core = match self.page {
+            Page::Core(c) => core_list(lib).get(c).cloned(),
+            _ => None,
+        };
+        let title = match (&self.guide, self.page, &core) {
+            (Some(_), ..) => "Guide".to_string(),
+            (_, Page::Theme, _) => "Theme".into(),
+            (_, Page::Cores, _) => "Emulator cores".into(),
+            (_, Page::Core(_), Some((sys, p))) => format!("{} · {sys}", core_name(p)),
+            _ => "Lantern".into(),
+        };
+        gfx.text(&title, 40.0, true, m, 84.0, WHITE, Align::Left);
         if let Some(scroll) = self.guide {
             self.draw_guide(gfx, m, scroll, lw, xbox);
             crate::hints(gfx, &[("B", "Back")], xbox);
             return;
         }
-        let sub = if self.theme_page { "Pick a preset, or mix your own: every part changes on its own. The preview shows it as you go." } else { "Everything here works offline." };
+        let sub = match self.page {
+            Page::Theme => "Pick a preset, or mix your own: every part changes on its own. The preview shows it as you go.",
+            Page::Cores => "The core each system runs on, set in library.toml. Pick one for its options.",
+            Page::Core(_) => "Saved to library.toml [core_options]; each takes effect from the next game you start.",
+            Page::Main => "Everything here works offline.",
+        };
         gfx.text(sub, 20.0, false, m, 140.0, with_alpha(WHITE, 160), Align::Left);
         let items = self.items(lib);
-        let w = if self.theme_page { (lw * 0.5).min(900.0) } else { (lw - 2.0 * m).min(1100.0) };
+        let w = if self.page == Page::Theme { (lw * 0.5).min(900.0) } else { (lw - 2.0 * m).min(1100.0) };
         let mut popup_at = None;
         // Rows scroll to keep the highlighted one in view, above the description.
         let (top, row_h) = (210.0, 62.0);
@@ -595,19 +735,19 @@ impl SettingsView {
                 // A row that opens a page: its value on the right, then ›.
                 Some(v) if it.label.ends_with('…') => {
                     let c = if on { Color::RGBA(12, 14, 20, 255) } else { WHITE };
-                    gfx.text(&crate::title_case(it.label), 22.0, on, m, y + 2.0, c, Align::Left);
+                    gfx.text(&crate::title_case(&it.label), 22.0, on, m, y + 2.0, c, Align::Left);
                     let dim = if on { Color::RGBA(12, 14, 20, 170) } else { with_alpha(WHITE, 150) };
                     gfx.text(&format!("{}   ›", crate::title_case(v)), 20.0, true, m + w - 50.0, y + 4.0, dim, Align::Right);
                 }
                 Some(v) => {
-                    let bx = ui::dropdown_row(gfx, &crate::title_case(it.label), &crate::title_case(v), m, y + 2.0, w, on, true);
+                    let bx = ui::dropdown_row(gfx, &crate::title_case(&it.label), &crate::title_case(v), m, y + 2.0, w, on, true);
                     if self.popup.as_ref().map(|p| p.owner == i).unwrap_or(false) {
                         popup_at = Some((bx, y + 46.0));
                     }
                 }
                 None => {
                     let c = if on { Color::RGBA(12, 14, 20, 255) } else { WHITE };
-                    gfx.text(&crate::title_case(it.label), 22.0, on, m, y + 2.0, c, Align::Left);
+                    gfx.text(&crate::title_case(&it.label), 22.0, on, m, y + 2.0, c, Align::Left);
                 }
             }
         }
@@ -626,17 +766,17 @@ impl SettingsView {
             gfx.text(&shown, 22.0, false, m, dy + 36.0, WHITE, Align::Left);
             gfx.field = Some((m - 18.0, dy - 14.0, w, 130.0));
         } else if let Some(it) = items.get(self.sel) {
-            for (k, l) in crate::wrap(gfx, it.desc, 19.0, w - 40.0).iter().enumerate().take(4) {
+            for (k, l) in crate::wrap(gfx, &it.desc, 19.0, w - 40.0).iter().enumerate().take(4) {
                 gfx.text(l, 19.0, false, m, dy + k as f32 * 27.0, with_alpha(WHITE, 200), Align::Left);
             }
         }
         // The Theme page's live preview; the main page's palette swatches.
-        if self.theme_page {
+        if self.page == Page::Theme {
             let px = m + w + 90.0;
             crate::deco::preview(gfx, px, 230.0, (lw - px - m).max(300.0), xbox);
         }
         let sx = m + w + 40.0;
-        if !self.theme_page && sx + 200.0 < lw {
+        if self.page == Page::Main && sx + 200.0 < lw {
             for (i, t) in PALETTES.iter().enumerate() {
                 let y = 210.0 + i as f32 * 44.0;
                 crate::rounded_rect(gfx, sx, y, 36.0, 30.0, 8.0, t.accent);
@@ -658,6 +798,102 @@ impl SettingsView {
             crate::hints(gfx, &[("A", "Open"), ("B", "Back")], xbox);
         }
     }
+}
+
+/// The Emulator cores page's rows.
+fn cores_items(lib: &Library) -> Vec<Item> {
+    let mut v: Vec<Item> = core_list(lib)
+        .into_iter()
+        .map(|(sys, p)| {
+            let opts = crate::retro::core_options(&p);
+            let changed = opts.iter().filter(|o| lib.core_options.contains_key(&o.key)).count();
+            let desc = if !p.is_file() {
+                format!("{} isn't there: library.toml [cores] names a file that's missing.", p.display())
+            } else if opts.is_empty() {
+                format!("{}. Offers no options (or declares them only while a game runs: start one, then look again).", p.display())
+            } else {
+                format!("{}. {} options, {changed} changed from the default.", p.display(), opts.len())
+            };
+            Item { label: format!("{sys}…").into(), value: Some(core_name(&p)), desc: desc.into() }
+        })
+        .collect();
+    v.push(Item { label: "Back".into(), value: None, desc: "Back to Settings.".into() });
+    v
+}
+
+/// One core's page: a dropdown per option it offers.
+fn core_items(c: usize, lib: &Library) -> Vec<Item> {
+    let Some((_, path)) = core_list(lib).get(c).cloned() else { return vec![Item { label: "Back".into(), value: None, desc: "".into() }] };
+    let mut v: Vec<Item> = crate::retro::core_options(&path)
+        .iter()
+        .map(|o| {
+            let default = o.choices.first().map(String::as_str).unwrap_or("");
+            let set = lib.core_options.get(&o.key);
+            let note = match set {
+                Some(s) if !o.choices.contains(s) => format!(" library.toml has {s:?}, which this core doesn't offer: the default is used."),
+                Some(_) => " Changed.".into(),
+                None => String::new(),
+            };
+            Item {
+                label: o.desc.clone().into(),
+                value: Some(core_value(o, lib).cloned().unwrap_or_default()),
+                desc: format!("{} · default {default}.{note}", o.key).into(),
+            }
+        })
+        .collect();
+    let any = !v.is_empty();
+    if let Some(ini) = daisy_ini(&path) {
+        v.insert(
+            0,
+            Item {
+                label: "PokéDaisy HUD".into(),
+                value: Some(if daisy_hud(&ini) { "Shown" } else { "Hidden" }.into()),
+                desc: "The party HUD PokéDaisy draws over the game, for every game on this core and its shiny-hunt copies. Kept in PokéDaisy's settings.ini, like its own HUD switch.".into(),
+            },
+        );
+    }
+    if !any {
+        v.push(Item {
+            label: "No options".into(),
+            value: None,
+            desc: "This core offers no options, or declares them only while a game runs: start a game on it, then look again.".into(),
+        });
+    } else {
+        v.push(Item { label: "Reset to defaults".into(), value: None, desc: "Removes this core's entries from library.toml [core_options].".into() });
+    }
+    v.push(Item { label: "Back".into(), value: None, desc: "Back to Emulator cores. Changes save as you go.".into() });
+    v
+}
+
+/// PokéDaisy's own settings file for this core (its HUD switch lives there), if it's
+/// a PokéDaisy core: saves/pokedaisy for Game Boy and GBA, saves/pokedaisy-ds for DS.
+fn daisy_ini(core: &std::path::Path) -> Option<PathBuf> {
+    let name = core_name(core);
+    let dir = match name.strip_prefix("pokedaisy")? {
+        s if s.contains("ds") => "pokedaisy-ds",
+        _ => "pokedaisy",
+    };
+    Some(crate::config::data_dir().join("saves").join(dir).join("settings.ini"))
+}
+
+/// Whether PokéDaisy's HUD is on (`hud=1`; on until set otherwise).
+fn daisy_hud(ini: &std::path::Path) -> bool {
+    std::fs::read_to_string(ini).ok().and_then(|t| t.lines().find_map(|l| l.strip_prefix("hud=").map(|v| v.trim() != "0"))).unwrap_or(true)
+}
+
+/// Sets `hud=` in PokéDaisy's settings.ini, keeping its other lines.
+fn set_daisy_hud(ini: &std::path::Path, on: bool) -> Result<(), String> {
+    let text = std::fs::read_to_string(ini).unwrap_or_default();
+    let line = format!("hud={}", on as u8);
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    match lines.iter_mut().find(|l| l.starts_with("hud=")) {
+        Some(l) => *l = line,
+        None => lines.push(line),
+    }
+    if let Some(d) = ini.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    write_atomic(ini, (lines.join("\n") + "\n").as_bytes()).map_err(|e| e.to_string())
 }
 
 /// The updates button's text: what pressing it does next.
@@ -694,6 +930,7 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "{Guide} + {RB} or [F2] save state · {Guide} + {LB} or [F4] load state · hold [Tab] fast-forward · {R3} or [H] route panel."),
     ("", "Pause → Shiny hunt: 2–9 copies side by side; keep the one that hits (GBA, DS)."),
     ("", "Rebind anything in Settings → Controls…"),
+    ("", "Settings → Emulator cores… changes a core's own options (layout, resolution, BIOS, PokéDaisy HUD…) from the next game."),
     ("Nuzlocke, battles and Discord", ""),
     ("", "Pause → Nuzlocke: tracks first encounters, catches, deaths and wipes in the side panel. Show the run lists team, graveyard and places."),
     ("", "In battle the panel shows the foe's types, weaknesses and how moves land both ways (Gen 3 FRLGE, Platinum, HGSS)."),

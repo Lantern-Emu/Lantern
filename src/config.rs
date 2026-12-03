@@ -305,6 +305,42 @@ pub fn edit_game(title: &str, set: &[(&str, Option<String>)]) -> Result<(), Stri
     Err(format!("{title} isn't in library.toml"))
 }
 
+/// Sets (or with `None` removes) one `[core_options]` entry in library.toml, keeping the
+/// rest of the file as it is. The table is added at the end if there's none.
+pub fn set_core_option(key: &str, value: Option<&str>) -> Result<(), String> {
+    let p = Library::path();
+    let text = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let bare = !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    let entry = value.map(|v| format!("{} = {}", if bare { key.to_string() } else { toml_str(key) }, toml_str(v)));
+    let key_of = |l: &str| -> Option<String> {
+        let k = l.split_once('=')?.0.trim();
+        Some(toml::from_str::<toml::Table>(&format!("{k} = 0")).ok()?.keys().next()?.clone())
+    };
+    match lines.iter().position(|l| l.trim() == "[core_options]") {
+        Some(h) => {
+            let end = lines[h + 1..].iter().position(|l| l.trim_start().starts_with('[')).map(|e| h + 1 + e).unwrap_or(lines.len());
+            match (lines[h + 1..end].iter().position(|l| key_of(l).as_deref() == Some(key)).map(|i| h + 1 + i), entry) {
+                (Some(i), Some(e)) => lines[i] = e,
+                (Some(i), None) => {
+                    lines.remove(i);
+                }
+                (None, Some(e)) => lines.insert(h + 1, e),
+                (None, None) => return Ok(()),
+            }
+        }
+        None => match entry {
+            Some(e) => {
+                lines.push(String::new());
+                lines.push("[core_options]".into());
+                lines.push(e);
+            }
+            None => return Ok(()),
+        },
+    }
+    write_atomic(&p, (lines.join("\n") + "\n").as_bytes()).map_err(|e| e.to_string())
+}
+
 /// Renames a library game. Everything Lantern keeps by title (play time, save profiles,
 /// per-game controls, fetched-art record) moves with it; saves and states follow the
 /// game's file, so they're untouched.
