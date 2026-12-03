@@ -24,22 +24,7 @@ pub struct Dex {
     gen3: HashMap<u16, u16>,
 }
 
-pub const NATURES: [&str; 25] = [
-    "Hardy", "Lonely", "Brave", "Adamant", "Naughty", "Bold", "Docile", "Relaxed", "Impish", "Lax",
-    "Timid", "Hasty", "Serious", "Jolly", "Naive", "Modest", "Mild", "Quiet", "Bashful", "Rash",
-    "Calm", "Gentle", "Sassy", "Careful", "Quirky",
-];
-
-/// What a nature does: (the stat it raises, the stat it lowers), as indexes into the
-/// usual HP Atk Def SpA SpD Spe order. None for the five neutral natures (Hardy,
-/// Docile, Serious, Bashful, Quirky) and for names it doesn't know.
-pub fn nature_effect(nature: &str) -> Option<(usize, usize)> {
-    let n = NATURES.iter().position(|x| x.eq_ignore_ascii_case(nature.trim()))?;
-    // Natures run up-stat by down-stat over Atk, Def, Spe, SpA, SpD.
-    const STAT: [usize; 5] = [1, 2, 5, 3, 4];
-    let (up, down) = (n / 5, n % 5);
-    (up != down).then(|| (STAT[up], STAT[down]))
-}
+pub use crate::official::{nature_effect, NATURES, STAT_NAMES};
 
 /// Ability names by id (Gen 3–7 numbering, 1–233), from data/abilities.tsv.
 fn ability_names() -> &'static [&'static str] {
@@ -74,9 +59,6 @@ impl Dex {
         ability_from_ident(s).unwrap_or_else(|| humanize(s))
     }
 }
-
-/// Stat names in the usual order, as the games print them.
-pub const STAT_NAMES: [&str; 6] = ["HP", "Attack", "Defense", "Sp. Atk", "Sp. Def", "Speed"];
 
 /// Lowercase letters and digits only: "MR_MIME", "mr-mime", "Mr. Mime" -> "mrmime".
 pub fn ident(s: &str) -> String {

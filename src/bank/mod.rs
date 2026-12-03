@@ -372,22 +372,31 @@ pub fn scan(lib: &Library) -> Vec<GameReport> {
 pub fn scan_with(lib: &Library, force: bool) -> (Vec<GameReport>, ScanInfo) {
     let _s = crate::diag::step("scanning saves");
     let mut info = ScanInfo::default();
+    // Held for the whole scan, so two scans never back up the same game at once.
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    // Finding saves (a PC game's folders) and reading them is done for every game at
+    // once: one by one it held up the screen for a quarter of a second.
+    let stamps = par_map(&lib.games, |g| stamp(lib, g));
+    let hits: Vec<Option<GameReport>> = lib
+        .games
+        .iter()
+        .zip(&stamps)
+        .map(|(g, st)| {
+            (!force && st.0.is_some()).then(|| cache.iter().find(|c| c.0 == g.title && c.1 == *st).map(|c| c.2.clone())).flatten()
+        })
+        .collect();
+    let misses: Vec<&Game> = lib.games.iter().zip(&hits).filter(|(_, h)| h.is_none()).map(|(g, _)| g).collect();
+    let mut fresh = par_map(&misses, |g| scan_game(lib, g)).into_iter();
     let mut games = Vec::new();
-    for g in &lib.games {
-        let st = stamp(lib, g);
-        let hit = (!force && st.0.is_some())
-            .then(|| cache.iter().find(|c| c.0 == g.title && c.1 == st).map(|c| c.2.clone()))
-            .flatten();
+    for ((g, st), hit) in lib.games.iter().zip(stamps).zip(hits) {
         match hit {
-            Some(r) => {
+            Some(mut r) => {
                 info.unchanged += 1;
-                let mut r = r;
                 r.backup = None; // nothing new was backed up this time
                 games.push(r);
             }
             None => {
-                let r = scan_game(lib, g);
+                let r = fresh.next().expect("one report per game read");
                 if st.0.is_some() {
                     info.reread.push(g.title.clone());
                 }
@@ -407,6 +416,39 @@ pub fn scan_with(lib: &Library, force: bool) -> (Vec<GameReport>, ScanInfo) {
         }
     }
     (reports, info)
+}
+
+/// `f` over every item on a few threads, results in the items' order.
+fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(items.len());
+    if threads <= 1 {
+        return items.iter().map(&f).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut out: Vec<(usize, R)> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(item) = items.get(i) else { break done };
+                        done.push((i, f(item)));
+                    }
+                })
+            })
+            .collect();
+        workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    });
+    out.sort_by_key(|(i, _)| *i);
+    out.into_iter().map(|(_, r)| r).collect()
+}
+
+/// Re-reads just these games' saves (after Lantern wrote to them) and reuses the rest,
+/// rather than reading every save again. Rename, move and copy only touch one or two.
+pub fn rescan_games(lib: &Library, titles: &[String]) -> Vec<GameReport> {
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).retain(|c| !titles.contains(&c.0));
+    scan_with(lib, false).0
 }
 
 /// Reads one game: with its own reader when Lantern has one, and otherwise (or when that

@@ -159,13 +159,13 @@ pub fn describe(g: &Game) -> Vec<String> {
             let big = std::fs::metadata(&p).map(|m| m.len() > 16 << 20).unwrap_or(false);
             if big { "reads the party (CFRU hack)" } else { "reads and writes its saves (Gen 3)" }
         }
-        "nds" => match head_code(&p).as_deref() {
-            Some(b"IPK") | Some(b"IPG") | Some(b"CPU") | Some(b"ADA") | Some(b"APA") => "reads and writes its saves (Gen 4)",
-            Some(b"IRB") | Some(b"IRA") | Some(b"IRE") | Some(b"IRD") => "reads and writes its saves (Gen 5)",
+        "nds" => match head_code(&p).and_then(|c| crate::official::game_by_code("nds", &c)).map(|g| g.gen) {
+            Some(4) => "reads and writes its saves (Gen 4)",
+            Some(5) => "reads and writes its saves (Gen 5)",
             _ => "can't read this game's saves yet",
         },
-        "3ds" => match crate::routes::version_for(g) {
-            Some("x" | "y" | "omega-ruby" | "alpha-sapphire") => "reads and writes its saves (Gen 6), event gifts too",
+        "3ds" => match crate::routes::version_for(g).and_then(crate::official::game).map(|g| g.gen) {
+            Some(6) => "reads and writes its saves (Gen 6), event gifts too",
             _ => "reads and writes its saves (Gen 7, re-signed like the game does)",
         },
         "wine" | "native" => "reads Essentials saves",
@@ -183,22 +183,7 @@ fn head_code(p: &Path) -> Option<Vec<u8>> {
 }
 
 fn pretty(version: &str) -> String {
-    match version {
-        "firered" => "FireRed".into(),
-        "leafgreen" => "LeafGreen".into(),
-        "heartgold" => "HeartGold".into(),
-        "soulsilver" => "SoulSilver".into(),
-        "omega-ruby" => "Omega Ruby".into(),
-        "alpha-sapphire" => "Alpha Sapphire".into(),
-        "ultra-sun" => "Ultra Sun".into(),
-        "ultra-moon" => "Ultra Moon".into(),
-        "black-2" => "Black 2".into(),
-        "white-2" => "White 2".into(),
-        v => {
-            let mut c = v.chars();
-            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-        }
-    }
+    crate::official::game(version).map_or_else(|| version.to_string(), |g| g.name.to_string())
 }
 
 /// Runs the per-game setup after Add Game (fixes DS dumps) and describes the result.

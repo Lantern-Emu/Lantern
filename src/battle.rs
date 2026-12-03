@@ -81,12 +81,10 @@ impl Reader {
             (_, Some("heartgold" | "soulsilver")) => Kind::Gen4 { battle_overlay: 12 },
             _ => Kind::None,
         };
-        let gen = match base {
-            Some("firered" | "leafgreen" | "emerald" | "ruby" | "sapphire") => 3,
-            Some("platinum" | "diamond" | "pearl" | "heartgold" | "soulsilver") => 4,
-            Some("black" | "white" | "black-2" | "white-2") => 5,
-            _ if game.system == "gba" => 3,
-            _ => 6,
+        let gen = match base.and_then(crate::official::game) {
+            Some(g) => g.gen,
+            None if game.system == "gba" => 3,
+            None => 6,
         };
         Reader { kind, gen, overlays: None, last_search: None, battlers: None }
     }

@@ -333,29 +333,11 @@ pub(crate) fn base_version(game: &Game) -> Option<&'static str> {
     match game.system.as_str() {
         "gba" => {
             let h = rom_head(&expand(&game.path));
-            Some(match h.get(0xAC..0xAF)? {
-                b"BPR" => "firered",
-                b"BPG" => "leafgreen",
-                b"BPE" => "emerald",
-                b"AXV" => "ruby",
-                b"AXP" => "sapphire",
-                _ => return None,
-            })
+            crate::official::game_by_code("gba", h.get(0xAC..0xAF)?).map(|g| g.id)
         }
         "nds" => {
             let h = rom_head(&expand(&game.path));
-            Some(match h.get(0x0C..0x0F)? {
-                b"CPU" => "platinum",
-                b"IPK" => "heartgold",
-                b"IPG" => "soulsilver",
-                b"ADA" => "diamond",
-                b"APA" => "pearl",
-                b"IRB" => "black",
-                b"IRA" => "white",
-                b"IRE" => "black-2",
-                b"IRD" => "white-2",
-                _ => return None,
-            })
+            crate::official::game_by_code("nds", h.get(0x0C..0x0F)?).map(|g| g.id)
         }
         "3ds" => {
             let t = game.title.to_lowercase();

@@ -43,12 +43,11 @@ fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
     Color::RGBA(r, g, b, a)
 }
 
-const GROWTH: [&str; 7] = ["", "Slow", "Medium Fast", "Fast", "Medium Slow", "Erratic", "Fluctuating"];
-const STAT_NAMES: [&str; 6] = ["HP", "Atk", "Def", "Sp. Atk", "Sp. Def", "Speed"];
+use crate::official::{GROWTH, STAT_SHORT as STAT_NAMES};
 const GENDERS: [&str; 5] = ["Any", "Male and female", "Male only", "Female only", "Genderless"];
 
 fn generation(n: u32) -> Option<u8> {
-    (1..=DEX_MAX as u32).contains(&n).then(|| [151, 251, 386, 493, 649, 721, 809, 905, 1025].iter().position(|&last| n <= last).map(|g| g as u8 + 1).unwrap_or(9))
+    crate::official::generation_of(u16::try_from(n).ok()?)
 }
 
 /// A game's colour for its tab: the colour its name stands for, else one picked from
@@ -57,16 +56,10 @@ pub fn game_color(title: &str) -> Color {
     let t = title.to_lowercase().replace("pokémon ", "").replace("pokemon ", "");
     let words: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let has = |w: &str| words.contains(&w);
-    let named = [
-        ("firered", (230, 80, 50)), ("red", (220, 60, 50)), ("leafgreen", (90, 190, 80)), ("green", (80, 180, 90)),
-        ("blue", (70, 120, 230)), ("yellow", (240, 210, 60)), ("gold", (215, 175, 60)), ("heartgold", (215, 175, 60)),
-        ("silver", (180, 185, 200)), ("soulsilver", (180, 185, 200)), ("crystal", (90, 200, 220)), ("ruby", (200, 40, 70)),
-        ("sapphire", (50, 90, 200)), ("emerald", (40, 170, 110)), ("diamond", (120, 170, 240)), ("pearl", (230, 150, 190)),
-        ("platinum", (150, 150, 165)), ("black", (90, 92, 105)), ("white", (220, 220, 225)), ("x", (40, 110, 200)),
-        ("y", (210, 50, 70)), ("sun", (245, 150, 50)), ("moon", (120, 90, 200)), ("sword", (60, 160, 230)), ("shield", (210, 50, 110)),
-    ];
+    // Single-word names only: "Omega Ruby" takes Ruby's colour through the word "ruby".
+    let named = crate::official::GAMES.iter().filter(|g| !g.name.contains(' ')).map(|g| (g.name.to_lowercase(), g.color));
     for (w, (r, g, b)) in named {
-        if has(w) {
+        if has(&w) {
             return rgba(r, g, b, 255);
         }
     }
@@ -1617,25 +1610,11 @@ fn saves_of(reports: &[GameReport]) -> Vec<Save> {
         .collect()
 }
 
-/// Sister games share a Found In tab: (first, second) of each pair. Third versions
-/// (Emerald, Platinum) and hacks or fan games get a tab of their own.
-const SISTERS: [[&str; 2]; 10] = [
-    ["Ruby", "Sapphire"],
-    ["FireRed", "LeafGreen"],
-    ["Diamond", "Pearl"],
-    ["HeartGold", "SoulSilver"],
-    ["Black", "White"],
-    ["Black 2", "White 2"],
-    ["X", "Y"],
-    ["Omega Ruby", "Alpha Sapphire"],
-    ["Sun", "Moon"],
-    ["Ultra Sun", "Ultra Moon"],
-];
-
 /// Found In's (game, places) gathered into tabs: sister games together, in the order
-/// they come.
+/// they come. Third versions (Emerald, Platinum) and hacks or fan games get a tab each.
 fn group_found(found: &[(String, Vec<String>)]) -> Vec<Vec<(String, Vec<String>)>> {
-    let pair = |g: &str| SISTERS.iter().position(|p| p.contains(&g));
+    // A pair is known by the id that sorts first, so both games give the same key.
+    let pair = |g: &str| crate::official::game_named(g).filter(|g| !g.sister.is_empty()).map(|g| g.id.min(g.sister));
     let mut out: Vec<Vec<(String, Vec<String>)>> = Vec::new();
     for (g, places) in found {
         if let Some(k) = pair(g) {
