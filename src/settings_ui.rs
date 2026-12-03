@@ -278,7 +278,7 @@ impl SettingsView {
             Item {
                 label: "Interface style".into(),
                 value: Some(crate::skin::name(&s.ui_style).to_string()),
-                desc: "How panels, highlights and headings are drawn: Lantern's rounded look, Pixel art, RGB split, Sci-fi HUD, Cyberpunk, Organic or iOS. Each brings its own palette.".into(),
+                desc: "How panels, highlights and headings are drawn: Lantern's rounded look, Pixel art, RGB split, Sci-fi HUD, Cyberpunk, Organic or Glass. Each brings its own palette.".into(),
             },
             Item {
                 label: "Preset".into(),
@@ -935,7 +935,7 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "Game menu → Save → Start a new save… · Saves → Nickname… names a save."),
     ("", "Saves → Import saves…: zip, folder or .sav .srm .dsv .dsz .sa1 .rxdata file."),
     ("", "Settings → Theme… for type themes (Grass, Fire, Dragon…) or your own mix."),
-    ("", "Settings → Theme… → Interface style: Lantern, Pixel art, RGB split, Sci-fi HUD, Cyberpunk, Organic or iOS (works with any type theme)."),
+    ("", "Settings → Theme… → Interface style: Lantern, Pixel art, RGB split, Sci-fi HUD, Cyberpunk, Organic or Glass (works with any type theme)."),
     ("", "Small or narrow windows scale the whole screen down rather than crowding it."),
     ("Playing", ""),
     ("", "{Guide} or [Esc] pause menu (Steam Deck: both sticks)."),

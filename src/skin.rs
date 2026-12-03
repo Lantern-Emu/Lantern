@@ -13,8 +13,8 @@
 //! | Cyber    | square, green hairline, a      | green glow, glitches    | horizon grid,         |
 //! |          | magenta tag                    |                         | scanlines             |
 //! | Organic  | very round, soft shadows       | plain                   | drifting blobs, waves |
-//! | iOS      | flat grouped cards, white      | plain                   | plain black           |
-//! |          | focus card on a soft shadow    |                         |                       |
+//! | Glass    | every fill fogged glass, soft  | plain                   | soft drifting colour  |
+//! |          | corners, light rims            |                         | for the glass to fog  |
 //!
 //! Everything goes through `Gfx::rounded`, `Gfx::text`, `deco::selection`,
 //! `deco::ambient` and `deco::overlay`, so every screen follows without changes.
@@ -33,7 +33,7 @@ pub enum Skin {
     Hud,
     Cyber,
     Organic,
-    Spatial,
+    Glass,
 }
 
 /// (setting value, name shown, style, the palette picking it brings).
@@ -44,7 +44,7 @@ pub const SKINS: [(&str, &str, Skin, &str); 7] = [
     ("hud", "Sci-fi HUD", Skin::Hud, "HUD"),
     ("cyber", "Cyberpunk", Skin::Cyber, "Neon"),
     ("organic", "Organic", Skin::Organic, "Grove"),
-    ("spatial", "iOS", Skin::Spatial, "Glass"),
+    ("glass", "Glass", Skin::Glass, "Glass"),
 ];
 
 static CUR: AtomicU8 = AtomicU8::new(0);
@@ -56,6 +56,8 @@ pub fn current() -> Skin {
     if SEEN.load(Ordering::Relaxed) != g {
         let s = crate::settings::get();
         let id = std::env::var("LANTERN_STYLE").unwrap_or(s.ui_style);
+        // "spatial": Glass's earlier name.
+        let id = if id == "spatial" { "glass".to_string() } else { id };
         let i = SKINS.iter().position(|k| k.0 == id).unwrap_or(0);
         CUR.store(i as u8, Ordering::Relaxed);
         SEEN.store(g, Ordering::Relaxed);
@@ -212,18 +214,23 @@ pub fn rounded(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, rad: f32, c: Color
             }
             gfx.rounded_plain(x, y, w, h, r, c, false);
         }
-        Skin::Spatial => {
-            // iOS: flat grouped cards with continuous-looking corners, no borders;
-            // the focused row a white card lifted on a soft shadow (as on Apple TV).
+        Skin::Glass => {
+            // Fogged glass: whatever's behind shows through, milky and soft. A faint
+            // light rim, then the fill thinned and washed toward white.
+            let r = if panel { rad.max(26.0) } else { rad.max(h.min(w) * 0.3) }.min(h.min(w) / 2.0);
+            if white {
+                // The selection: thick frosted white, still a little see-through.
+                gfx.rounded_plain(x, y + 4.0, w, h, r, rgba(0, 0, 0, 40), false);
+                gfx.rounded_plain(x, y, w, h, r, rgba(255, 255, 255, 228), false);
+                return;
+            }
+            let fog = |v: u8| (v as f32 + (255.0 - v as f32) * 0.16) as u8;
+            let a = c.a as f32 / 255.0;
+            gfx.rounded_plain(x - 1.0, y - 1.0, w + 2.0, h + 2.0, r + 1.0, rgba(255, 255, 255, (46.0 * a) as u8), false);
+            gfx.rounded_plain(x, y, w, h, r, rgba(fog(c.r), fog(c.g), fog(c.b), (c.a as f32 * if panel { 0.58 } else { 0.7 }) as u8), false);
             if panel {
-                gfx.rounded_plain(x, y, w, h, rad.clamp(14.0, 20.0), c, false);
-            } else if white {
-                let r = 12.0f32.min(h / 2.0);
-                gfx.rounded_plain(x - 2.0, y + 5.0, w + 4.0, h + 4.0, r + 2.0, rgba(0, 0, 0, 60), false);
-                gfx.rounded_plain(x - 1.0, y + 2.0, w + 2.0, h + 2.0, r + 1.0, rgba(0, 0, 0, 70), false);
-                gfx.rounded_plain(x, y, w, h, r, rgba(255, 255, 255, 255), false);
-            } else {
-                gfx.rounded_plain(x, y, w, h, rad, c, false);
+                // Frost: a faint white haze over the whole pane.
+                gfx.rounded_plain(x, y, w, h, r, rgba(255, 255, 255, 12), false);
             }
         }
     }
@@ -233,7 +240,7 @@ pub fn rounded(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, rad: f32, c: Color
 /// headings and other large light text get them.
 pub fn text_fx(px: f32, c: Color) -> Vec<(f32, f32, Color, bool)> {
     let skin = current();
-    if skin == Skin::Lantern || skin == Skin::Organic || skin == Skin::Spatial || px < 26.0 {
+    if skin == Skin::Lantern || skin == Skin::Organic || skin == Skin::Glass || px < 26.0 {
         return Vec::new();
     }
     let luma = c.r as f32 * 0.3 + c.g as f32 * 0.59 + c.b as f32 * 0.11;
@@ -277,7 +284,7 @@ pub fn text_fx(px: f32, c: Color) -> Vec<(f32, f32, Color, bool)> {
 /// theme's edge is drawn beyond it.
 pub fn selection_outset() -> f32 {
     match current() {
-        Skin::Lantern | Skin::Spatial => 0.0,
+        Skin::Lantern | Skin::Glass => 0.0,
         Skin::Pixel => 12.0,
         Skin::Chroma => 12.0,
         Skin::Hud => 12.0,
@@ -317,7 +324,7 @@ pub fn selection(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, radius: f32) {
         Skin::Organic => {
             gfx.rounded_plain(x - 6.0, y - 6.0, w + 12.0, h + 12.0, radius + 6.0, rgba(34, 139, 34, 90), false);
         }
-        Skin::Spatial => {}
+        Skin::Glass => {}
     }
 }
 
@@ -424,8 +431,16 @@ pub fn backdrop(gfx: &mut Gfx) {
                 }
             }
         }
-        // iOS: a plain black background; the cards carry the layout.
-        Skin::Spatial => {}
+        // Soft colour drifting behind, for the glass to fog.
+        Skin::Glass => {
+            let tints = [rgba(110, 140, 255, 46), rgba(200, 120, 255, 36), rgba(80, 210, 220, 32), rgba(255, 160, 120, 26)];
+            for (i, c) in tints.iter().enumerate() {
+                let i = i as f32;
+                let cx = sx + (0.15 + 0.25 * i) * sw + (t * 0.05 + i * 1.7).sin() * 160.0;
+                let cy = sy + (0.35 + 0.3 * (i % 2.0)) * sh + (t * 0.04 + i).cos() * 110.0;
+                gfx.glow(cx, cy, sw * 0.32, sh * 0.42, *c, false);
+            }
+        }
     }
 }
 
