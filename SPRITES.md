@@ -20,26 +20,37 @@ after that. Pokémon are matched by National Dex number and shininess (fakemon b
 
 `lantern --bank-sprites` reports what each game got.
 
-## PokéSprite icons
+## Box icons (PokéSprite and PKHeX)
 
-Import your own copy of [PokéSprite](https://github.com/msikma/pokesprite) and its icons
-are used for every Pokémon and form (normal, shiny, female, megas, regional forms), so
-all match and keep their relative sizes; held items and item gifts get item icons too.
-A fan game's own new Pokémon keep the game's sprite. Settings → **Poké Bank pictures**
-shows which set is in use.
+The same box icons PKHeX shows, downloaded on request, used for every Pokémon so all
+match and keep their relative sizes; held items and item gifts get item icons too. A fan
+game's own new Pokémon keep the game's sprite.
 
-1. On <https://github.com/msikma/pokesprite>, **Code → Download ZIP** (about 9 MB).
-2. In Lantern, **Settings → Import console files…** and pick the zip, or:
+| Icons | From |
+|---|---|
+| #1–905: every form, shiny, female; items | [PokéSprite](https://github.com/msikma/pokesprite) `pokemon-gen8`, `items` |
+| #906–1025, Paldean Tauros / Wooper, Bloodmoon Ursaluna, Legend Arceus | [PKHeX](https://github.com/kwsch/PKHeX)'s box icons (same 68×56 canvas) |
 
-   ```sh
-   lantern --import-pokesprite ~/Downloads/pokesprite-master.zip
-   ```
+**Getting them:** the Poké Bank asks the first time it opens (A downloads, B doesn't ask
+again); **Settings → Poké Bank pictures** downloads or repairs them any time, and shows
+progress; or `lantern --get-sprites`. About 3 MB, into `~/.local/share/lantern/pokesprite/`.
+A PokéSprite zip still imports through **Settings → Import console files…** or
+`lantern --import-pokesprite ZIP` (PKHeX's icons then come with the button).
 
-Only plainly named PNGs (a–z, 0–9, -) from `pokemon-gen8` (~1,330) and `items` (~1,070)
-are taken; each is decoded and re-saved under `~/.local/share/lantern/pokesprite/gen8/`
-and `…/items/`, so nothing in the zip decides where files go, and nothing else in it is
-read or run. Importing again replaces them; deleting the folder removes them. The zip is
-kept in `~/Games/Lantern/Imports/PokéSprite`.
+**Checked:** files come from each repository at a pinned commit, and each one is kept only
+if its SHA-256 matches `data/sprite_manifest.tsv` (zip imports too). A changed or swapped
+file upstream is never used; running the download again replaces any local file that no
+longer matches and removes files the list doesn't name. To move to newer upstream icons,
+run `tools/sprite_manifest.py` (new commits) and commit the list; Lantern then fetches
+only the files whose hash changed.
 
-PokéSprite's code is MIT-licensed, but its images are © Nintendo / Creatures Inc. /
-GAME FREAK Inc., so Lantern doesn't include them: each person imports their own copy.
+**Which icon:** forms and gender are picked the way PKHeX does (`data/sprite_forms.tsv`,
+made by `tools/sprite_forms.py`): the save's form number as that generation means it (Gen 6
+cosplay vs Gen 7 cap Pikachu, Gen 4 Arceus, Gen 7 totems), female icons where the species
+looks different (Hippowdon, Unfezant, Frillish, Pyroar…, Meowstic / Indeedee by form),
+the shiny icon if there is one, else the usual colours. Gen 3 saves give gender and
+Unown's letter from the personality value; a hack's regional form shows the regional icon
+when the species has only one.
+
+Both projects' images are © Nintendo / Creatures Inc. / GAME FREAK Inc., so Lantern
+doesn't include them: each person downloads their own copy.

@@ -184,6 +184,8 @@ pub struct BankView {
     confirm: Option<usize>,
     /// Message for the app to show.
     pub toast: Option<String>,
+    /// Asking (once) whether to download PokéSprite's and PKHeX's icons.
+    ask_icons: bool,
     reports: Vec<GameReport>,
     /// 0 = All Pokémon, then one entry per game.
     game: usize,
@@ -237,9 +239,11 @@ pub const DEX_MAX: u16 = 1025;
 impl BankView {
     pub fn new(reports: Vec<GameReport>, lib: Library) -> Self {
         let _s = crate::diag::step("opening the Bank");
-        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, query: String::new(), renaming: None, typing: false, sprite_tex: Default::default(), item_tex: Default::default(), dex: None, dex_scan: None, dex_scan_at: std::time::Instant::now(), list_bar: None, dragging: false, tile_cols: 1 };
+        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, ask_icons: false, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, query: String::new(), renaming: None, typing: false, sprite_tex: Default::default(), item_tex: Default::default(), dex: None, dex_scan: None, dex_scan_at: std::time::Instant::now(), list_bar: None, dragging: false, tile_cols: 1 };
         crate::sprites::warm(&v.lib, &v.reports);
-        let saved = crate::settings::get().bank_closed;
+        let s = crate::settings::get();
+        v.ask_icons = !s.icons_asked && !crate::spritefetch::some_installed() && crate::spritefetch::progress().is_none();
+        let saved = s.bank_closed;
         v.closed = (0..ORIGINS.len()).filter(|&o| saved.iter().any(|s| s == ORIGINS[o])).collect();
         v.sort_games();
         v
@@ -838,7 +842,26 @@ impl BankView {
     }
 
     /// Handles A. Returns true when it was used.
+    /// Answers the icon question: download now (A) or not (B). Asked once either way;
+    /// Settings → Poké Bank pictures downloads them later.
+    fn answer_icons(&mut self, yes: bool) {
+        self.ask_icons = false;
+        let mut s = crate::settings::get();
+        s.icons_asked = true;
+        crate::settings::save(&s);
+        self.toast = Some(if yes {
+            crate::spritefetch::start();
+            "Downloading Pokémon icons… they appear as they arrive".into()
+        } else {
+            "Settings → Poké Bank pictures downloads them any time".into()
+        });
+    }
+
     pub fn accept(&mut self) -> bool {
+        if self.ask_icons {
+            self.answer_icons(true);
+            return true;
+        }
         if let Some(i) = self.filter_sel {
             self.flip_filter(i);
             return true;
@@ -933,6 +956,12 @@ impl BankView {
     }
 
     pub fn nav(&mut self, up: bool, down: bool, left: bool, right: bool, back: bool) -> Action {
+        if self.ask_icons {
+            if back {
+                self.answer_icons(false);
+            }
+            return Action::None;
+        }
         if let Some(i) = self.filter_sel {
             let lines = self.filter_lines();
             match lines.get(i).copied() {
@@ -1397,6 +1426,11 @@ impl BankView {
         if self.menu.is_some() {
             self.draw_menu(gfx, lw, dt);
         }
+        if self.ask_icons {
+            self.draw_ask_icons(gfx, lw);
+            crate::hints(gfx, &[("A", "Download"), ("B", "Not now")], xbox);
+            return;
+        }
         if self.renaming.is_some() {
             crate::hints(gfx, &[("Enter", "Save name"), ("Esc", "Cancel")], xbox);
         } else if self.typing {
@@ -1514,6 +1548,31 @@ impl BankView {
         }
     }
 
+    /// The once-only question: download PokéSprite's and PKHeX's icons?
+    fn draw_ask_icons(&self, gfx: &mut Gfx, lw: f32) {
+        gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 170));
+        let w = 860.0f32.min(lw - 120.0);
+        let x = (lw - w) / 2.0;
+        let lines: Vec<String> = [
+            "Lantern can download box icons for every Pokémon, the ones PKHeX uses: PokéSprite's for #1–905 with their forms, shiny and female looks, and held items, and PKHeX's for #906–1025.",
+            "About 3 MB from GitHub, once. Every file is checked against Lantern's SHA-256 list before it's used. Lantern doesn't include these pictures; without them, sprites come from your games.",
+        ]
+        .iter()
+        .flat_map(|p| {
+            let mut v = crate::wrap(gfx, p, 20.0, w - 80.0);
+            v.push(String::new());
+            v
+        })
+        .collect();
+        let h = 130.0 + lines.len() as f32 * 30.0;
+        let y = (1080.0 - h) / 2.0;
+        crate::rounded_rect(gfx, x, y, w, h, 22.0, crate::settings::theme().panel);
+        gfx.text("Download Pokémon icons?", 30.0, true, x + 40.0, y + 34.0, WHITE, Align::Left);
+        for (i, l) in lines.iter().enumerate() {
+            gfx.text(l, 20.0, false, x + 40.0, y + 96.0 + i as f32 * 30.0, crate::settings::with_alpha(WHITE, 210), Align::Left);
+        }
+    }
+
     fn draw_menu(&mut self, gfx: &mut Gfx, lw: f32, dt: f32) {
         let Some(menu) = &self.menu else { return };
         let (items, sel, heading) = (menu.items.clone(), menu.sel, menu.heading.clone());
@@ -1606,7 +1665,7 @@ impl BankView {
     /// decoded it from its game (or borrowed its species' sprite from another game).
     fn draw_sprite(&mut self, gfx: &mut Gfx, x: f32, y: f32, size: f32, ri: usize, mi: usize) {
         let (title, mon) = (&self.reports[ri].title, &self.reports[ri].mons[mi]);
-        let want = crate::sprites::Want { national: mon.national, species: mon.species.clone(), shiny: mon.shiny, form: mon.form };
+        let want = crate::sprites::Want { national: mon.national, species: mon.species.clone(), shiny: mon.shiny, form: mon.form, female: mon.female, gen: crate::sprites::gen_of(&mon.format) };
         let Some(path) = crate::sprites::find(&self.lib, title, &want) else { return };
         let tex = self.sprite_tex.entry((path.clone(), size as u32)).or_insert_with(|| sprite_texture(gfx, &path, size, false));
         if let Some((t, w, h)) = tex {

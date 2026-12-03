@@ -161,8 +161,8 @@ impl SettingsView {
             },
             Item {
                 label: "Poké Bank pictures",
-                value: Some(if crate::sprites::pokesprite_first() { "PokéSprite gen 8".into() } else { "From your games".into() }),
-                desc: "With PokéSprite imported (Import console files…), its icons are used for every Pokémon. Otherwise sprites come from your games. Fan games' own Pokémon keep theirs.",
+                value: Some(crate::spritefetch::status_line()),
+                desc: "A downloads PokéSprite's and PKHeX's box icons (about 3 MB, every Pokémon to #1025, forms, shiny, female, items), each checked by SHA-256. Without them, sprites come from your games.",
             },
             Item {
                 label: "Save backups kept",
@@ -198,7 +198,7 @@ impl SettingsView {
             Item {
                 label: "Import console files…",
                 value: None,
-                desc: "3DS keys, seeddb, DS / GBA BIOS, or a PokéSprite zip: pick a zip, 7z, folder or file. Checked, copied to System Files; replaced files kept as .old.",
+                desc: "3DS keys, seeddb, DS / GBA BIOS, or a PokéSprite zip (its icons checked by SHA-256): pick a zip, 7z, folder or file. Copied to System Files; replaced files kept as .old.",
             },
             Item {
                 label: "Lantern folder",
@@ -523,8 +523,13 @@ impl SettingsView {
             Some("Import console files…") => Act::Import,
             Some("Lantern folder") if crate::lanternfolder::can_move() => Act::MoveFolder,
             Some("Lantern folder") => Act::None,
-            // Information only.
-            Some("Poké Bank pictures") => Act::None,
+            Some("Poké Bank pictures") => {
+                if crate::spritefetch::progress().is_none() {
+                    crate::spritefetch::start();
+                    self.toast = Some("Downloading Pokémon icons…".into());
+                }
+                Act::None
+            }
             _ => Act::Close,
         }
     }

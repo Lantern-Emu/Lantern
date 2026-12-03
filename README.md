@@ -132,13 +132,9 @@ emulator. Key values are never shown. Don't share these files.
 ### Poké Bank sprites
 
 Sprites are read from your own GBA, DS and Essentials games. For one matching set of
-icons (every species and form, plus items), import your own copy of
-[PokéSprite](https://github.com/msikma/pokesprite)'s ZIP with **Settings → Import
-console files…**, or:
-
-```sh
-lantern --import-pokesprite ~/Downloads/pokesprite-master.zip
-```
+box icons like PKHeX's (every species to #1025, forms, shiny and female looks, items), the
+Poké Bank offers to download them the first time it opens (about 3 MB), or **Settings →
+Poké Bank pictures**, or `lantern --get-sprites`. Every file is checked by SHA-256.
 
 Lantern includes no Pokémon images; see **[SPRITES.md](SPRITES.md)**.
 
@@ -195,7 +191,8 @@ lantern --tidy                   keep every library file in ~/Games/Lantern
 lantern --move-to-lantern-folder move an older install into ~/Games/Lantern
 lantern --keep-folders           keep an older install as it is (don't ask)
 lantern --bank-sprites           get Poké Bank sprites ready and report coverage
-lantern --import-pokesprite ZIP  import your PokéSprite icons
+lantern --get-sprites            download (or repair) the Poké Bank's box icons
+lantern --import-pokesprite ZIP  import your PokéSprite icons from its zip
 lantern --check-update / --update  check for / install an update
 lantern --version
 ```
@@ -252,7 +249,7 @@ Lantern stands on a lot of community work:
 - **[PokeDaisy](https://github.com/keewhi/pokedaisy-brick)** (GPL-3.0): memory locations for live tracking and Unbound's species table.
 - **[libretro](https://www.libretro.com)** cores: mGBA, melonDS, Azahar and others.
 - **[libretro-thumbnails](https://github.com/libretro-thumbnails)**, **[SteamGridDB](https://www.steamgriddb.com)**, **[TheGamesDB](https://thegamesdb.net)** and the **[Bulbagarden Archives](https://archives.bulbagarden.net)**: artwork.
-- **[PokéSprite](https://github.com/msikma/pokesprite)** (code MIT; images © Nintendo / Creatures / GAME FREAK): optional box icons you can import from your own download. Not included with Lantern.
+- **[PokéSprite](https://github.com/msikma/pokesprite)** (code MIT; images © Nintendo / Creatures / GAME FREAK): optional box icons, downloaded on request (with PKHeX's for #906–1025). Not included with Lantern.
 - **Noto Sans** and **DejaVu Sans** fonts ([licenses](assets/fonts)).
 
 Pokémon and all related names are trademarks of Nintendo, Game Freak and The Pokémon

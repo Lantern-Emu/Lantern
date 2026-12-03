@@ -136,6 +136,7 @@ pub fn read_pk5(raw: &[u8], party: bool, location: String, place: Place) -> Opti
         format: "pk5".into(),
         raw: Some(raw.to_vec()),
         form: u[0x40] >> 3,
+        female: u[0x40] & 2 != 0,
     })
 }
 

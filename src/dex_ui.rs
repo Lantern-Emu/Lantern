@@ -365,7 +365,7 @@ impl DexView {
                 .map(|g| {
                     g.species
                         .iter()
-                        .flat_map(|(&k, s)| [false, true].map(|shiny| (t.clone(), crate::sprites::Want { national: (k < FAKEMON).then_some(k as u16), species: s.name.clone(), shiny, form: 0 })))
+                        .flat_map(|(&k, s)| [false, true].map(|shiny| (t.clone(), crate::sprites::Want { national: (k < FAKEMON).then_some(k as u16), species: s.name.clone(), shiny, form: 0, female: false, gen: 0 })))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -823,7 +823,7 @@ impl DexView {
             Some(t) => t.clone(),
             None => self.owned.get(&k).and_then(|o| o.first()).map(|e| self.saves[e.0].title.clone()).unwrap_or_default(),
         };
-        let want = crate::sprites::Want { national: (k < FAKEMON).then_some(k as u16), species: self.name(k), shiny, form: 0 };
+        let want = crate::sprites::Want { national: (k < FAKEMON).then_some(k as u16), species: self.name(k), shiny, form: 0, female: false, gen: 0 };
         let Some(path) = crate::sprites::find(&self.lib, &title, &want) else { return false };
         let tex = self.tex.entry((path.clone(), grey, size as u32)).or_insert_with(|| sprite_texture(gfx, &path, size, grey));
         let Some((t, w, h)) = tex else { return false };
