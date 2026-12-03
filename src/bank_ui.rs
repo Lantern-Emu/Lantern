@@ -1551,9 +1551,9 @@ impl BankView {
         let x = (lw - w) / 2.0;
         let rest = crate::spritefetch::some_installed();
         let first = if rest {
-            "Some Pokémon icons are missing: a PokéSprite zip has none of PKHeX's (#906–1025 and the PKHeX icon style), and a newer Lantern may list more. Only the missing ones are fetched."
+            "Some Pokémon icons are missing: a PokéSprite zip has none of PKHeX's (#906–1025), and a newer Lantern may list more. Only the missing ones are fetched."
         } else {
-            "Lantern can download box icons for every Pokémon: PokéSprite's for #1–905 with their forms, shiny and female looks, and held items, and PKHeX's for every Pokémon to #1025 (Settings → Pokémon icon style picks whose)."
+            "Lantern can download box icons for every Pokémon: PokéSprite's for #1–905 with their forms, shiny and female looks, and held items, and PKHeX's for #906–1025."
         };
         let lines: Vec<String> = [
             first,
