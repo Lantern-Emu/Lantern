@@ -70,6 +70,14 @@ pub struct Settings {
     /// Discord status while playing (discord.rs): "off", "game", "place" or "full".
     #[serde(default = "d_off")]
     pub discord_presence: String,
+    /// Interface style (skin.rs): "lantern", "pixel", "chroma", "hud", "cyber",
+    /// "organic" or "spatial". Shapes, borders and text effects over the palette.
+    #[serde(default = "d_ui_style")]
+    pub ui_style: String,
+}
+
+fn d_ui_style() -> String {
+    "lantern".into()
 }
 
 fn d_off() -> String {
@@ -104,7 +112,7 @@ fn d_ff() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), icons_asked: false, icons_rest_asked: String::new(), dex_include: Vec::new(), dex_exclude: Vec::new(), backups_kept: d_backups(), chip_style: d_chips(), style: d_style(), menu_pictures: true, fx_select: String::new(), fx_title: String::new(), fx_chip: String::new(), fx_back: String::new(), fx_amount: String::new(), fx_motion: String::new(), discord_presence: d_off() }
+        Settings { theme: d_theme(), ff_speed: d_ff(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), icons_asked: false, icons_rest_asked: String::new(), dex_include: Vec::new(), dex_exclude: Vec::new(), backups_kept: d_backups(), chip_style: d_chips(), style: d_style(), menu_pictures: true, fx_select: String::new(), fx_title: String::new(), fx_chip: String::new(), fx_back: String::new(), fx_amount: String::new(), fx_motion: String::new(), discord_presence: d_off(), ui_style: d_ui_style() }
     }
 }
 
@@ -132,6 +140,14 @@ pub fn save(s: &Settings) {
         *g = Some(s.clone());
     }
     LIGHT_DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+    GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Bumped on every save: caches of settings-derived values compare against it.
+static GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+pub fn generation() -> u32 {
+    GEN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 pub const FF_SPEEDS: [u32; 5] = [2, 3, 4, 8, 0];
@@ -159,7 +175,7 @@ pub struct Theme {
 
 const NO_INK: Color = Color::RGB(255, 255, 255);
 
-pub const PALETTES: [Theme; 12] = [
+pub const PALETTES: [Theme; 18] = [
     Theme { name: "Midnight", bg: Color::RGB(9, 11, 16), shade: Color::RGB(6, 8, 12), accent: Color::RGB(70, 120, 255), panel: Color::RGB(28, 31, 41), light: false, ink: NO_INK },
     Theme { name: "Ember", bg: Color::RGB(16, 9, 9), shade: Color::RGB(12, 6, 6), accent: Color::RGB(235, 90, 60), panel: Color::RGB(40, 26, 26), light: false, ink: NO_INK },
     Theme { name: "Ocean", bg: Color::RGB(6, 13, 18), shade: Color::RGB(4, 9, 13), accent: Color::RGB(40, 180, 210), panel: Color::RGB(20, 34, 42), light: false, ink: NO_INK },
@@ -176,11 +192,36 @@ pub const PALETTES: [Theme; 12] = [
     // Deep indigo and violet (the Dragon theme's).
     Theme { name: "Dragon", bg: Color::RGB(11, 10, 26), shade: Color::RGB(7, 7, 18), accent: Color::RGB(118, 96, 240), panel: Color::RGB(32, 28, 62), light: false, ink: NO_INK },
     Theme { name: "Graphite", bg: Color::RGB(14, 14, 15), shade: Color::RGB(9, 9, 10), accent: Color::RGB(200, 200, 205), panel: Color::RGB(34, 34, 37), light: false, ink: NO_INK },
+    // The interface styles' own palettes (skin.rs).
+    // Pixel art: deep night blue, royal-blue windows, red and yellow.
+    Theme { name: "Arcade", bg: Color::RGB(15, 15, 35), shade: Color::RGB(9, 9, 24), accent: Color::RGB(255, 64, 64), panel: Color::RGB(24, 32, 168), light: false, ink: NO_INK },
+    // RGB split: near-black and plain white, red and cyan fringes.
+    Theme { name: "Chroma", bg: Color::RGB(10, 10, 10), shade: Color::RGB(4, 4, 4), accent: Color::RGB(0, 255, 255), panel: Color::RGB(22, 22, 24), light: false, ink: NO_INK },
+    // Sci-fi HUD: navy and cyan.
+    Theme { name: "HUD", bg: Color::RGB(10, 15, 28), shade: Color::RGB(6, 10, 20), accent: Color::RGB(0, 255, 255), panel: Color::RGB(12, 30, 42), light: false, ink: NO_INK },
+    // Cyberpunk: black, acid green, magenta.
+    Theme { name: "Neon", bg: Color::RGB(13, 13, 13), shade: Color::RGB(6, 6, 6), accent: Color::RGB(255, 0, 255), panel: Color::RGB(18, 30, 18), light: false, ink: NO_INK },
+    // Organic: beige paper, forest-green ink, olive and bark.
+    Theme { name: "Grove", bg: Color::RGB(245, 245, 220), shade: Color::RGB(236, 234, 205), accent: Color::RGB(34, 139, 34), panel: Color::RGB(226, 232, 196), light: true, ink: Color::RGB(20, 83, 45) },
+    // Spatial: a deep blue-violet room behind frosted glass.
+    Theme { name: "Glass", bg: Color::RGB(16, 20, 38), shade: Color::RGB(10, 13, 26), accent: Color::RGB(120, 170, 255), panel: Color::RGB(70, 80, 112), light: false, ink: NO_INK },
 ];
 
 pub fn theme() -> Theme {
-    let name = get().theme;
-    PALETTES.iter().copied().find(|t| t.name == name).unwrap_or(PALETTES[0])
+    use std::cell::Cell;
+    // Cached: every panel and line of text asks.
+    thread_local!(static CACHE: Cell<(u32, Option<Theme>)> = const { Cell::new((0, None)) });
+    let g = generation();
+    if let (cg, Some(t)) = CACHE.with(|c| c.get()) {
+        if cg == g {
+            return t;
+        }
+    }
+    // Test hook: LANTERN_STYLE=pixel also brings that style's palette.
+    let name = std::env::var("LANTERN_STYLE").ok().and_then(|v| crate::skin::SKINS.iter().find(|k| k.0 == v && !k.3.is_empty()).map(|k| k.3.to_string())).unwrap_or_else(|| get().theme);
+    let t = PALETTES.iter().copied().find(|t| t.name == name).unwrap_or(PALETTES[0]);
+    CACHE.with(|c| c.set((g, Some(t))));
+    t
 }
 
 /// The palette when it's a light one (None on a dark one). Cached, since every bit

@@ -15,7 +15,7 @@ Last updated: 2026-12-03
 | Raw DS dumps unscrambled with your `bios7.bin` | ✅ | Platinum, Black 2; originals kept as `.secure-area.bak` |
 | 3DS games decrypted with your `aes_keys.txt` (and `seeddb.bin` for Sun) | ✅ | X (+ update 1.5), Sun (+ update 1.2) |
 | Pause menu: save / load state, reset, set as artwork | ✅ | |
-| Pause menu tidy-up | 🟠 | Speed dropdown, one Route guide row, DS Screens (Side by side / Stacked / Swap). Not yet seen with a game running; "Controls for this game" still to do |
+| Pause menu tidy-up | 🟠 | Header and menu in one panel, save name under the title, rows spaced to fit; description beside it. Screenshotted in Platinum (Lantern and HUD styles). Speed dropdown, one Route guide row, DS Screens (Side by side / Stacked / Swap); "Controls for this game" still to do |
 | Fast-forward (2×, 3×, 4×, 8×, Max; hold Tab) | ✅ | |
 | Shiny hunt: 2, 4, 6 or 9 copies at once (Pause → Shiny hunt) | 🟡 | Each copy runs its own core on its own thread, getting your buttons 7 frames after the one before so resets land on different RNG. Copies start from a snapshot with the core's settings (PokéDaisy HUD off stays off), never write your save, play no sound; "Keep game N" carries one into the real game. DS shows top screens (toggle). Not for 3DS. Tested: 9 HeartGold copies, keeping game 3; no real hunt yet |
 | Save profiles (several saves per game, ★ favorite) | ✅ | |
@@ -56,8 +56,9 @@ Last updated: 2026-12-03
 | 3DS games | 🟠 | Lists work; pick the place in the pause menu |
 | Hacks from their own files: Blaze Black, Heartfelt Gold | ✅ | Hack-specific names included |
 | Unbound | 🟠 | All 165 areas read; place names need you in the game world (untested) |
-| Route guide from the library | ✅ | Official games, Black- and FireRed-based hacks; HGSS hacks need the in-game guide |
+| Route guide from the library | ✅ | Official games, Black- and FireRed-based hacks; HGSS hacks need the in-game guide. Places panel with counts; detail panel with icons, levels, rate bars, notes; two columns when wide. Screenshotted in every style and at 900×700 |
 | Hide / show (H, R3, Settings) | ✅ | Place, area and method names in Title Case |
+| Same encounter list everywhere | ✅ | Library guide, panel beside the game and Pause → Route guide share it: icons, levels, rate bars, method counts; full guide uses two columns when the list needs them. Screenshotted in Platinum |
 
 ## Nuzlocke, battle panel, Discord ([docs/NUZLOCKE.md](docs/NUZLOCKE.md), [docs/DISCORD.md](docs/DISCORD.md))
 
@@ -142,6 +143,8 @@ Last updated: 2026-12-03
 | Art: offline scan, picker (Cover / Background / Logo), SteamGridDB, TheGamesDB, Bulbagarden, libretro-thumbnails | ✅ | Exact-title matching so hacks never win. SteamGridDB online search 🟡 not confirmed end to end |
 | Poké Ball default covers | ✅ | ~220 title words pick a ball (Blue → Great, Black → Luxury…); else by title hash |
 | Themes (Settings → Theme…) | ✅ | Presets Grass, Fire, Water, Electric, Ice, Ghost, Steel, Fairy, Dragon (with a perching, flying Garchomp), or Custom: selection, title, chips, palette, pictures, background, amount, motion. Drawn in code; also over the pause menu. Retro palette |
+| Interface styles (Settings → Theme… → Interface style) | 🟡 | Lantern, Pixel art, RGB split, Sci-fi HUD, Cyberpunk, Organic, Spatial glass, each with its palette (Arcade, Chroma, HUD, Neon, Grove, Glass); panels, selection, headings, background, scanlines. Layer under type themes. Screenshotted on library, route guide, Bank; not yet on every screen |
+| Scales to window size | 🟡 | Layout ≥1500 logical px wide: narrower windows scale down and centre vertically, backgrounds full-bleed. Checked at 900×700 (`LANTERN_VIEW`); in-game panel untested |
 | Settings with dropdowns; Import console files… | ✅ | Finds keys / BIOS / firmware by name, checks contents, copies to Lantern and ~/Games/Lantern/System Files; replaced files kept as `.old-<date>`; keys never shown |
 | Settings → Emulator cores… (per-core options) | ✅ | Options read from each core without running it (or from its last game, in `core-options/`); dropdowns write `[core_options]`, default removes the line; Reset to defaults. PokéDaisy cores add a HUD Shown / Hidden row (their `settings.ini` `hud=`), tested writing it. Screenshotted on mGBA-based, melonDS-based and Azahar cores; a change saved and restored |
 | Settings → Guide | ✅ | Controls per screen (library, playing, Bank, Pokédex), drawn like the hints; Nuzlocke, Discord, shiny hunt; where files live |

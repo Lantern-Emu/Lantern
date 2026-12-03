@@ -1,5 +1,7 @@
 //! Drawing helpers: text, images, gradients, rounded shapes. Layout is done in a
-//! 1080-pixel-tall logical space and scaled to the window by `s`.
+//! 1080-pixel-tall logical space, at least `MIN_LW` wide, scaled to the window by `s`.
+//! A window narrower than that keeps the whole layout: it's scaled down to fit the
+//! width and centred in the height (`oy`), so nothing overlaps or runs off the side.
 
 use image::{imageops, RgbaImage};
 use sdl2::pixels::{Color, PixelFormatEnum};
@@ -43,7 +45,19 @@ pub struct Gfx {
     circle: Tex,
     /// Window pixels per logical pixel.
     pub s: f32,
+    /// Window pixels from the top of the window to logical y = 0 (a narrow window
+    /// centres the 1080-tall layout).
+    pub oy: f32,
+    /// The area Lantern draws in, window pixels (the whole window, or a test size).
+    view: (u32, u32),
+    /// The interface style the cached text was drawn for (pixel text differs).
+    text_skin: crate::skin::Skin,
+    /// A soft round glow (white, alpha falling off to the edge).
+    glow: Tex,
 }
+
+/// The narrowest logical width layouts get: narrower windows scale everything down.
+pub const MIN_LW: f32 = 1500.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Align {
@@ -170,7 +184,13 @@ impl Gfx {
             image::Rgba([255, 255, 255, (a * 255.0) as u8])
         });
         let circle = texture_from_rgba(&tc, &circle_img).ok_or("texture")?;
-        let mut g = Gfx { hits: Vec::new(), field: None, canvas, tc, regular, bold, fallback, cjk: None, text: HashMap::new(), ink: HashMap::new(), grad_v, grad_h, circle, s: 1.0 };
+        let glow_img = RgbaImage::from_fn(n, n, |x, y| {
+            let c = n as f32 / 2.0;
+            let d = (((x as f32 + 0.5 - c).powi(2) + (y as f32 + 0.5 - c).powi(2)).sqrt() / c).min(1.0);
+            image::Rgba([255, 255, 255, ((1.0 - d).powi(2) * 255.0) as u8])
+        });
+        let glow = texture_from_rgba(&tc, &glow_img).ok_or("texture")?;
+        let mut g = Gfx { hits: Vec::new(), field: None, canvas, tc, regular, bold, fallback, cjk: None, text: HashMap::new(), ink: HashMap::new(), grad_v, grad_h, circle, s: 1.0, oy: 0.0, view: (1920, 1080), text_skin: crate::skin::current(), glow };
         g.update_scale();
         Ok(g)
     }
@@ -180,22 +200,90 @@ impl Gfx {
         self.s
     }
 
+    /// Works out the scale for the window's size: 1080 logical pixels tall, unless the
+    /// window is too narrow for `MIN_LW`, when the width decides and the layout is
+    /// centred top to bottom. Test hook: LANTERN_VIEW=800x600 lays out for that size
+    /// in the window's top-left corner (a tiling window manager may ignore LANTERN_WINDOW).
     pub fn update_scale(&mut self) {
-        let (_, h) = self.canvas.output_size().unwrap_or((1920, 1080));
-        self.s = h as f32 / 1080.0;
+        let (ow, oh) = self.canvas.output_size().unwrap_or((1920, 1080));
+        let test = std::env::var("LANTERN_VIEW").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))));
+        let (w, h) = test.map(|(w, h)| (w.min(ow), h.min(oh))).unwrap_or((ow, oh));
+        self.view = (w.max(1), h.max(1));
+        self.s = (h as f32 / 1080.0).min(w as f32 / MIN_LW).max(0.05);
+        self.oy = ((h as f32 - 1080.0 * self.s) / 2.0).max(0.0).floor();
     }
 
-    /// Logical width of the window (height is always 1080).
+    /// Logical width of the window (the layout is always 1080 tall).
     pub fn lw(&self) -> f32 {
-        let (w, _) = self.canvas.output_size().unwrap_or((1920, 1080));
-        w as f32 / self.s
+        self.view.0 as f32 / self.s
+    }
+
+    /// The whole drawing area in logical pixels (x, y, w, h): taller than 0..1080 when
+    /// the window is narrow, so backgrounds and dimming can cover all of it.
+    pub fn screen(&self) -> (f32, f32, f32, f32) {
+        (0.0, -self.oy / self.s, self.lw(), self.view.1 as f32 / self.s)
+    }
+
+    /// The drawing area in window pixels.
+    pub fn view_px(&self) -> (u32, u32) {
+        self.view
+    }
+
+    /// A window-pixel point in logical pixels.
+    pub fn to_logical(&self, px: i32, py: i32) -> (f32, f32) {
+        (px as f32 / self.s, (py as f32 - self.oy) / self.s)
+    }
+
+    /// Covers the whole drawing area (dims a screen under a dialog).
+    pub fn fill_screen(&mut self, c: Color) {
+        let (x, y, w, h) = self.screen();
+        self.fill(x, y, w, h, c);
+    }
+
+    /// The frame as an image (screenshots).
+    pub fn screenshot(&mut self) -> Option<RgbaImage> {
+        let (w, h) = self.view;
+        let px = self.canvas.read_pixels(Rect::new(0, 0, w, h), PixelFormatEnum::ABGR8888).ok()?;
+        RgbaImage::from_raw(w, h, px)
+    }
+
+    /// A soft round glow centred at (cx, cy), `r` logical pixels in radius. Not turned
+    /// round on light palettes; `add` adds light instead of painting.
+    pub fn glow(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, c: Color, add: bool) {
+        let r = self.rf(cx - rx, cy - ry, rx * 2.0, ry * 2.0);
+        self.glow.set_blend_mode(if add { BlendMode::Add } else { BlendMode::Blend });
+        self.glow.set_color_mod(c.r, c.g, c.b);
+        self.glow.set_alpha_mod(c.a);
+        let _ = self.canvas.copy_f(&self.glow, None, r);
+    }
+
+    /// A rectangle from x0 to x1 and y0 to y1 with each edge snapped on its own, so
+    /// spans side by side meet without gaps or overlaps. Exactly this colour.
+    pub fn fill_span(&mut self, x0: f32, x1: f32, y0: f32, y1: f32, c: Color) {
+        let s = self.s;
+        let (a, b) = ((x0 * s).round() as i32, (x1 * s).round() as i32);
+        let (t, u) = ((y0 * s + self.oy).round() as i32, (y1 * s + self.oy).round() as i32);
+        if b <= a || u <= t {
+            return;
+        }
+        self.canvas.set_blend_mode(BlendMode::Blend);
+        self.canvas.set_draw_color(c);
+        let _ = self.canvas.fill_rect(Rect::new(a, t, (b - a) as u32, (u - t) as u32));
+    }
+
+    /// A plain rectangle in exactly this colour (not turned round on light palettes).
+    pub fn fill_raw(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color) {
+        let r = self.r(x, y, w, h);
+        self.canvas.set_blend_mode(BlendMode::Blend);
+        self.canvas.set_draw_color(c);
+        let _ = self.canvas.fill_rect(r);
     }
 
     pub fn r(&self, x: f32, y: f32, w: f32, h: f32) -> Rect {
         let s = self.s;
         Rect::new(
             (x * s).round() as i32,
-            (y * s).round() as i32,
+            (y * s + self.oy).round() as i32,
             ((w * s).round() as u32).max(1),
             ((h * s).round() as u32).max(1),
         )
@@ -205,7 +293,7 @@ impl Gfx {
     /// smoothly (drawn with the float copies, so they glide between pixels).
     pub fn rf(&self, x: f32, y: f32, w: f32, h: f32) -> sdl2::rect::FRect {
         let s = self.s;
-        sdl2::rect::FRect::new(x * s, y * s, (w * s).max(0.5), (h * s).max(0.5))
+        sdl2::rect::FRect::new(x * s, y * s + self.oy, (w * s).max(0.5), (h * s).max(0.5))
     }
 
     /// Registers a clickable logical rect.
@@ -258,11 +346,19 @@ impl Gfx {
     /// corner quarter-circles, a centre column and two side strips), all snapped to
     /// the same whole-pixel edges, so a translucent colour is blended exactly once
     /// everywhere and no seams show.
+    /// The interface style (skin.rs) may square it off, frame it or recolour it.
     pub fn rounded(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32, c: Color) {
-        let c = crate::settings::adapt(c);
+        crate::skin::rounded(self, x, y, w, h, rad, c);
+    }
+
+    /// A rounded rectangle exactly as asked (no interface style); `adapt` turns greys
+    /// round on light palettes.
+    pub fn rounded_plain(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32, c: Color, adapt: bool) {
+        let c = if adapt { crate::settings::adapt(c) } else { c };
         let s = self.s;
-        let (x0, y0) = ((x * s).round() as i32, (y * s).round() as i32);
-        let (x1, y1) = (((x + w) * s).round() as i32, ((y + h) * s).round() as i32);
+        let oy = self.oy;
+        let (x0, y0) = ((x * s).round() as i32, (y * s + oy).round() as i32);
+        let (x1, y1) = (((x + w) * s).round() as i32, ((y + h) * s + oy).round() as i32);
         let (pw, ph) = (x1 - x0, y1 - y0);
         if pw <= 0 || ph <= 0 {
             return;
@@ -298,6 +394,15 @@ impl Gfx {
         }
         let size = (px * self.s).round().max(4.0) as u32;
         let key = (s.to_string(), size, bold);
+        let skin = crate::skin::current();
+        if skin != self.text_skin {
+            self.text.clear();
+            self.ink.clear();
+            self.text_skin = skin;
+        }
+        // Pixel style: drawn small and blown up in square blocks.
+        let pixel = skin == crate::skin::Skin::Pixel;
+        let block = if pixel { (size / 12).max(1) } else { 1 };
         if !self.text.contains_key(&key) {
             if self.text.len() > 600 {
                 // The ink boxes go with their textures: a label whose texture stayed
@@ -337,14 +442,14 @@ impl Gfx {
                     cjk.filter(|&i| !missing(fonts[i], ch)).unwrap_or(0)
                 };
                 if fi != run_font && !run.is_empty() {
-                    layout.append(&fonts, &fontdue::layout::TextStyle::new(&run, size as f32, run_font));
+                    layout.append(&fonts, &fontdue::layout::TextStyle::new(&run, size as f32 / block as f32, run_font));
                     run.clear();
                 }
                 run_font = fi;
                 run.push(ch);
             }
             if !run.is_empty() {
-                layout.append(&fonts, &fontdue::layout::TextStyle::new(&run, size as f32, run_font));
+                layout.append(&fonts, &fontdue::layout::TextStyle::new(&run, size as f32 / block as f32, run_font));
             }
             let glyphs = layout.glyphs();
             let w = glyphs
@@ -378,15 +483,26 @@ impl Gfx {
                     }
                 }
             }
+            if pixel {
+                for p in img.pixels_mut() {
+                    p.0[3] = if p.0[3] >= 72 { 255 } else { 0 };
+                }
+            }
+            if block > 1 {
+                img = imageops::resize(&img, w * block, h * block, imageops::FilterType::Nearest);
+                if ink.0 != u32::MAX {
+                    ink = (ink.0 * block, ink.1 * block, ink.2 * block, ink.3 * block);
+                }
+            }
             let t = texture_from_rgba(&self.tc, &img)?;
             // Centre on the part above the baseline, so descenders (p, g) don't lift a word.
             let base = layout.lines().and_then(|l| l.first().map(|l| l.baseline_y.ceil() as u32));
-            if let Some(b) = base {
+            if let Some(b) = base.map(|b| b * block) {
                 if ink.3 > b && ink.1 < b {
                     ink.3 = b;
                 }
             }
-            self.ink.insert(key.clone(), if ink.0 == u32::MAX { (0, 0, w, h) } else { ink });
+            self.ink.insert(key.clone(), if ink.0 == u32::MAX { (0, 0, w * block, h * block) } else { ink });
             self.text.insert(key.clone(), t);
         }
         self.text.get(&key)
@@ -421,7 +537,8 @@ impl Gfx {
         self.text(s, px, bold, x, y, c, Align::Left);
     }
 
-    /// Draws text with its top edge at y. Returns the drawn width.
+    /// Draws text with its top edge at y. Returns the drawn width. The interface style
+    /// may add a shadow, glow or colour split to large light text.
     pub fn text(&mut self, s: &str, px: f32, bold: bool, x: f32, y: f32, c: Color, align: Align) -> f32 {
         let c = crate::settings::adapt(c);
         let sc = self.s;
@@ -433,15 +550,27 @@ impl Gfx {
             Align::Center => x - w / 2.0,
             Align::Right => x - w,
         };
-        let r = Rect::new((x * sc).round() as i32, (y * sc).round() as i32, q.width, q.height);
+        for (dx, dy, col, add) in crate::skin::text_fx(px, c) {
+            self.text_at(s, px, bold, x + dx, y + dy, col, add);
+        }
+        self.text_at(s, px, bold, x, y, c, false);
+        w
+    }
+
+    /// One copy of a rendered text, top-left at (x, y), in exactly colour `c`.
+    fn text_at(&mut self, s: &str, px: f32, bold: bool, x: f32, y: f32, c: Color, add: bool) {
+        let sc = self.s;
+        let Some(t) = self.text_tex(s, px, bold) else { return };
+        let q = t.query();
+        let r = Rect::new((x * sc).round() as i32, (y * sc + self.oy).round() as i32, q.width, q.height);
         // text_tex returned a shared borrow; re-fetch mutably for colour mods.
         let size = (px * sc).round().max(4.0) as u32;
         if let Some(t) = self.text.get_mut(&(s.to_string(), size, bold)) {
+            t.set_blend_mode(if add { BlendMode::Add } else { BlendMode::Blend });
             t.set_color_mod(c.r, c.g, c.b);
             t.set_alpha_mod(c.a);
             let _ = self.canvas.copy(t, None, r);
         }
-        w
     }
 
     /// Draws `tex` to cover the logical rect (cropping, keeping aspect).

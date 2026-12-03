@@ -2056,6 +2056,7 @@ fn edge(gfx: &mut Gfx, e: Edge, path: &[P], closed: bool, g: f32, bounds: (f32, 
 
 /// Decorates a selected rect (a game card, a Pokémon tile, a list row): drawn after it.
 pub fn selection(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, radius: f32) {
+    crate::skin::selection(gfx, x, y, w, h, radius);
     let e = look().select;
     if e == Edge::None {
         return;
@@ -2229,6 +2230,7 @@ fn meteor(gfx: &mut Gfx, t: f32, k: u32, lw: f32) {
 /// Drawn in front of a screen's content, just before its button hints: Garchomp's
 /// flight, for the Dragon background.
 pub fn overlay(gfx: &mut Gfx) {
+    crate::skin::overlay(gfx);
     // Chips drawn since the last overlay are this frame's perches.
     let chips = CHIPS_NOW.with(|c| std::mem::take(&mut *c.borrow_mut()));
     if !chips.is_empty() {
@@ -2242,6 +2244,7 @@ pub fn overlay(gfx: &mut Gfx) {
 
 /// Particles drifting across the background (behind the screen's content).
 pub fn ambient(gfx: &mut Gfx) {
+    crate::skin::backdrop(gfx);
     let l = look();
     if l.back == Back::None {
         return;

@@ -1174,10 +1174,10 @@ impl AddView {
         let th = crate::settings::theme();
         let Some((bg, card)) = &mut self.glass else { return };
         if let Some(t) = bg {
-            gfx.image_cover(t, 0.0, 0.0, lw, 1080.0, 255);
+            { let (sx, sy, sw, sh) = gfx.screen(); gfx.image_cover(t, sx, sy, sw, sh, 255); }
             // Fog: a milky tint, then the theme's shade so text stays readable.
-            gfx.fill(0.0, 0.0, lw, 1080.0, rgba(255, 255, 255, 34));
-            gfx.fill(0.0, 0.0, lw, 1080.0, with_alpha(th.shade, 150));
+            gfx.fill_screen(rgba(255, 255, 255, 34));
+            gfx.fill_screen(with_alpha(th.shade, 150));
         }
         if let Some(t) = card {
             let (w, h) = (300.0, 450.0);
