@@ -492,6 +492,18 @@ fn gen4_strings(d: &[u8]) -> Option<Vec<String>> {
     Some(out)
 }
 
+/// A Gen 5 ROM's species names in its own order (the text file whose entry 1 is
+/// Bulbasaur), for matching its sprites to species. Empty if none is found.
+pub fn gen5_species_names(nds: &mut crate::romguide::Nds) -> Vec<String> {
+    let Some(files) = nds.file("a/0/0/2").and_then(|d| crate::romguide::narc(&d)) else { return Vec::new() };
+    files
+        .iter()
+        .filter_map(|f| gen5_strings(f))
+        .filter(|s| s.get(1).is_some_and(|x| x.eq_ignore_ascii_case("bulbasaur")) && s.get(2).is_some_and(|x| x.eq_ignore_ascii_case("ivysaur")))
+        .max_by_key(|s| s.len())
+        .unwrap_or_default()
+}
+
 fn gen5_strings(d: &[u8]) -> Option<Vec<String>> {
     let (sections, n) = (u16le(d, 0)?, u16le(d, 2)? as usize);
     if sections == 0 || n == 0 || n > 5000 {

@@ -79,6 +79,22 @@ fn forget_national_numbering(title: &str) {
     }
 }
 
+/// Forgets, once per `mark`, which sprites a game turned out not to have, so a reader
+/// that now finds more (Gen 5 hacks' added species) looks again.
+fn retry_missing(title: &str, mark: &str) {
+    let mark = game_dir(title).join(mark);
+    if mark.exists() {
+        return;
+    }
+    for e in std::fs::read_dir(game_dir(title)).into_iter().flatten().flatten() {
+        if e.path().extension().is_some_and(|x| x == "none") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    let _ = std::fs::create_dir_all(game_dir(title));
+    let _ = std::fs::write(mark, b"");
+}
+
 /// Marks a sprite the game turned out not to have, so it isn't looked for again.
 fn missing(title: &str, w: &Want) -> PathBuf {
     game_dir(title).join(format!("{}.none", w.key()))
@@ -118,7 +134,10 @@ fn source(g: &Game) -> Option<Source> {
 }
 
 /// A DS ROM's game code (header 0x0C), remembered per file (and its size and time) so
-/// the ROM isn't opened again on every sprite lookup.
+/// the ROM isn't opened again on every sprite lookup. A hack with a code of its own
+/// (Boundless Black 2's IMW) gets its base game's when its files are laid out like a
+/// Gen 5 game's: Black 2's (IRE) when its species names include Black 2's Pokéstar
+/// props, else Black's (IRB).
 fn nds_code(path: &Path) -> Option<[u8; 3]> {
     type Codes = HashMap<PathBuf, (Option<std::time::SystemTime>, u64, Option<[u8; 3]>)>;
     static CODES: Mutex<Option<Codes>> = Mutex::new(None);
@@ -135,28 +154,38 @@ fn nds_code(path: &Path) -> Option<[u8; 3]> {
         let mut f = std::fs::File::open(path).ok()?;
         f.seek(SeekFrom::Start(0x0C)).ok()?;
         f.read_exact(&mut code).ok()?;
-        Some(code)
+        const KNOWN: [&[u8; 3]; 9] = [b"ADA", b"APA", b"CPU", b"IPK", b"IPG", b"IRB", b"IRA", b"IRE", b"IRD"];
+        if KNOWN.contains(&&code) {
+            return Some(code);
+        }
+        let mut nds = crate::romguide::Nds::open(path)?;
+        let gen5 = nds.file("a/0/0/4").and_then(|d| crate::romguide::narc(&d)).is_some_and(|m| m.len() >= 14285);
+        let names = if gen5 { crate::dexdata::gen5_species_names(&mut nds) } else { Vec::new() };
+        if names.is_empty() {
+            return Some(code);
+        }
+        Some(if names.iter().any(|n| n == "Brycen-Man") { *b"IRE" } else { *b"IRB" })
     };
     let code = read();
     CODES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(path.to_path_buf(), (mtime, len, code));
     code
 }
 
-/// Highest National Dex number a source's game could have a sprite for.
-fn reach(s: &Source) -> u16 {
+/// Highest National Dex number a source's game could have a sprite for. Gen 5 hacks add
+/// species past #649 (Boundless Black 2 to #1025).
+fn reach(s: &Source, official: bool) -> u16 {
     match s {
         Source::Gba(_) => 386,
         Source::Gen4(_) => 493,
-        Source::Gen5(_) => 649,
-        Source::Essentials(_) => 1025,
+        Source::Gen5(_) if official => 649,
+        Source::Gen5(_) | Source::Essentials(_) => 1025,
     }
 }
 
-/// The sprite to show for a Pokémon from `title`. Once PokéSprite is imported, its gen 8
-/// icon, always (they share one canvas, so every species keeps its size relative to the
-/// others); a game's own sprite only for species PokéSprite has no icon of (fan games'
-/// own species). Without PokéSprite: the game's sprite, else another game's copy of the
-/// species (official games first). None until the scan has made one.
+/// The sprite to show for a Pokémon from `title`, best first: PokéSprite's gen 8 icon
+/// (one canvas, so every species keeps its size relative to the others); the game's own
+/// sprite; another game's copy (official games first); PKHeX's icon only when none of
+/// those has the species. None until the scan has made one.
 pub fn find(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
     remembered(lib, title, w, false)
 }
@@ -196,6 +225,7 @@ pub fn forget() {
     *FOUND.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+/// In order: PokéSprite's icon, the game's own sprite, another game's copy, PKHeX's icon.
 fn find_now(lib: &Library, title: &str, w: &Want, official_only: bool) -> Option<PathBuf> {
     if let Some(p) = icon(w) {
         return Some(p);
@@ -206,7 +236,7 @@ fn find_now(lib: &Library, title: &str, w: &Want, official_only: bool) -> Option
         return Some(own);
     }
     w.national?;
-    fallbacks(lib, title, official_only).into_iter().map(|t| cached(&t, &base)).find(|p| p.exists())
+    fallbacks(lib, title, official_only).into_iter().map(|t| cached(&t, &base)).find(|p| p.exists()).or_else(|| pkhex_icon(w))
 }
 
 // ---- Downloaded icons (PokéSprite and PKHeX; see spritefetch.rs) ------------
@@ -275,11 +305,70 @@ fn form_file(national: u16, form: u8, gen: u8) -> Option<&'static str> {
     t.get(&(national, gen, form)).or_else(|| t.get(&(national, 0, form))).copied()
 }
 
-/// The downloaded icon for a Pokémon, chosen the way PKHeX does: its form's PokéSprite
-/// icon (female one where the species looks different), then PKHeX's icon for species
-/// and forms PokéSprite lacks (#906 on); a shiny one if there is one, else the usual
-/// colours; else the species' usual form. Species without a number are tried by name.
+/// PokéSprite's icon for a Pokémon, chosen the way PKHeX does: its form's icon (female
+/// one where the species looks different), else PKHeX's icon of that form when
+/// PokéSprite lacks it (games only give usual forms, so it's the only right picture);
+/// a shiny one if there is one, else the usual colours; else the species' usual form.
+/// Species without a number are tried by name. PKHeX's icon of a usual form isn't
+/// tried here: it comes last, after the games' own sprites (`pkhex_icon`). A PKHeX
+/// icon comes back fitted to PokéSprite's footprint (see `fitted`).
 pub fn icon(w: &Want) -> Option<PathBuf> {
+    let p = icon_from(w)?;
+    if !p.starts_with(pkhex_dir()) {
+        return Some(p);
+    }
+    // PokéSprite's usual-form icon of the species, when it has one, to match in size.
+    let like = w.national.and_then(|_| icon_from(&Want { form: 0, female: false, ..w.clone() })).filter(|q| !q.starts_with(pkhex_dir()));
+    Some(fitted(&p, like.as_deref()).unwrap_or(p))
+}
+
+/// PKHeX's artwork fills its 68×56 canvas whatever the species (Caterpie as tall as
+/// Steelix), where PokéSprite's icons share one scale. So each PKHeX icon is redrawn to
+/// the footprint of PokéSprite's icon of the same Pokémon (`like`): as large as fits in
+/// it, centred on it, on the same ground line. Without one (#906 on) it's scaled by the
+/// two sets' usual ratio. Drawn on a canvas twice the size to keep the artwork's detail
+/// (sprite_texture scales by canvas height), once, into the sprite cache.
+fn fitted(pk: &Path, like: Option<&Path>) -> Option<PathBuf> {
+    const TYPICAL: f32 = 0.6; // median PokéSprite ÷ PKHeX content height, #1–905
+    const M: u32 = 2;
+    let stem = pk.file_stem()?.to_string_lossy();
+    let name = match like.and_then(|l| l.file_stem()) {
+        Some(l) => format!("{stem}~{}.png", l.to_string_lossy()),
+        None => format!("{stem}.png"),
+    };
+    let out = data_dir().join("sprites").join("~pkhex-fit-v1").join(name);
+    if out.exists() {
+        return Some(out);
+    }
+    let art = image::open(pk).ok()?.to_rgba8();
+    let bbox = |img: &RgbaImage| -> Option<(u32, u32, u32, u32)> {
+        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+        for (x, y, p) in img.enumerate_pixels() {
+            if p[3] > 0 {
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+            }
+        }
+        (x1 > x0).then_some((x0, y0, x1, y1))
+    };
+    let a = bbox(&art)?;
+    let (aw, ah) = ((a.2 - a.0) as f32, (a.3 - a.1) as f32);
+    let (scale, cx, ground) = match like.and_then(|l| image::open(l).ok()).and_then(|i| bbox(&i.to_rgba8())) {
+        Some(p) => (((p.2 - p.0) as f32 / aw).min((p.3 - p.1) as f32 / ah), (p.0 + p.2) as f32 / 2.0, p.3 as f32),
+        None => (TYPICAL, 34.0, a.3 as f32),
+    };
+    let crop = image::imageops::crop_imm(&art, a.0, a.1, a.2 - a.0, a.3 - a.1).to_image();
+    let (nw, nh) = (((aw * scale * M as f32).round() as u32).max(1), ((ah * scale * M as f32).round() as u32).max(1));
+    let small = image::imageops::resize(&crop, nw, nh, image::imageops::FilterType::Lanczos3);
+    let mut canvas = RgbaImage::new(68 * M, 56 * M);
+    let x = (cx * M as f32 - nw as f32 / 2.0).round() as i64;
+    let y = (ground * M as f32).round() as i64 - nh as i64;
+    image::imageops::overlay(&mut canvas, &small, x, y);
+    std::fs::create_dir_all(out.parent()?).ok()?;
+    canvas.save(&out).ok()?;
+    Some(out)
+}
+
+fn icon_from(w: &Want) -> Option<PathBuf> {
     // A hack's regional form Lantern knows only as "Zorua (regional form)": the species'
     // regional icon when it has just one (Hisuian Zorua), else its usual one.
     if w.national.is_none() {
@@ -298,7 +387,6 @@ pub fn icon(w: &Want) -> Option<PathBuf> {
         None => w.species.trim().to_lowercase().replace(['.', '\'', '’', ':'], "").replace(' ', "-").replace('♀', "-f").replace('♂', "-m"),
     };
     let file = w.national.and_then(|n| form_file(n, w.form, w.gen));
-    let pkhex_first = crate::settings::get().icon_style == "pkhex";
     let mut tries: Vec<PathBuf> = Vec::new();
     for shiny in if w.shiny { vec![true, false] } else { vec![false] } {
         let kind = if shiny { "shiny" } else { "regular" };
@@ -308,19 +396,6 @@ pub fn icon(w: &Want) -> Option<PathBuf> {
             let f = if form > 0 { format!("-{form}") } else { String::new() };
             pkhex_dir().join(kind).join(format!("a_{n}{f}{}{}.png", if fem { "f" } else { "" }, if shiny { "s" } else { "" }))
         };
-        // PKHeX's style: its icon first. Its form numbers are the newest games'; a form
-        // an older save numbers differently (Gen 6 Pikachu) keeps PokéSprite's mapping.
-        if pkhex_first && w.national.is_some() {
-            let n = w.national.unwrap_or(0);
-            if w.form > 0 && (w.gen == 0 || !form_table().contains_key(&(n, w.gen, w.form))) {
-                tries.push(pk(w.form, w.female));
-                tries.push(pk(w.form, false));
-            }
-            if w.form == 0 {
-                tries.push(pk(0, w.female));
-                tries.push(pk(0, false));
-            }
-        }
         match file {
             Some(f) => {
                 if let Some(rest) = f.strip_prefix("female/") {
@@ -344,12 +419,22 @@ pub fn icon(w: &Want) -> Option<PathBuf> {
             }
             tries.push(dir.join(format!("{slug}.png")));
         }
-        if w.national.is_some() {
-            tries.push(pk(0, w.female));
-            tries.push(pk(0, false));
-        }
     }
     tries.into_iter().find(|p| p.exists())
+}
+
+/// PKHeX's icon of a species' usual form (the shiny one if it has one), fitted to
+/// PokéSprite's scale: the last resort, after PokéSprite and every game's own sprite.
+pub fn pkhex_icon(w: &Want) -> Option<PathBuf> {
+    let n = w.national?;
+    let shinies = if w.shiny { vec![true, false] } else { vec![false] };
+    let p = shinies.into_iter().flat_map(|shiny| {
+        let kind = if shiny { "shiny" } else { "regular" };
+        let s = if shiny { "s" } else { "" };
+        let fem = w.female.then(|| pkhex_dir().join(kind).join(format!("a_{n}f{s}.png")));
+        fem.into_iter().chain(std::iter::once(pkhex_dir().join(kind).join(format!("a_{n}{s}.png"))))
+    }).find(|p| p.exists())?;
+    Some(fitted(&p, None).unwrap_or(p))
 }
 
 /// PokéSprite's gen 8 icon for a species' usual form (the library's decorations).
@@ -380,14 +465,6 @@ fn variants_now(national: u16) -> Vec<(String, PathBuf, Option<PathBuf>)> {
     }
     let dir = gen8_dir().join("regular");
     let shiny_dir = gen8_dir().join("shiny");
-    // PKHeX's style: each form's PKHeX icon where it has one (by the form's number).
-    let pkhex_first = crate::settings::get().icon_style == "pkhex";
-    let form_of = |f: &str| form_table().iter().find(|((n, g, _), file)| *n == national && *g == 0 && **file == f).map(|((_, _, k), _)| *k);
-    let pk = |f: &str, shiny: bool| {
-        let k = form_of(f).filter(|_| pkhex_first)?;
-        let p = pkhex_dir().join(if shiny { "shiny" } else { "regular" }).join(format!("a_{national}-{k}{}.png", if shiny { "s" } else { "" }));
-        p.exists().then_some(p)
-    };
     let mut v: Vec<(usize, String, PathBuf, Option<PathBuf>)> = variant_files()
         .iter()
         .filter_map(|f| {
@@ -407,8 +484,8 @@ fn variants_now(national: u16) -> Vec<(String, PathBuf, Option<PathBuf>)> {
             }
             let rest: Vec<String> = parts[1..].iter().map(|p| if p.len() == 1 { p.to_uppercase() } else { p[..1].to_uppercase() + &p[1..] }).collect();
             let label = std::iter::once(first.to_string()).chain(rest).collect::<Vec<_>>().join(" ");
-            let shiny = pk(f, true).or_else(|| Some(shiny_dir.join(format!("{f}.png"))).filter(|p| p.exists()));
-            Some((rank, label, pk(f, false).unwrap_or_else(|| dir.join(format!("{f}.png"))), shiny))
+            let shiny = shiny_dir.join(format!("{f}.png"));
+            Some((rank, label, dir.join(format!("{f}.png")), shiny.exists().then_some(shiny)))
         })
         .collect();
     v.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
@@ -588,7 +665,9 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 pub fn warm_dex(lib: &Library) {
     let lib = lib.clone();
     std::thread::spawn(move || {
-        while RUNNING.load(Ordering::SeqCst) {
+        // Which games agree with the official facts (and so may lend sprites) is known
+        // once their Pokédexes are read.
+        while RUNNING.load(Ordering::SeqCst) || crate::dexdata::reading() {
             std::thread::sleep(std::time::Duration::from_millis(300));
         }
         // Usual colours first, then shiny ones.
@@ -659,7 +738,7 @@ fn warm_from(lib: &Library, wants: Vec<(String, Want)>, official_only: bool) -> 
         // Borrowed copies: the best other game that can have this species.
         if let Some(n) = w.national {
             if let Some(t) = fallbacks(lib, &title, official_only).into_iter().find(|t| {
-                lib.games.iter().find(|g| &g.title == t).and_then(source).is_some_and(|s| reach(&s) >= n)
+                lib.games.iter().find(|g| &g.title == t).is_some_and(|g| source(g).is_some_and(|s| reach(&s, crate::game_kind(g) == "official") >= n))
             }) {
                 jobs.entry(t).or_default().insert(w);
             }
@@ -668,8 +747,10 @@ fn warm_from(lib: &Library, wants: Vec<(String, Want)>, official_only: bool) -> 
     let games: Vec<Game> = lib.games.clone();
     Some(std::thread::spawn(move || {
         for (title, wants) in jobs {
-            if let Some(Source::Essentials(_)) = games.iter().find(|g| g.title == title).and_then(source) {
-                forget_national_numbering(&title);
+            match games.iter().find(|g| g.title == title).and_then(source) {
+                Some(Source::Essentials(_)) => forget_national_numbering(&title),
+                Some(Source::Gen5(_)) => retry_missing(&title, "gen5-added-species"),
+                _ => {}
             }
             let todo: Vec<Want> = wants.into_iter().filter(|w| !cached(&title, w).exists() && !missing(&title, w).exists()).collect();
             if todo.is_empty() {
@@ -970,17 +1051,55 @@ fn gen4_image(ncgr: &[u8], nclr: &[u8]) -> Option<RgbaImage> {
 /// Black / White / Black 2 / White 2 keep 20 files per species in a/0/0/4: 0 is the
 /// still front picture (1 the female one, when it differs), 18 / 19 the normal / shiny
 /// palettes. The rest are the pieces of the battle animation, not needed here.
+/// Black / White (2) and their hacks: 20 files per species in a/0/0/4 (front picture
+/// first, palettes 18 and 19), in the game's own species order. Hacks that add species
+/// (Boundless Black 2) put theirs after the base game's archive, one entry for each
+/// species past the base game's species table, in that order; which species each is
+/// comes from the ROM's name table.
 fn gen5_sprites(path: &Path, wants: &[Want]) -> Option<Vec<(Want, Option<RgbaImage>)>> {
+    // (files in the base game's archive, entries in its species table)
+    let base_game = match nds_code(path).as_ref().map(|c| &c[..]) {
+        Some(b"IRB" | b"IRA") => Some((14285, 669)),
+        Some(b"IRE" | b"IRD") => Some((15065, 710)),
+        _ => None,
+    };
     let mut nds = crate::romguide::Nds::open(path)?;
     let archive = nds.file("a/0/0/4").and_then(|d| crate::romguide::narc(&d)).filter(|m| m.len() >= 20 * 650)?;
+    // The game's species index of each National Dex number (first one wins), and of
+    // its own species by name.
+    let dex = crate::bank::dex::dex();
+    let (mut by_national, mut by_name) = (HashMap::new(), HashMap::new());
+    for (i, n) in crate::dexdata::gen5_species_names(&mut nds).iter().enumerate().skip(1) {
+        if !n.chars().any(char::is_alphabetic) {
+            continue;
+        }
+        match dex.official(n) {
+            Some(k) => {
+                by_national.entry(k).or_insert(i);
+            }
+            None => {
+                by_name.entry(ident(n)).or_insert(i);
+            }
+        }
+    }
+    let entry = |i: usize| -> Option<usize> {
+        match base_game {
+            _ if i < 650 => Some(i * 20),
+            Some((files, species)) if i >= species && archive.len() > files => Some(files + 20 * (i - species)),
+            _ => None,
+        }
+    };
     Some(
         wants
             .iter()
             .map(|w| {
-                let img = w.national.filter(|&n| (1..=649).contains(&n)).and_then(|n| {
-                    let base = n as usize * 20;
-                    let pic = [0, 1].iter().find_map(|k| uncompress(&archive[base + k]))?;
-                    let pal = uncompress(&archive[base + if w.shiny { 19 } else { 18 }])?;
+                let i = match w.national {
+                    Some(n) => by_national.get(&n).copied().or_else(|| (1..=649).contains(&n).then_some(n as usize)),
+                    None => by_name.get(&ident(&w.species)).copied(),
+                };
+                let img = i.and_then(entry).and_then(|base| {
+                    let pic = [0, 1].iter().find_map(|k| archive.get(base + k).and_then(|d| uncompress(d)))?;
+                    let pal = uncompress(archive.get(base + if w.shiny { 19 } else { 18 })?)?;
                     gen5_image(&pic, &pal)
                 });
                 (w.clone(), img)

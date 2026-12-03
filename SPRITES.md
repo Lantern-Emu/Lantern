@@ -14,7 +14,7 @@ after that. Pokémon are matched by National Dex number and shininess (fakemon b
 |---|---|
 | FireRed and GBA hacks built on it (Unbound…) | the ROM's sprite tables |
 | Diamond / Pearl / Platinum / HeartGold / SoulSilver and hacks | the ROM's sprite archive |
-| Black / White / Black 2 / White 2 and hacks | the ROM's sprite archive |
+| Black / White / Black 2 / White 2 and hacks | the ROM's sprite archive, hacks' added species too (Boundless Black 2: #650–1025), even under a game code of their own |
 | Pokémon Essentials fan games | the game's `Graphics` folder, numbered as its `PBS/pokemon.txt` numbers them (animated strips show their first frame) |
 | 3DS games, other GBA hacks | none: borrowed from another of your games (official first) |
 
@@ -31,17 +31,18 @@ game's own new Pokémon keep the game's sprite.
 | Icons | From |
 |---|---|
 | #1–905: every form, shiny, female; items | [PokéSprite](https://github.com/msikma/pokesprite) `pokemon-gen8`, `items` |
-| #1–1025: every form, shiny, female | [PKHeX](https://github.com/kwsch/PKHeX)'s box icons (same 68×56 canvas) |
+| #906–1025, Paldean Tauros / Wooper, Bloodmoon Ursaluna, Legend Arceus | [PKHeX](https://github.com/kwsch/PKHeX)'s box icons (same 68×56 canvas) |
 
-**Which set:** **Settings → Pokémon icon style**, switched at once. PokéSprite (default):
-PokéSprite's, with PKHeX's for what it lacks (#906–1025, Paldean Tauros / Wooper, Bloodmoon
-Ursaluna, Legend Arceus). PKHeX: PKHeX's for every Pokémon and form, PokéSprite's where
-PKHeX has none or an older save numbers the form differently (Gen 6 Pikachu). Items are
-always PokéSprite's.
+**Which picture:** PokéSprite's icon first, then the game's own sprite, then another of
+your games' copy, and PKHeX's icon only when none of those has the Pokémon. A form
+PokéSprite lacks takes PKHeX's icon of that form before falling back to the usual form
+(games only give usual forms). PKHeX's artwork fills its canvas whatever the species, so each of its icons is redrawn
+(once, cached in `sprites/~pkhex-fit-v1`) to PokéSprite's scale: a form to the footprint of
+the species' usual PokéSprite icon, #906 on by the two sets' usual size ratio.
 
 **Getting them:** the Poké Bank asks the first time it opens (A downloads, B doesn't ask
 again); **Settings → Poké Bank pictures** downloads or repairs them any time, and shows
-progress; or `lantern --get-sprites`. About 8 MB, into `~/.local/share/lantern/pokesprite/`.
+progress; or `lantern --get-sprites`. About 3 MB, into `~/.local/share/lantern/pokesprite/`.
 A PokéSprite zip still imports through **Settings → Import console files…** or
 `lantern --import-pokesprite ZIP`; the Poké Bank then offers to fetch the missing PKHeX
 icons (once per icon list; a newer Lantern listing more icons asks again).
