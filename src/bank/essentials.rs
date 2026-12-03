@@ -51,7 +51,7 @@ fn load_pbs(game_dir: &Path) -> Pbs {
     if let Ok(t) = std::fs::read_to_string(game_dir.join("PBS/pokemon.txt")) {
         let mut cur: Option<i64> = None;
         for l in t.lines() {
-            let l = l.trim();
+            let l = l.trim().trim_start_matches('\u{feff}');
             if let Some(n) = l.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
                 cur = n.trim().parse().ok();
             } else if let (Some(c), Some(name)) = (cur, l.strip_prefix("InternalName=")) {
@@ -74,6 +74,14 @@ fn load_pbs(game_dir: &Path) -> Pbs {
         m
     };
     Pbs { species, moves: csv_map("moves.txt"), items: csv_map("items.txt") }
+}
+
+/// The game's own species numbers by internal name (ident form), from PBS/pokemon.txt;
+/// None when it ships no PBS. Older games name battlers by these numbers, which leave
+/// the National Dex's after their own additions (Pokémon Z puts Missingno at 908).
+pub fn species_numbers(game_dir: &Path) -> Option<HashMap<String, u16>> {
+    let pbs = load_pbs(game_dir);
+    (!pbs.species.is_empty()).then(|| pbs.species.into_iter().filter_map(|(n, s)| Some((super::dex::ident(&s), u16::try_from(n).ok()?))).collect())
 }
 
 /// Finds the first value (breadth-first, a few levels down) matching `pred`.

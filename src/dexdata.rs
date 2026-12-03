@@ -70,6 +70,10 @@ pub struct GameDex {
     pub species: BTreeMap<u32, Species>,
     /// Move data by move name.
     pub moves: HashMap<String, Move>,
+    /// Where this game disagrees with the official facts (see `disagreement`); such a
+    /// game has only its own Pokédex and is never counted in the main one.
+    #[serde(skip)]
+    pub differs: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -183,7 +187,8 @@ pub fn warm(lib: &Library) {
             if dex.kind == "official" {
                 dex.species.retain(|&k, _| k < FAKEMON);
             }
-            dex.species.retain(|_, s| !["egg", "badegg", "missingno"].contains(&ident(&s.name).as_str()));
+            dex.species.retain(|_, s| !crate::official::NOT_SPECIES.iter().any(|n| ident(n) == ident(&s.name)));
+            dex.differs = if dex.kind == "official" { None } else { disagreement(&dex) };
             {
                 let mut store = store().lock().unwrap_or_else(|e| e.into_inner());
                 store.retain(|d| d.title != g.title);
@@ -198,6 +203,67 @@ pub fn warm(lib: &Library) {
         DONE.store(true, Ordering::SeqCst);
         RUNNING.store(false, Ordering::SeqCst);
     });
+}
+
+/// Where a game's Pokédex contradicts the official facts, in a few words; None when it
+/// agrees. Official means the species list (data/species.tsv) and each species' types
+/// and base stats as some official game had them (Gens 3–5, 6 or 7, since Gen 6 retyped
+/// some and raised some stats; #808 on are checked by name only). Species of its own,
+/// a National Dex number under another name, or changed types or stats all count.
+/// Learnsets, entries and places are each game's own and don't.
+pub fn disagreement(d: &GameDex) -> Option<String> {
+    let dex = crate::bank::dex::dex();
+    let own = d.species.keys().filter(|&&k| k >= FAKEMON).count();
+    let mut changed: Vec<String> = Vec::new();
+    for (&k, s) in d.species.range(..FAKEMON) {
+        let official = dex.name(k as u16);
+        let (a, b) = (ident(&s.name), ident(&official));
+        // Gen 3 / 4 names fit 10 letters: cut or squeezed ("Fletchindr", "Blacefalon").
+        let squeezed = (8..=10).contains(&a.len()) && b.len() > a.len() && a[..1] == b[..1] && edits(&a, &b) <= 3;
+        let renamed = !a.is_empty() && a != b && !squeezed;
+        let versions = crate::bank::convert::official_versions(k as u16);
+        let same_types = |x: (u8, u8), y: (u8, u8)| (x.0 == y.0 && x.1 == y.1) || (x.0 == y.1 && x.1 == y.0);
+        let retyped = s.types.is_some_and(|t| !versions.is_empty() && !versions.iter().any(|(v, _)| same_types(*v, t)));
+        // Ours are HP Atk Def SpA SpD Spe; the tables' HP Atk Def Spe SpA SpD.
+        let later = crate::official::LATER_STATS.iter().filter(|(n, _)| *n as u32 == k).map(|(_, v)| *v);
+        let restatted = s.stats.is_some_and(|x| {
+            !versions.is_empty() && !versions.iter().any(|(_, v)| *v == [x[0], x[1], x[2], x[5], x[3], x[4]]) && !later.clone().any(|v| v == x)
+        });
+        if renamed {
+            changed.push(format!("#{k} is {}", s.name));
+        } else if retyped && restatted {
+            changed.push(format!("{official}'s types and stats"));
+        } else if retyped {
+            changed.push(format!("{official}'s types"));
+        } else if restatted {
+            changed.push(format!("{official}'s stats"));
+        }
+    }
+    let mut parts = Vec::new();
+    if own > 0 {
+        parts.push(format!("{own} species of its own"));
+    }
+    if !changed.is_empty() {
+        let more = if changed.len() > 2 { format!(" and {} more", changed.len() - 2) } else { String::new() };
+        parts.push(format!("changes {}{more}", changed[..changed.len().min(2)].join(", ")));
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+/// Letters to add, drop or change to turn `a` into `b`.
+fn edits(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for j in 0..b.len() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + (x != b[j]) as usize).min(row[j] + 1).min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
 }
 
 fn read_game(g: &Game, files: &[PathBuf]) -> Option<GameDex> {

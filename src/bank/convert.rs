@@ -642,6 +642,27 @@ pub fn base_stats(species: u16) -> Option<[u8; 6]> {
     Some([e[0], e[1], e[2], e[3], e[4], e[5]])
 }
 
+/// A species' (types, base stats in the table's HP Atk Def Spe SpA SpD order), its
+/// alternate forms' too, in each official table that has it: Black 2 / White 2 (as
+/// Gens 3–5 have them), Omega Ruby / Alpha Sapphire, Ultra Sun / Ultra Moon. Gen 6
+/// retyped some (Fairy) and Gens 6–7 raised some stats, so each is official for its time.
+pub fn official_versions(species: u16) -> Vec<((u8, u8), [u8; 6])> {
+    let mut v = Vec::new();
+    for (t, size, last) in [(PERSONAL_B2W2, 0x4C, 649), (PERSONAL_AO, 0x50, 721), (PERSONAL_UU, 0x54, 807)] {
+        if species < 1 || species > last {
+            continue;
+        }
+        let entry = |i: usize| t.get(i * size..(i + 1) * size);
+        let Some(e) = entry(species as usize) else { continue };
+        let (index, count) = (u16::from_le_bytes([e[0x1C], e[0x1D]]) as usize, e[0x20] as usize);
+        let forms = if index == 0 { 0 } else { count.saturating_sub(1) };
+        for f in std::iter::once(e).chain((0..forms).filter_map(|i| entry(index + i))) {
+            v.push(((f[6], f[7]), [f[0], f[1], f[2], f[3], f[4], f[5]]));
+        }
+    }
+    v
+}
+
 /// Types of one form: alternate forms have their own entries in the species table
 /// (Alolan Raichu is Electric / Psychic). Falls back to the species' usual types.
 pub fn types_form(species: u16, form: u8) -> Option<(u8, u8)> {
