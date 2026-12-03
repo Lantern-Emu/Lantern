@@ -203,8 +203,8 @@ pub const PALETTES: [Theme; 18] = [
     Theme { name: "Neon", bg: Color::RGB(13, 13, 13), shade: Color::RGB(6, 6, 6), accent: Color::RGB(255, 0, 255), panel: Color::RGB(18, 30, 18), light: false, ink: NO_INK },
     // Organic: beige paper, forest-green ink, olive and bark.
     Theme { name: "Grove", bg: Color::RGB(245, 245, 220), shade: Color::RGB(236, 234, 205), accent: Color::RGB(34, 139, 34), panel: Color::RGB(226, 232, 196), light: true, ink: Color::RGB(20, 83, 45) },
-    // Spatial: a deep blue-violet room behind frosted glass.
-    Theme { name: "Glass", bg: Color::RGB(16, 20, 38), shade: Color::RGB(10, 13, 26), accent: Color::RGB(120, 170, 255), panel: Color::RGB(70, 80, 112), light: false, ink: NO_INK },
+    // iOS dark mode: black, grouped cards in system grey 6, iOS blue.
+    Theme { name: "Glass", bg: Color::RGB(0, 0, 0), shade: Color::RGB(0, 0, 0), accent: Color::RGB(10, 132, 255), panel: Color::RGB(28, 28, 30), light: false, ink: NO_INK },
 ];
 
 pub fn theme() -> Theme {

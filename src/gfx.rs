@@ -396,8 +396,11 @@ impl Gfx {
         let key = (s.to_string(), size, bold);
         let skin = crate::skin::current();
         if skin != self.text_skin {
-            self.text.clear();
-            self.ink.clear();
+            // Only Pixel draws letters differently: other changes keep the cache.
+            if (skin == crate::skin::Skin::Pixel) != (self.text_skin == crate::skin::Skin::Pixel) {
+                self.text.clear();
+                self.ink.clear();
+            }
             self.text_skin = skin;
         }
         // Pixel style: drawn small and blown up in square blocks.
