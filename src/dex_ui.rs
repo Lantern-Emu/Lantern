@@ -14,6 +14,9 @@
 //! the triggers (PageUp / PageDown) turn it. The details beside the grid open out with X:
 //! the usual and shiny sprite (Y turns them), megas and regional forms, one coloured tab
 //! per game for its Pokédex entry and moves (LB / RB), and a collapsible move list.
+//! Opened out it's a page of its own: clicks on it don't close it (only the Less button,
+//! X or B), the wheel and the D-pad scroll it, and A or a click on a move opens its info
+//! card (move_card.rs).
 
 use crate::bank::GameReport;
 use crate::bank_ui::{draw_sprite_at, scroll_bar, sprite_texture, type_badge, DEX_MAX, TYPES, TYPE_COLORS};
@@ -38,6 +41,8 @@ pub const TABS: u8 = 18;
 pub const MOVES: u8 = 19;
 /// Found In's game tabs.
 pub const FOUND: u8 = 20;
+/// A move in the level-up list (opens its info card).
+pub const MOVE_ROW: u8 = 22;
 
 const WHITE: Color = Color::RGBA(255, 255, 255, 255);
 const INK: Color = Color::RGBA(12, 14, 20, 255);
@@ -213,6 +218,13 @@ pub struct DexView {
     /// The first Found In tab in view (the row slides to keep the picked one shown).
     found_first: usize,
     panel_h: f32,
+    /// The move info card is open, for the move list's selected move.
+    card: bool,
+    /// Keep what has the focus in view (after a key or button; the wheel turns it off).
+    follow: bool,
+    /// Where what has the focus was drawn (top, bottom), and the panel's left edge.
+    focus_span: Option<(f32, f32)>,
+    panel_x: f32,
     tex: HashMap<(PathBuf, bool, u32), Option<(crate::gfx::Tex, f32, f32)>>,
     /// Triggers held (left, right), to turn one page per pull.
     trig: [bool; 2],
@@ -260,6 +272,10 @@ impl DexView {
             found_lines: (0, 0),
             found_first: 0,
             panel_h: 0.0,
+            card: false,
+            follow: false,
+            focus_span: None,
+            panel_x: 0.0,
             tex: HashMap::new(),
             trig: [false; 2],
             toast: None,
@@ -545,6 +561,7 @@ impl DexView {
 
     fn reset_details(&mut self) {
         self.panel_scroll = 0.0;
+        self.card = false;
         self.moves_scroll = 0;
         self.found_tab = 0;
         self.found_scroll = 0;
@@ -590,6 +607,19 @@ impl DexView {
             }
             return Act::None;
         }
+        // The move info card: Up / Down show the previous / next move; A, B or X close it.
+        if self.card {
+            let n = self.cur().map(|k| self.moves_for(k).1.len()).unwrap_or(0);
+            match i {
+                In::Up => self.moves_scroll = self.moves_scroll.saturating_sub(1),
+                In::Down => self.moves_scroll = (self.moves_scroll + 1).min(n.saturating_sub(1)),
+                In::Accept | In::Back | In::Expand => self.card = false,
+                _ => {}
+            }
+            self.follow = true;
+            return Act::None;
+        }
+        self.follow = true;
         let n = self.shown.len();
         match i {
             In::Shiny => {
@@ -670,7 +700,11 @@ impl DexView {
                         self.sel = if i == In::Left { (self.sel + n - 1) % n } else { (self.sel + 1) % n };
                         self.reset_details();
                     }
-                    (In::Down, 3) => self.found_scroll = (self.found_scroll + 1).min(self.found_lines.1),
+                    // Past the last row: scroll the page on.
+                    (In::Down, 3) => {
+                        self.panel_scroll += 80.0;
+                        self.follow = false;
+                    }
                     (In::Up, 3) if self.found_scroll > 0 => self.found_scroll -= 1,
                     (In::Up, 3) => self.focus = Focus::Detail(if self.moves_open && moves > 0 { 2 } else { 1 }),
                     (In::Down, 0) => self.focus = Focus::Detail(1),
@@ -682,6 +716,7 @@ impl DexView {
                     (In::Up, 2) => self.moves_scroll -= 1,
                     (In::Up, 1) => self.focus = Focus::Detail(0),
                     (In::Accept, 1) => self.moves_open = !self.moves_open,
+                    (In::Accept, 2) if moves > 0 => self.card = true,
                     (In::Accept, _) => return self.show_in_bank(),
                     _ => {}
                 }
@@ -855,6 +890,12 @@ impl DexView {
                 }
                 false
             }
+            MOVE_ROW => {
+                self.moves_scroll = i;
+                self.focus = Focus::Detail(2);
+                self.card = true;
+                false
+            }
             MOVES => {
                 self.moves_open = !self.moves_open;
                 if !self.expanded && self.moves_open {
@@ -863,13 +904,39 @@ impl DexView {
                 self.focus = Focus::Detail(if self.moves_open { 2 } else { 1 });
                 false
             }
-            PANEL => {
+            // The panel opens out when clicked; opened out, only its Less button (1)
+            // closes it.
+            PANEL if i == 1 || !self.expanded => {
                 self.expanded = !self.expanded;
                 self.focus = if self.expanded { Focus::Detail(0) } else { Focus::Grid };
                 self.panel_scroll = 0.0;
                 false
             }
             _ => false,
+        }
+    }
+
+    /// The mouse wheel at logical x: scrolls the details under the pointer (or opened
+    /// out), else the grid a row at a time.
+    pub fn wheel(&mut self, x: f32, down: bool) {
+        if self.card || self.popup.is_some() {
+            return;
+        }
+        if self.expanded || x >= self.panel_x {
+            self.panel_scroll = (self.panel_scroll + if down { 70.0 } else { -70.0 }).max(0.0);
+            self.follow = false;
+        } else {
+            self.input(if down { In::Down } else { In::Up });
+        }
+    }
+
+    /// The generation of a game (for its moves' numbers and text); 0 when unknown.
+    fn game_gen(&self, title: &str) -> u8 {
+        match self.lib.games.iter().find(|g| g.title == title).map(|g| g.system.as_str()) {
+            Some("gba") => 3,
+            Some("nds") if self.game(title).is_some_and(|g| g.species.keys().any(|&k| (494..=649).contains(&k))) => 5,
+            Some("nds") => 4,
+            _ => 0,
         }
     }
 
@@ -1061,16 +1128,36 @@ impl DexView {
         // Details.
         let px = lw - m - panel_w;
         let ph = 1080.0 - top - 96.0;
+        self.panel_x = px;
         crate::rounded_rect(gfx, px, top - 8.0, panel_w, ph, 18.0, th.panel);
         gfx.hit(px, top - 8.0, panel_w, ph, Hit::Item(PANEL, 0));
         if let Some(k) = self.cur() {
-            gfx.canvas.set_clip_rect(Some(gfx.r(px, top - 8.0, panel_w, ph)));
+            let clip = gfx.r(px, top - 8.0, panel_w, ph);
+            gfx.canvas.set_clip_rect(Some(clip));
             let max = (self.panel_h - ph + 40.0).max(0.0);
-            self.panel_scroll = self.panel_scroll.min(max);
+            self.panel_scroll = self.panel_scroll.clamp(0.0, max);
             let y0 = top + 12.0 - self.panel_scroll;
-            let used = self.details(gfx, k, px + 24.0, y0, panel_w - 48.0, top - 8.0 + ph);
+            let hits = gfx.hits.len();
+            self.focus_span = None;
+            let used = self.details(gfx, k, px + 24.0, y0, panel_w - 48.0);
             self.panel_h = used - y0;
             gfx.canvas.set_clip_rect(None);
+            // Only what's in view can be clicked.
+            let mut kept: Vec<_> = gfx.hits.drain(hits..).filter_map(|(r, h)| r.intersection(clip).map(|r| (r, h))).collect();
+            gfx.hits.append(&mut kept);
+            // Keep what has the focus in view.
+            let (vt, vb) = (top + 4.0, top - 8.0 + ph - 16.0);
+            if let (true, Some((a, b))) = (self.follow, self.focus_span) {
+                if a < vt {
+                    self.panel_scroll = (self.panel_scroll - (vt - a)).max(0.0);
+                } else if b > vb {
+                    self.panel_scroll += (b - vb).min(a - vt);
+                }
+            }
+            if self.panel_h > ph - 40.0 {
+                let total = (self.panel_h + 40.0) as usize;
+                scroll_bar(gfx, px + panel_w - 10.0, top + 4.0, ph - 24.0, self.panel_scroll, total, ph as usize);
+            }
         }
 
         if let (Some(p), Some((x, y))) = (&mut self.popup, popup_at) {
@@ -1079,6 +1166,26 @@ impl DexView {
         }
         if let Some(p) = &self.popup {
             p.draw(gfx);
+        }
+        // The move info card, over everything.
+        let card = if self.card {
+            self.cur().and_then(|k| {
+                let (g, moves) = self.moves_for(k);
+                let (g, name) = (g.to_string(), moves.get(self.moves_scroll)?.1.clone());
+                let info = crate::move_card::for_game(&name, &g, self.game_gen(&g));
+                if info.is_none() {
+                    self.toast = Some(format!("Lantern has no data for {name}"));
+                }
+                info.map(|i| (i, g.replace("Pokémon ", "")))
+            })
+        } else {
+            None
+        };
+        self.card = card.is_some();
+        if let Some((info, g)) = &card {
+            crate::move_card::draw(gfx, info, Some(g), xbox);
+            crate::hints(gfx, &[("↕", "Other moves"), ("B", "Close")], xbox);
+            return;
         }
         let caught = self.cur().is_some_and(|k| self.owned.contains_key(&k));
         let mut h: Vec<(&str, &str)> = Vec::new();
@@ -1089,6 +1196,7 @@ impl DexView {
         } else {
             let a = match self.focus {
                 Focus::Detail(1) => Some(if self.moves_open { "Hide moves" } else { "Show moves" }),
+                Focus::Detail(2) => Some("Move info"),
                 _ if caught => Some("Show in Bank"),
                 _ => None,
             };
@@ -1113,8 +1221,7 @@ impl DexView {
     }
 
     /// The details of species `k` from (x, y), `w` wide. Returns the y it ended at.
-    #[allow(clippy::too_many_arguments)]
-    fn details(&mut self, gfx: &mut Gfx, k: u32, x: f32, y: f32, w: f32, bottom: f32) -> f32 {
+    fn details(&mut self, gfx: &mut Gfx, k: u32, x: f32, y: f32, w: f32) -> f32 {
         let th = theme();
         let accent = with_alpha(th.accent, 255);
         let dim = rgba(255, 255, 255, 120);
@@ -1124,6 +1231,8 @@ impl DexView {
         let have_shiny = own.iter().any(|e| e.2 > 0);
         let full = self.expanded;
         let mut yy = y;
+        // Where what has the focus is drawn.
+        let mut span = None;
 
         // Name line.
         let num = if k < FAKEMON { format!("#{k:04}") } else { "new".into() };
@@ -1135,7 +1244,7 @@ impl DexView {
         }
         let more = if full { "Less" } else { "More" };
         let xw = crate::button_chip_width(gfx, "X", more, 16.0, self.xbox);
-        crate::button_chip(gfx, "X", more, x + w - xw, yy + 8.0, 16.0, self.xbox, Some(Hit::Item(PANEL, 0)));
+        crate::button_chip(gfx, "X", more, x + w - xw, yy + 8.0, 16.0, self.xbox, Some(Hit::Item(PANEL, 1)));
         // Left out when a long name reaches it ("In your saves" below says the same).
         let label_w = gfx.measure("not in your saves", 15.0, true).0;
         if !have && name_end + 16.0 <= x + w - xw - 18.0 - label_w {
@@ -1339,6 +1448,9 @@ impl DexView {
                 gfx.hit(tx, ry, tw, 24.0, Hit::Item(TABS, i));
                 tx += tw + 6.0;
             }
+            if tab_focus {
+                span = Some((ry - 40.0, ry + 30.0));
+            }
             ry += 34.0;
             let (g, entry, _) = &tabs[tab];
             match entry {
@@ -1370,18 +1482,21 @@ impl DexView {
             }
             gfx.text(&head, 13.0, true, rx, ry, if hf { WHITE } else { dim }, Align::Left);
             gfx.hit(rx - 8.0, ry - 4.0, cw + 16.0, 26.0, Hit::Item(MOVES, 0));
+            if hf {
+                span = Some((ry - 4.0, ry + 22.0));
+            }
             ry += 26.0;
             if self.moves_open && full {
+                // Every move (the page scrolls); A or a click opens one's info card.
                 let row = 26.0;
-                let room = ((bottom - ry - 20.0) / row).floor().max(3.0) as usize;
-                let start = self.moves_scroll.saturating_sub(room / 2).min(moves.len().saturating_sub(room.min(moves.len())));
                 let list_focus = self.focus == Focus::Detail(2);
-                let list_top = ry;
-                for (i, (lv, name)) in moves.iter().enumerate().skip(start).take(room) {
+                for (i, (lv, name)) in moves.iter().enumerate() {
                     let on = list_focus && i == self.moves_scroll;
                     if on {
                         gfx.pill(rx - 8.0, ry - 3.0, cw + 16.0, row - 2.0, lighten(th.panel, 30));
+                        span = Some((ry - 3.0, ry + row));
                     }
+                    gfx.hit(rx - 8.0, ry - 3.0, cw + 16.0, row - 2.0, Hit::Item(MOVE_ROW, i));
                     let lvl = if *lv == 0 { "Evo".to_string() } else { format!("Lv {lv}") };
                     gfx.text(&lvl, 14.0, true, rx, ry + 1.0, dim, Align::Left);
                     gfx.text(name, 16.0, false, rx + 60.0, ry, WHITE, Align::Left);
@@ -1402,9 +1517,6 @@ impl DexView {
                         gfx.text(&acc, 15.0, false, rx + cw, ry, rgba(255, 255, 255, 180), Align::Right);
                     }
                     ry += row;
-                }
-                if moves.len() > room {
-                    scroll_bar(gfx, rx + cw + 12.0, list_top, room as f32 * row, start as f32, moves.len(), room);
                 }
             }
             ry += 8.0;
@@ -1529,8 +1641,7 @@ impl DexView {
             }
             let row_h = 23.0;
             let by = ly + tab_h;
-            let fit = (((bottom - by - 24.0) / row_h).floor() as usize).max(3);
-            let shown = lines.len().min(fit);
+            let shown = lines.len();
             self.found_lines = (n, lines.len().saturating_sub(shown));
             self.found_scroll = self.found_scroll.min(self.found_lines.1);
             let bh = shown as f32 * row_h + 20.0;
@@ -1571,6 +1682,9 @@ impl DexView {
             if self.found_scroll < self.found_lines.1 {
                 gfx.text("▼", 11.0, true, lx + cw - 12.0, by + bh - 18.0, dimc, Align::Right);
             }
+            if focus {
+                span = Some((ly, by + bh.min(160.0)));
+            }
             ly = by + bh + 8.0;
         } else {
             let names: Vec<&str> = found.iter().map(|(g, _)| g.as_str()).collect();
@@ -1591,6 +1705,7 @@ impl DexView {
             gfx.text("places: X", 14.0, true, lx + cw, ly + 2.0, dim, Align::Right);
             ly += 22.0;
         }
+        self.focus_span = span;
         yy.max(ry).max(ly)
     }
 }

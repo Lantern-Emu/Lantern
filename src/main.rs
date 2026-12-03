@@ -21,6 +21,7 @@ mod ui;
 mod osk;
 mod dexdata;
 mod dex_ui;
+mod move_card;
 mod ctr3ds;
 mod gfx;
 mod cutecharm;
@@ -4056,7 +4057,10 @@ fn run() -> Result<(), String> {
                     let (lx, _) = app.gfx.to_logical(px, 0);
                     if let Mode::Bank(v) = &mut mode {
                         if *y != 0 {
-                            v.wheel(lx, *y < 0);
+                            match v.dex.as_mut() {
+                                Some(d) => d.wheel(lx, *y < 0),
+                                None => v.wheel(lx, *y < 0),
+                            }
                         }
                     }
                 }
@@ -4131,7 +4135,7 @@ fn run() -> Result<(), String> {
                 (Hit::Item(route_ui::LIST, i), Mode::Route(v)) => v.hover(i),
                 (Hit::Item(0, i), Mode::Bank(v)) => v.click_game(i),
                 (Hit::Item(4, o), Mode::Bank(v)) => v.click_head(o),
-                (Hit::Item(l @ (dex_ui::GRID | dex_ui::BAR | dex_ui::PANEL | dex_ui::TABS | dex_ui::MOVES | dex_ui::FOUND), i), Mode::Bank(v)) if v.dex.is_some() => {
+                (Hit::Item(l @ (dex_ui::GRID | dex_ui::BAR | dex_ui::PANEL | dex_ui::TABS | dex_ui::MOVES | dex_ui::FOUND | dex_ui::MOVE_ROW), i), Mode::Bank(v)) if v.dex.is_some() => {
                     if v.dex.as_mut().is_some_and(|d| d.click(l, i)) {
                         extra.push(key(Keycode::Return, false));
                     }
@@ -4142,6 +4146,7 @@ fn run() -> Result<(), String> {
                     }
                 }
                 (Hit::Item(5, i), Mode::Bank(v)) => v.click_filter(i),
+                (Hit::Item(bank_ui::MOVE, i), Mode::Bank(v)) if v.dex.is_none() => v.click_move(i),
                 (Hit::Item(1, i), Mode::Bank(v)) => {
                     if v.click_row(i) {
                         extra.push(key(Keycode::Return, false));
