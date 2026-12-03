@@ -181,6 +181,18 @@ Last updated: 2026-12-03
 | Axon, Gamma Emerald | 🟠 | Menu + quit only (not mkxp-z) |
 | Undo the hook everywhere | ✅ | `lantern --pc-unhook` |
 
+## Save sync ([docs/SYNC.md](docs/SYNC.md))
+
+| Feature | Status | Notes |
+|---|---|---|
+| Google Drive sync of battery saves (game menu → Misc. → Sync saves) | 🟡 | Device-code sign-in (works in Game Mode), `drive.file` scope, newest file wins, local copy backed up before it's replaced. Menu and the no-client message screenshotted; not yet run against Drive (needs a Google API client) |
+
+## macOS
+
+| Feature | Status | Notes |
+|---|---|---|
+| macOS app (.app / .dmg, arm64 cores) | 🟡 | Built by the release workflow; dylib cores, ~/Library paths, Hiragino fallback font, Finder for “Show the file”, forward-compatible GL 3.2–4.1 for Azahar. Not yet run on a Mac |
+
 ## Windows
 
 | Feature | Status | Notes |

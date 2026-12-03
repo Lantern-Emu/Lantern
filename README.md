@@ -11,7 +11,8 @@
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2021-c06a3b?logo=rust&logoColor=white">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-ready-232D44?logo=linux&logoColor=white">
   <img alt="Steam Deck" src="https://img.shields.io/badge/Steam%20Deck-ready-232D44?logo=steamdeck&logoColor=white">
-  <img alt="Windows and macOS" src="https://img.shields.io/badge/Windows%20%2F%20macOS-in%20progress-7088BA">
+  <img alt="macOS" src="https://img.shields.io/badge/macOS-ready-232D44?logo=apple&logoColor=white">
+  <img alt="Windows" src="https://img.shields.io/badge/Windows-in%20progress-7088BA">
 </p>
 
 ---
@@ -28,6 +29,7 @@ move them between games from FireRed to Ultra Sun.
 - GBA, DS and 3DS games inside Lantern (mGBA, melonDS, Azahar); PC fan games (RPG Maker / Essentials) natively or through Wine, with Lantern's menu and a 2×–8× speed-up over them.
 - Save states, fast-forward (2×–8×, Max), soft reset, DS screens side by side or stacked.
 - Several saves per game (★ the one you play): start a new one from the game menu and nickname each.
+- Google Drive save sync (game menu → Misc.): carry saves between computers and a Steam Deck ([docs/SYNC.md](docs/SYNC.md)).
 - Saves → Import saves… takes a zip, folder or file: .sav, .srm, DeSmuME .dsv / gzipped .dsz, .sa1, .rxdata.
 - Shiny hunt: 2–9 copies of a GBA or DS game side by side, each a few frames apart; keep the one that hits.
 
@@ -91,6 +93,7 @@ You need Rust (stable) and SDL2.
 # Debian / Ubuntu: sudo apt install libsdl2-dev
 # Arch / SteamOS:  sudo pacman -S sdl2
 # Fedora:          sudo dnf install SDL2-devel
+# macOS:           brew install sdl2   (or use the .dmg from Releases)
 
 git clone https://github.com/magicdongson/lantern.git
 cd lantern
@@ -210,6 +213,7 @@ lantern --version
 | Library, settings, controls, console files | `~/.config/lantern` | `%APPDATA%\lantern` | `~/Library/Application Support/lantern` |
 | Saves, states, profiles, play time, Nuzlocke runs, Pokédex cache, core options seen, log | `~/.local/share/lantern` | `%LOCALAPPDATA%\lantern` | `~/Library/Application Support/lantern` |
 | Your games (ROMs, Fan Games), patches, gifts, art, console files, imports | `~/Games/Lantern` | `%USERPROFILE%\Games\Lantern` | `~/Games/Lantern` |
+| Google Drive sign-in | `~/.config/lantern/gdrive.toml` | `%APPDATA%\lantern\gdrive.toml` | `~/Library/Application Support/lantern/gdrive.toml` |
 | Save backups (newest 5 per game, older ones in `older-backups.zip`) | `~/.local/share/lantern/bank/backups` | `%LOCALAPPDATA%\lantern\bank\backups` | `~/Library/Application Support/lantern/bank/backups` |
 
 **Older installs** that kept these loose in `~/Games` are asked once whether to move
@@ -234,6 +238,7 @@ newer release, installed only if signed with Lantern's release key
 | [SPRITES.md](SPRITES.md) | where Pokémon pictures come from; importing PokéSprite |
 | [docs/NUZLOCKE.md](docs/NUZLOCKE.md) | Nuzlocke runs and the battle panel |
 | [docs/DISCORD.md](docs/DISCORD.md) | showing your game on Discord |
+| [docs/SYNC.md](docs/SYNC.md) | Google Drive save sync between devices |
 | [RELEASING.md](RELEASING.md) | building and signing releases |
 
 ## Project layout
