@@ -222,6 +222,7 @@ pub fn rounded(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, rad: f32, c: Color
                 // The selection: clear glass. A thin frosted wash, light gathered
                 // along the top, a bright rim and a faint inner bevel; its letters
                 // are drawn light (text_on_selection).
+                gfx.blur_behind(x, y, w, h, r, 2);
                 gfx.glow(x + w / 2.0, y + h / 2.0, w * 0.62, h * 1.1, rgba(170, 200, 255, 34), true);
                 gfx.rounded_plain(x, y, w, h, r, rgba(255, 255, 255, 30), false);
                 gfx.glow(x + w / 2.0, y + h * 0.18, w * 0.46, h * 0.5, rgba(255, 255, 255, 30), true);
@@ -232,12 +233,14 @@ pub fn rounded(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, rad: f32, c: Color
             }
             let fog = |v: u8| (v as f32 + (255.0 - v as f32) * 0.16) as u8;
             let a = c.a as f32 / 255.0;
-            gfx.rounded_plain(x - 1.0, y - 1.0, w + 2.0, h + 2.0, r + 1.0, rgba(255, 255, 255, (46.0 * a) as u8), false);
-            gfx.rounded_plain(x, y, w, h, r, rgba(fog(c.r), fog(c.g), fog(c.b), (c.a as f32 * if panel { 0.58 } else { 0.7 }) as u8), false);
-            if panel {
-                // Frost: a faint white haze over the whole pane.
-                gfx.rounded_plain(x, y, w, h, r, rgba(255, 255, 255, 12), false);
+            // Frosted: what's behind is blurred (more for big panes), then a thin tint.
+            if w * h >= 1600.0 {
+                gfx.blur_behind(x, y, w, h, r, if panel { 5 } else if w * h > 20000.0 { 4 } else { 3 });
             }
+            gfx.rounded_plain(x, y, w, h, r, rgba(fog(c.r), fog(c.g), fog(c.b), (c.a as f32 * if panel { 0.2 } else { 0.32 }) as u8), false);
+            // Frost: a faint white haze, and a thin light rim.
+            gfx.rounded_plain(x, y, w, h, r, rgba(255, 255, 255, if panel { 8 } else { 6 }), false);
+            gfx.rounded_outline(x, y, w, h, r, 1.0, rgba(255, 255, 255, (60.0 * a) as u8));
         }
     }
 }

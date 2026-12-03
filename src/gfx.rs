@@ -56,6 +56,13 @@ pub struct Gfx {
     glow: Tex,
     /// Rounded-corner outlines by (radius, thickness) in pixels: one quarter ring each.
     rings: HashMap<(u32, u32), Tex>,
+    /// Glass: the frame is drawn into this texture (not straight to the window) so
+    /// glass can blur what's behind it; `present` copies it to the window.
+    frame: Option<Tex>,
+    /// Blur scratch: index k is 1/2^k of the frame's size (0 is full size).
+    blur: Vec<Tex>,
+    /// Blurs done this frame (capped, so a screen full of small glass stays smooth).
+    blurs: u32,
 }
 
 /// The narrowest logical width layouts get: narrower windows scale everything down.
@@ -192,9 +199,121 @@ impl Gfx {
             image::Rgba([255, 255, 255, ((1.0 - d).powi(2) * 255.0) as u8])
         });
         let glow = texture_from_rgba(&tc, &glow_img).ok_or("texture")?;
-        let mut g = Gfx { hits: Vec::new(), field: None, canvas, tc, regular, bold, fallback, cjk: None, text: HashMap::new(), ink: HashMap::new(), grad_v, grad_h, circle, s: 1.0, oy: 0.0, view: (1920, 1080), text_skin: crate::skin::current(), glow, rings: HashMap::new() };
+        let mut g = Gfx { hits: Vec::new(), field: None, canvas, tc, regular, bold, fallback, cjk: None, text: HashMap::new(), ink: HashMap::new(), grad_v, grad_h, circle, s: 1.0, oy: 0.0, view: (1920, 1080), text_skin: crate::skin::current(), glow, rings: HashMap::new(), frame: None, blur: Vec::new(), blurs: 0 };
         g.update_scale();
         Ok(g)
+    }
+
+    /// Shows the frame. With the Glass style the next frame is drawn into a texture
+    /// (so glass can blur what's behind it), copied to the window here.
+    pub fn present(&mut self) {
+        if let Some(f) = &self.frame {
+            // SAFETY: the renderer is alive; null is the window.
+            unsafe { sdl2::sys::SDL_SetRenderTarget(self.canvas.raw(), std::ptr::null_mut()) };
+            let _ = self.canvas.copy(f, None, None);
+        }
+        self.canvas.present();
+        self.blurs = 0;
+        if crate::skin::current() != crate::skin::Skin::Glass {
+            self.frame = None;
+            self.blur.clear();
+            return;
+        }
+        let size = self.canvas.output_size().unwrap_or((1, 1));
+        if self.frame.as_ref().map(|f| (f.query().width, f.query().height)) != Some(size) {
+            self.blur.clear();
+            self.frame = self.target(size.0, size.1);
+        }
+        if let Some(f) = &self.frame {
+            // SAFETY: the renderer is alive and made this target texture.
+            unsafe { sdl2::sys::SDL_SetRenderTarget(self.canvas.raw(), f.raw()) };
+        }
+    }
+
+    /// A texture to draw into, smoothly scaled, copied without blending.
+    fn target(&self, w: u32, h: u32) -> Option<Tex> {
+        let mut t = Tex::new(self.tc.create_texture_target(PixelFormatEnum::ARGB8888, w.max(1), h.max(1)).ok()?);
+        t.set_blend_mode(BlendMode::None);
+        // SAFETY: a live texture.
+        unsafe { sdl2::sys::SDL_SetTextureScaleMode(t.raw(), sdl2::sys::SDL_ScaleMode::SDL_ScaleModeLinear) };
+        Some(t)
+    }
+
+    /// Frosts what's already drawn behind the rounded rectangle (x, y, w, h): `level`
+    /// 1 (a light blur) to 5 (heavy). Only while the frame is drawn into a texture
+    /// (the Glass style); otherwise nothing.
+    pub fn blur_behind(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32, level: u32) {
+        let Some(fq) = self.frame.as_ref().map(|f| f.query()) else { return };
+        if self.blurs >= 40 {
+            return;
+        }
+        let s = self.s;
+        let (x0, y0) = ((x * s).round() as i32, (y * s + self.oy).round() as i32);
+        let (x1, y1) = (((x + w) * s).round() as i32, ((y + h) * s + self.oy).round() as i32);
+        let (fw, fh) = (fq.width as i32, fq.height as i32);
+        let level = level.clamp(1, 5) as usize;
+        // Sample a margin round it, so the edges don't pull in unrelated pixels.
+        let pad = 2 << level;
+        let (bx0, by0, bx1, by1) = ((x0 - pad).max(0), (y0 - pad).max(0), (x1 + pad).min(fw), (y1 + pad).min(fh));
+        let (bw, bh) = (bx1 - bx0, by1 - by0);
+        if x1 - x0 < 4 || y1 - y0 < 4 || bw <= 0 || bh <= 0 {
+            return;
+        }
+        while self.blur.len() <= 5 {
+            let k = self.blur.len() as u32;
+            match self.target((fq.width >> k).max(1), (fq.height >> k).max(1)) {
+                Some(t) => self.blur.push(t),
+                None => return,
+            }
+        }
+        self.blurs += 1;
+        let clip = self.canvas.clip_rect();
+        let dims = |k: usize| (((bw + (1 << k) - 1) >> k).max(1) as u32, ((bh + (1 << k) - 1) >> k).max(1) as u32);
+        let raw = self.canvas.raw();
+        let Gfx { canvas, frame, blur, .. } = self;
+        let frame = frame.as_ref().unwrap();
+        // Halve it `level` times, then double it back: each step smooths a little more.
+        // SAFETY (each SDL_SetRenderTarget): the renderer is alive and made these targets.
+        unsafe { sdl2::sys::SDL_SetRenderTarget(raw, blur[1].raw()) };
+        let (w1, h1) = dims(1);
+        let _ = canvas.copy(frame, Rect::new(bx0, by0, bw as u32, bh as u32), Rect::new(0, 0, w1, h1));
+        for k in 2..=level {
+            let ((pw, ph), (dw, dh)) = (dims(k - 1), dims(k));
+            unsafe { sdl2::sys::SDL_SetRenderTarget(raw, blur[k].raw()) };
+            let _ = canvas.copy(&blur[k - 1], Rect::new(0, 0, pw, ph), Rect::new(0, 0, dw, dh));
+        }
+        for k in (0..level).rev() {
+            let ((pw, ph), (dw, dh)) = (dims(k + 1), dims(k));
+            unsafe { sdl2::sys::SDL_SetRenderTarget(raw, blur[k].raw()) };
+            let _ = canvas.copy(&blur[k + 1], Rect::new(0, 0, pw, ph), Rect::new(0, 0, dw, dh));
+        }
+        unsafe { sdl2::sys::SDL_SetRenderTarget(raw, frame.raw()) };
+        canvas.set_clip_rect(clip);
+        // Back in place, row bands shaped to the rounded corners.
+        let (pw, ph) = (x1 - x0, y1 - y0);
+        let r = ((rad * s).round() as i32).clamp(0, pw.min(ph) / 2);
+        let mut band = |ya: i32, yb: i32, inset: i32| {
+            if yb > ya && pw > 2 * inset {
+                let src = Rect::new(x0 + inset - bx0, ya - by0, (pw - 2 * inset) as u32, (yb - ya) as u32);
+                let _ = canvas.copy(&blur[0], src, Rect::new(x0 + inset, ya, (pw - 2 * inset) as u32, (yb - ya) as u32));
+            }
+        };
+        band(y0 + r, y1 - r, 0);
+        let inset = |i: i32| {
+            let d = r as f32 - i as f32 - 0.5;
+            (r as f32 - (r as f32 * r as f32 - d * d).max(0.0).sqrt()).round() as i32
+        };
+        let mut i = 0;
+        while i < r {
+            let n = inset(i);
+            let mut j = i + 1;
+            while j < r && inset(j) == n {
+                j += 1;
+            }
+            band(y0 + i, y0 + j, n);
+            band(y1 - j, y1 - i, n);
+            i = j;
+        }
     }
 
     /// Renderer pixels per logical pixel.
