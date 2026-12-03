@@ -97,7 +97,7 @@ Last updated: 2026-12-03
 | List / tiles (View / V); draggable scroll bar | ✅ | |
 | Fakemon check: names matched against #1–#1025 | ✅ | Unofficial names get #??? |
 | Forms (Alolan, Rotom, Giratina, Unown…) | ✅ | Gen 4–7, with form types and icons |
-| Sprites and item icons ([SPRITES.md](SPRITES.md)) | 🟡 | Read from your GBA, Gen 4 / 5 DS and Essentials games, cached offline; 3DS borrows. Or downloaded box icons, used for everything at one scale: PokéSprite's (#1–905, forms, shiny, female; 1074 items) and PKHeX's (#906–1025), 3984 files each checked by SHA-256 (download, repair of a changed file and zip import tested on a Steam Deck). Essentials battlers follow the game's own PBS numbering (Pokémon Z, Axon past #905 checked against their files). Forms and gender picked like PKHeX (form table unit-tested: Vivillon, Gen 6 / 7 Pikachu, Gen 4 Arceus, totems, Minior). Not yet: Unbound's Gible slot, 3DS box icons |
+| Sprites and item icons ([SPRITES.md](SPRITES.md)) | 🟡 | Read from your GBA, Gen 4 / 5 DS and Essentials games, cached offline; 3DS borrows (the main Pokédex only from official / agreeing games, else blank). Or downloaded box icons, used for everything at one scale: PokéSprite's (#1–905, forms, shiny, female; 1074 items) and PKHeX's (#906–1025), 3984 files each checked by SHA-256 (download, repair of a changed file and zip import tested on a Steam Deck). Essentials battlers follow the game's own PBS numbering (Pokémon Z, Axon past #905 checked against their files). Forms and gender picked like PKHeX (form table unit-tested: Vivillon, Gen 6 / 7 Pikachu, Gen 4 Arceus, totems, Minior). Not yet: Unbound's Gible slot, 3DS box icons |
 | Japanese / Korean text | ✅ | Full Gen 4 character table; system CJK font |
 
 ## Pokédex (RB / D in the Bank)
@@ -109,7 +109,7 @@ Last updated: 2026-12-03
 | Details (X): base stats, type matchups, entries from your games, your saves, where Gen 3–7 games have it | ✅ | ◀▶ previous / next; LB / RB game tabs; collapsible level-up moves. LT / RT turn pages |
 | Found In: a tab per game, sister games paired | ✅ | FireRed / LeafGreen, HeartGold / SoulSilver… share a tab (one list if they agree, else one per game); third versions, hacks and fan games get their own. One row of tabs that slides to keep the picked one in view; it sits joined on a box listing its places in two columns, scrolling if long. Details: Down to it, ◀▶ games, ▲▼ scroll; or click. Tested on Ditto (11 tabs) and Gloom |
 | Data read from your games | ✅ | Names, stats, types, learnsets, moves, entries and places from GBA, DS and Essentials games (incl. Lazarus, monomyth), cached in `~/.local/share/lantern/dex/`. Not: 3DS, Essentials without PBS, Heartfelt Gold's learnsets |
-| A Pokédex per hack / fan game; hacks in the main one | ✅ | Main one counts ticked games (official by default); hacks / fan games with species of their own or changed types / stats (vs. Gen 3–9 official data) are ✕, own Pokédex only. Checked on 17 cached games: all official ones and Boundless Black 2 agree |
+| A Pokédex per hack / fan game; hacks in the main one | ✅ | Main one counts ticked games (official by default); hacks / fan games with species of their own or changed types / stats (vs. Gen 3–9 official data) are ✕, own Pokédex only. Checked on 17 cached games: all official ones and Boundless Black 2 agree. Essentials: add-on pokemon_*.txt read, metrics files skipped (Chaos Origins: 9 own species, was 43 with repeats) |
 
 ## Event gifts
 

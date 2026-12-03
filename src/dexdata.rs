@@ -95,6 +95,16 @@ pub fn games() -> Vec<Arc<GameDex>> {
     store().lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// May the main Pokédex draw on this game (its saves, data or sprites)? Official games
+/// yes; hacks and fan games only once read and found to agree with the official facts.
+pub fn agrees(lib: &Library, title: &str) -> bool {
+    match lib.games.iter().find(|g| g.title == title) {
+        Some(g) if crate::game_kind(g) == "official" => true,
+        Some(_) => games().iter().any(|d| d.title == title && d.differs.is_none()),
+        None => false,
+    }
+}
+
 /// Still reading games?
 pub fn reading() -> bool {
     !DONE.load(Ordering::SeqCst)
@@ -124,7 +134,7 @@ fn source_files(g: &Game) -> Vec<PathBuf> {
 
 fn stamp(files: &[PathBuf]) -> String {
     // The version bumps when the reading changes, so old caches are read again.
-    let mut s = String::from("v4");
+    let mut s = String::from("v5");
     for p in files {
         let m = std::fs::metadata(p).ok();
         let size = m.as_ref().map(|m| m.len()).unwrap_or(0);
@@ -182,12 +192,10 @@ pub fn warm(lib: &Library) {
             };
             dex.title = g.title.clone();
             dex.kind = crate::game_kind(g).to_string();
-            // Official games have no species of their own: anything else in their name
-            // tables (Egg, Bad Egg, Black 2's Pokéstar props) isn't one.
-            if dex.kind == "official" {
-                dex.species.retain(|&k, _| k < FAKEMON);
-            }
-            dex.species.retain(|_, s| !crate::official::NOT_SPECIES.iter().any(|n| ident(n) == ident(&s.name)));
+            // Placeholders in species tables (Egg, Black 2's Pokéstar props) aren't
+            // species; official games have none of their own, so anything else unmatched
+            // in theirs isn't one either.
+            dex.species.retain(|&k, s| !(dex.kind == "official" && k >= FAKEMON) && !crate::official::NOT_SPECIES.iter().any(|n| ident(n) == ident(&s.name)));
             dex.differs = if dex.kind == "official" { None } else { disagreement(&dex) };
             {
                 let mut store = store().lock().unwrap_or_else(|e| e.into_inner());
@@ -217,10 +225,7 @@ pub fn disagreement(d: &GameDex) -> Option<String> {
     let mut changed: Vec<String> = Vec::new();
     for (&k, s) in d.species.range(..FAKEMON) {
         let official = dex.name(k as u16);
-        let (a, b) = (ident(&s.name), ident(&official));
-        // Gen 3 / 4 names fit 10 letters: cut or squeezed ("Fletchindr", "Blacefalon").
-        let squeezed = (8..=10).contains(&a.len()) && b.len() > a.len() && a[..1] == b[..1] && edits(&a, &b) <= 3;
-        let renamed = !a.is_empty() && a != b && !squeezed;
+        let renamed = !s.name.trim().is_empty() && dex.official(&s.name) != Some(k as u16);
         let versions = crate::bank::convert::official_versions(k as u16);
         let same_types = |x: (u8, u8), y: (u8, u8)| (x.0 == y.0 && x.1 == y.1) || (x.0 == y.1 && x.1 == y.0);
         let retyped = s.types.is_some_and(|t| !versions.is_empty() && !versions.iter().any(|(v, _)| same_types(*v, t)));
@@ -248,22 +253,6 @@ pub fn disagreement(d: &GameDex) -> Option<String> {
         parts.push(format!("changes {}{more}", changed[..changed.len().min(2)].join(", ")));
     }
     (!parts.is_empty()).then(|| parts.join("; "))
-}
-
-/// Letters to add, drop or change to turn `a` into `b`.
-fn edits(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, x) in a.chars().enumerate() {
-        let mut prev = row[0];
-        row[0] = i + 1;
-        for j in 0..b.len() {
-            let cur = row[j + 1];
-            row[j + 1] = (prev + (x != b[j]) as usize).min(row[j] + 1).min(cur + 1);
-            prev = cur;
-        }
-    }
-    row[b.len()]
 }
 
 fn read_game(g: &Game, files: &[PathBuf]) -> Option<GameDex> {
@@ -321,43 +310,13 @@ fn keys_for(names: &[String]) -> Vec<Option<u32>> {
             if first.len() < n.len() && dex.official(n).is_none() && dex.official(first).is_some() {
                 return None;
             }
-            let k = match dex.official(n).or_else(|| shortened(n)) {
+            let k = match dex.official(n) {
                 Some(n) if (n as u32) <= crate::bank_ui::DEX_MAX as u32 => n as u32,
                 _ => FAKEMON + i as u32,
             };
             used.insert(k).then_some(k)
         })
         .collect()
-}
-
-/// Older DS games cut names to 10 letters, and hacks shorten new ones to fit
-/// ("Flechinder"): the one official name a letter or two away.
-fn shortened(n: &str) -> Option<u16> {
-    let key = ident(n);
-    if key.len() < 9 {
-        return None;
-    }
-    fn dist(a: &[u8], b: &[u8]) -> usize {
-        let mut prev: Vec<usize> = (0..=b.len()).collect();
-        for i in 1..=a.len() {
-            let mut cur = vec![i; b.len() + 1];
-            for j in 1..=b.len() {
-                cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + (a[i - 1] != b[j - 1]) as usize);
-            }
-            prev = cur;
-        }
-        prev[b.len()]
-    }
-    let dex = crate::bank::dex::dex();
-    let mut best: Vec<(usize, u16)> = dex.species.iter().filter_map(|(&k, s)| {
-        let o = ident(&s.name);
-        (o.len() > key.len() && o.len() <= key.len() + 2).then(|| (dist(key.as_bytes(), o.as_bytes()), k))
-    }).filter(|(d, _)| *d <= 2).collect();
-    best.sort();
-    match best.as_slice() {
-        [(d, k), rest @ ..] if rest.first().is_none_or(|(d2, _)| d2 > d) => Some(*k),
-        _ => None,
-    }
 }
 
 /// Types as the games number them -> Lantern's numbering. Gen 3 / 4 have "???" at 9 and
@@ -1109,44 +1068,22 @@ fn essentials_dex(files: &[PathBuf]) -> Option<GameDex> {
     // or new style sections ([INTERNAL] Name = …).
     let mut move_names: HashMap<String, String> = HashMap::new();
     let mut moves: HashMap<String, Move> = HashMap::new();
+    let category = |v: &str| ["physical", "special", "status"].iter().position(|c| v.trim().eq_ignore_ascii_case(c)).map(|c| c as u8);
     for text in read(&|n: &str| n.starts_with("moves")) {
-        let mut cur: Option<(String, String, Move)> = None;
-        let flush = |cur: &mut Option<(String, String, Move)>, move_names: &mut HashMap<String, String>, moves: &mut HashMap<String, Move>| {
-            if let Some((i, n, m)) = cur.take() {
-                move_names.insert(i, n.clone());
-                moves.insert(n, m);
-            }
-        };
+        for sec in crate::bank::essentials::pbs_sections(&text) {
+            let name = sec.get("Name").map(str::to_string).unwrap_or_else(|| crate::bank::dex::humanize(&sec.head));
+            let num = |k: &str| sec.get(k).and_then(|v| v.parse().ok()).unwrap_or(0);
+            let m = Move { ty: sec.get("Type").and_then(type_named), power: num("Power"), acc: num("Accuracy"), pp: num("TotalPP"), cat: sec.get("Category").and_then(category) };
+            move_names.insert(sec.head.clone(), name.clone());
+            moves.insert(name, m);
+        }
         for l in text.lines() {
-            let l = l.trim().trim_start_matches('\u{feff}');
-            if l.starts_with('#') || l.is_empty() {
-                continue;
-            }
-            if let Some(sec) = l.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
-                flush(&mut cur, &mut move_names, &mut moves);
-                let i = sec.trim().to_string();
-                cur = Some((i.clone(), crate::bank::dex::humanize(&i), Move::default()));
-                continue;
-            }
-            if let (Some((_, _, m)), Some((k, v))) = (cur.as_mut(), l.split_once('=')) {
-                let v = v.trim();
-                match k.trim() {
-                    "Name" => cur.as_mut().unwrap().1 = v.to_string(),
-                    "Type" => m.ty = type_named(v),
-                    "Power" => m.power = v.parse().unwrap_or(0),
-                    "Accuracy" => m.acc = v.parse().unwrap_or(0),
-                    "TotalPP" => m.pp = v.parse().unwrap_or(0),
-                    "Category" => m.cat = ["physical", "special", "status"].iter().position(|c| v.eq_ignore_ascii_case(c)).map(|c| c as u8),
-                    _ => {}
-                }
-                continue;
-            }
-            let f: Vec<&str> = l.split(',').collect();
+            let f: Vec<&str> = l.trim().trim_start_matches('\u{feff}').split(',').collect();
             if f.len() >= 9 && f[0].trim().parse::<u32>().is_ok() {
                 let m = Move {
                     power: f[4].trim().parse().unwrap_or(0),
                     ty: type_named(f[5]),
-                    cat: ["physical", "special", "status"].iter().position(|c| f[6].trim().eq_ignore_ascii_case(c)).map(|c| c as u8),
+                    cat: category(f[6]),
                     acc: f[7].trim().parse().unwrap_or(0),
                     pp: f[8].trim().parse().unwrap_or(0),
                 };
@@ -1154,64 +1091,41 @@ fn essentials_dex(files: &[PathBuf]) -> Option<GameDex> {
                 moves.insert(f[2].trim().to_string(), m);
             }
         }
-        flush(&mut cur, &mut move_names, &mut moves);
     }
     let dexm = crate::bank::dex::dex();
     let move_name = |i: &str| move_names.get(i.trim()).cloned().or_else(|| dexm.move_from_ident(i)).unwrap_or_else(|| crate::bank::dex::humanize(i.trim()));
 
-    // Species, in file order: (internal name, species).
+    // Species, in file order: (internal name, species). Old style sections are numbers
+    // with an InternalName line; new style sections are the internal name.
     let mut list: Vec<(String, Species)> = Vec::new();
-    for text in read(&|n: &str| n.starts_with("pokemon") && !n.contains("form")) {
-        let mut cur: Option<(String, Species)> = None;
-        let mut t2: Option<u8> = None;
-        let flush = |cur: &mut Option<(String, Species)>, t2: &mut Option<u8>, list: &mut Vec<(String, Species)>| {
-            if let Some((i, mut s)) = cur.take() {
-                if let (Some((a, _)), Some(b)) = (s.types, t2.take()) {
-                    s.types = Some((a, b));
-                }
-                if s.name.is_empty() {
-                    s.name = crate::bank::dex::humanize(&i);
-                }
-                list.push((i, s));
+    for text in read(&crate::bank::essentials::is_species_file) {
+        for sec in crate::bank::essentials::pbs_sections(&text) {
+            let internal = sec.get("InternalName").map(str::to_string).unwrap_or_else(|| if sec.head.parse::<u32>().is_ok() { String::new() } else { sec.head.clone() });
+            let mut s = Species { name: sec.get("Name").map(str::to_string).unwrap_or_default(), ..Default::default() };
+            if s.name.is_empty() {
+                s.name = crate::bank::dex::humanize(&internal);
             }
-            *t2 = None;
-        };
-        for l in text.lines() {
-            let l = l.trim().trim_start_matches('\u{feff}');
-            if let Some(sec) = l.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
-                flush(&mut cur, &mut t2, &mut list);
-                // New style: the section is the internal name; old style: a number.
-                let sec = sec.split(',').next().unwrap_or(sec).trim().to_string();
-                cur = Some((if sec.parse::<u32>().is_ok() { String::new() } else { sec }, Species::default()));
-                continue;
-            }
-            let (Some((i, s)), Some((k, v))) = (cur.as_mut(), l.split_once('=')) else { continue };
-            let v = v.trim();
-            match k.trim() {
-                "Name" => s.name = v.to_string(),
-                "InternalName" => *i = v.to_string(),
-                "Type1" => s.types = type_named(v).map(|t| (t, t)),
-                "Type2" => t2 = type_named(v),
-                "Types" => {
+            s.types = match sec.get("Types") {
+                Some(v) => {
                     let mut it = v.split(',').filter_map(type_named);
-                    s.types = it.next().map(|a| (a, it.next().unwrap_or(a)));
+                    it.next().map(|a| (a, it.next().unwrap_or(a)))
                 }
-                "BaseStats" => {
-                    let b: Vec<u8> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-                    if b.len() == 6 {
-                        // HP, Atk, Def, Speed, Sp. Atk, Sp. Def.
-                        s.stats = Some([b[0], b[1], b[2], b[4], b[5], b[3]]);
-                    }
+                None => sec.get("Type1").and_then(type_named).map(|a| (a, sec.get("Type2").and_then(type_named).unwrap_or(a))),
+            };
+            if let Some(v) = sec.get("BaseStats") {
+                let b: Vec<u8> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                if b.len() == 6 {
+                    // HP, Atk, Def, Speed, Sp. Atk, Sp. Def.
+                    s.stats = Some([b[0], b[1], b[2], b[4], b[5], b[3]]);
                 }
-                "Moves" => {
-                    let f: Vec<&str> = v.split(',').collect();
-                    s.learnset = f.chunks_exact(2).filter_map(|c| Some((c[0].trim().parse().ok()?, move_name(c[1])))).collect();
-                }
-                "Pokedex" => s.entry = Some(tidy(v)),
-                _ => {}
             }
+            if let Some(v) = sec.get("Moves") {
+                let f: Vec<&str> = v.split(',').collect();
+                s.learnset = f.chunks_exact(2).filter_map(|c| Some((c[0].trim().parse().ok()?, move_name(c[1])))).collect();
+            }
+            s.entry = sec.get("Pokedex").map(tidy);
+            list.push((internal, s));
         }
-        flush(&mut cur, &mut t2, &mut list);
     }
     if list.is_empty() {
         return None;

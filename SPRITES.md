@@ -18,7 +18,9 @@ after that. Pokémon are matched by National Dex number and shininess (fakemon b
 | Pokémon Essentials fan games | the game's `Graphics` folder, numbered as its `PBS/pokemon.txt` numbers them (animated strips show their first frame) |
 | 3DS games, other GBA hacks | none: borrowed from another of your games (official first) |
 
-`lantern --bank-sprites` reports what each game got.
+The main Pokédex borrows only from official games and hacks / fan games that agree with
+the official facts; a species none of those has stays blank until the box icons are
+downloaded. `lantern --bank-sprites` reports what each game got.
 
 ## Box icons (PokéSprite and PKHeX)
 

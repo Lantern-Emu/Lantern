@@ -39,6 +39,59 @@ pub fn is_essentials(game_dir: &Path) -> bool {
         && (game_dir.join("Data").exists() || game_dir.join("Game.rgssad").exists())
 }
 
+/// One section of a PBS text file: its header (up to any comma: "25", "PIKACHU" from
+/// "[PIKACHU,1]") and its Key = Value lines, in order.
+pub struct PbsSection {
+    pub head: String,
+    pub fields: Vec<(String, String)>,
+}
+
+/// The sections of a PBS text file (comments and blank lines skipped, a byte-order mark
+/// allowed). Every reader of PBS files goes through here.
+pub fn pbs_sections(text: &str) -> Vec<PbsSection> {
+    let mut out: Vec<PbsSection> = Vec::new();
+    for l in text.lines() {
+        let l = l.trim().trim_start_matches('\u{feff}');
+        if l.is_empty() || l.starts_with('#') {
+            continue;
+        }
+        if let Some(h) = l.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
+            out.push(PbsSection { head: h.split(',').next().unwrap_or(h).trim().to_string(), fields: Vec::new() });
+        } else if let (Some(sec), Some((k, v))) = (out.last_mut(), l.split_once('=')) {
+            sec.fields.push((k.trim().to_string(), v.trim().to_string()));
+        }
+    }
+    out
+}
+
+impl PbsSection {
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.fields.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+}
+
+/// Is this PBS file (lower-case name) one of species? pokemon.txt and add-ons like
+/// pokemon_base_Gen_9_Pack.txt; forms and metrics (sprite positions) files aren't.
+pub fn is_species_file(name: &str) -> bool {
+    name.starts_with("pokemon") && name.ends_with(".txt") && !name.contains("form") && !name.contains("metrics")
+}
+
+/// A game's species files (see `is_species_file`), in name order.
+pub fn pbs_species_files(pbs: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(pbs)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|f| {
+            let n = f.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+            is_species_file(&n)
+        })
+        .collect();
+    v.sort();
+    v
+}
+
 /// Number -> internal name maps from the game's PBS text files, if it ships them.
 struct Pbs {
     species: HashMap<i64, String>,
@@ -46,19 +99,21 @@ struct Pbs {
     items: HashMap<i64, String>,
 }
 
-fn load_pbs(game_dir: &Path) -> Pbs {
+/// The game's own species numbers -> internal names (old-style numbered sections).
+fn pbs_species(game_dir: &Path) -> HashMap<i64, String> {
     let mut species = HashMap::new();
-    if let Ok(t) = std::fs::read_to_string(game_dir.join("PBS/pokemon.txt")) {
-        let mut cur: Option<i64> = None;
-        for l in t.lines() {
-            let l = l.trim().trim_start_matches('\u{feff}');
-            if let Some(n) = l.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
-                cur = n.trim().parse().ok();
-            } else if let (Some(c), Some(name)) = (cur, l.strip_prefix("InternalName=")) {
-                species.insert(c, name.trim().to_string());
+    for f in pbs_species_files(&game_dir.join("PBS")) {
+        let Ok(b) = std::fs::read(&f) else { continue };
+        for sec in pbs_sections(&String::from_utf8_lossy(&b)) {
+            if let (Ok(n), Some(name)) = (sec.head.parse(), sec.get("InternalName")) {
+                species.insert(n, name.to_string());
             }
         }
     }
+    species
+}
+
+fn load_pbs(game_dir: &Path) -> Pbs {
     let csv_map = |f: &str| {
         let mut m = HashMap::new();
         if let Ok(t) = std::fs::read_to_string(game_dir.join("PBS").join(f)) {
@@ -73,15 +128,16 @@ fn load_pbs(game_dir: &Path) -> Pbs {
         }
         m
     };
-    Pbs { species, moves: csv_map("moves.txt"), items: csv_map("items.txt") }
+    Pbs { species: pbs_species(game_dir), moves: csv_map("moves.txt"), items: csv_map("items.txt") }
 }
 
 /// The game's own species numbers by internal name (ident form), from PBS/pokemon.txt;
-/// None when it ships no PBS. Older games name battlers by these numbers, which leave
-/// the National Dex's after their own additions (Pokémon Z puts Missingno at 908).
+/// None when it ships no numbered PBS. Older games name battlers by these numbers,
+/// which leave the National Dex's after their own additions (Pokémon Z puts Missingno
+/// at 908).
 pub fn species_numbers(game_dir: &Path) -> Option<HashMap<String, u16>> {
-    let pbs = load_pbs(game_dir);
-    (!pbs.species.is_empty()).then(|| pbs.species.into_iter().filter_map(|(n, s)| Some((super::dex::ident(&s), u16::try_from(n).ok()?))).collect())
+    let species = pbs_species(game_dir);
+    (!species.is_empty()).then(|| species.into_iter().filter_map(|(n, s)| Some((super::dex::ident(&s), u16::try_from(n).ok()?))).collect())
 }
 
 /// Finds the first value (breadth-first, a few levels down) matching `pred`.

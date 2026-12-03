@@ -317,11 +317,9 @@ impl DexView {
         }
     }
 
+    /// The library's shelf decides (each game's Pokédex data copies it).
     fn is_official(&self, title: &str) -> bool {
-        match self.lib.games.iter().find(|g| g.title == title) {
-            Some(g) => crate::game_kind(g) == "official",
-            None => self.game(title).is_some_and(|g| g.kind == "official"),
-        }
+        self.lib.games.iter().find(|g| g.title == title).is_some_and(|g| crate::game_kind(g) == "official")
     }
 
     /// Does the main Pokédex count this game? Official games unless ticked out; Lantern
@@ -892,7 +890,11 @@ impl DexView {
             None => self.owned.get(&k).and_then(|o| o.first()).map(|e| self.saves[e.0].title.clone()).unwrap_or_default(),
         };
         let want = crate::sprites::Want { national: (k < FAKEMON).then_some(k as u16), species: self.name(k), shiny, form: 0, female: false, gen: 0 };
-        let Some(path) = crate::sprites::find(&self.lib, &title, &want) else { return false };
+        let path = match &self.which {
+            Some(_) => crate::sprites::find(&self.lib, &title, &want),
+            None => crate::sprites::find_official(&self.lib, &title, &want),
+        };
+        let Some(path) = path else { return false };
         let tex = self.tex.entry((path.clone(), grey, size as u32)).or_insert_with(|| sprite_texture(gfx, &path, size, grey));
         let Some((t, w, h)) = tex else { return false };
         draw_sprite_at(gfx, t, *w, *h, x, y, size, alpha);
@@ -1123,13 +1125,16 @@ impl DexView {
         let num = if k < FAKEMON { format!("#{k:04}") } else { "new".into() };
         gfx.text(&num, 16.0, true, x, yy + 10.0, accent, Align::Left);
         let nw = gfx.text(&self.name(k), 30.0, true, x + 64.0, yy, WHITE, Align::Left);
+        let mut name_end = x + 64.0 + nw;
         if self.shiny {
-            gfx.text("✦ shiny", 16.0, true, x + 64.0 + nw + 12.0, yy + 12.0, rgba(255, 215, 110, 255), Align::Left);
+            name_end += 12.0 + gfx.text("✦ shiny", 16.0, true, name_end + 12.0, yy + 12.0, rgba(255, 215, 110, 255), Align::Left);
         }
         let more = if full { "Less" } else { "More" };
         let xw = crate::button_chip_width(gfx, "X", more, 16.0, self.xbox);
         crate::button_chip(gfx, "X", more, x + w - xw, yy + 8.0, 16.0, self.xbox, Some(Hit::Item(PANEL, 0)));
-        if !have {
+        // Left out when a long name reaches it ("In your saves" below says the same).
+        let label_w = gfx.measure("not in your saves", 15.0, true).0;
+        if !have && name_end + 16.0 <= x + w - xw - 18.0 - label_w {
             gfx.text("not in your saves", 15.0, true, x + w - xw - 18.0, yy + 12.0, dim, Align::Right);
         }
         yy += 48.0;

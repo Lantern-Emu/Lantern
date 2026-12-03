@@ -622,24 +622,48 @@ static PERSONAL_B2W2: &[u8] = include_bytes!("../../data/personal/b2w2.bin");
 static PERSONAL_AO: &[u8] = include_bytes!("../../data/personal/ao.bin");
 static PERSONAL_UU: &[u8] = include_bytes!("../../data/personal/uu.bin");
 
+/// The official species table for a generation (5: Black 2 / White 2, 6: Omega Ruby /
+/// Alpha Sapphire, else Ultra Sun / Ultra Moon): its bytes, entry size and last species.
+fn table(gen: u8) -> (&'static [u8], usize, u16) {
+    match gen {
+        5 => (PERSONAL_B2W2, 0x4C, 649),
+        6 => (PERSONAL_AO, 0x50, 721),
+        _ => (PERSONAL_UU, 0x54, 807),
+    }
+}
+
+/// A species' entry in a generation's table, or its alternate form's (forms have their
+/// own entries, found through the species' form index; one the table doesn't have
+/// gives the usual entry). None outside the table's species. Every table read goes here.
+fn entry(gen: u8, species: u16, form: u8) -> Option<&'static [u8]> {
+    let (t, size, last) = table(gen);
+    if species == 0 || species > last {
+        return None;
+    }
+    let at = |i: usize| t.get(i * size..(i + 1) * size);
+    let e = at(species as usize)?;
+    let (index, count) = (u16::from_le_bytes([e[0x1C], e[0x1D]]) as usize, e[0x20]);
+    if form == 0 || index == 0 || form >= count {
+        return Some(e);
+    }
+    at(index + form as usize - 1)
+}
+
+/// How many forms a species has in a generation's table (1 for none).
+fn form_count(gen: u8, species: u16) -> u8 {
+    entry(gen, species, 0).map(|e| if u16::from_le_bytes([e[0x1C], e[0x1D]]) == 0 { 1 } else { e[0x20].max(1) }).unwrap_or(0)
+}
+
 /// A species' two types (the same twice for one type), as the games number them
 /// (0 Normal … 17 Fairy), from the Ultra Sun / Ultra Moon table: #1–#807.
 pub fn types(species: u16) -> Option<(u8, u8)> {
-    if species == 0 || species > 807 {
-        return None;
-    }
-    let e = PERSONAL_UU.get(species as usize * 0x54..species as usize * 0x54 + 8)?;
-    Some((e[6], e[7]))
+    types_form(species, 0)
 }
 
 /// Base stats (HP, Attack, Defense, Speed, Sp. Atk, Sp. Def, as the table orders
 /// them), from the Ultra Sun / Ultra Moon table: #1–#807.
 pub fn base_stats(species: u16) -> Option<[u8; 6]> {
-    if species == 0 || species > 807 {
-        return None;
-    }
-    let e = PERSONAL_UU.get(species as usize * 0x54..species as usize * 0x54 + 6)?;
-    Some([e[0], e[1], e[2], e[3], e[4], e[5]])
+    entry(7, species, 0).map(|e| [e[0], e[1], e[2], e[3], e[4], e[5]])
 }
 
 /// A species' (types, base stats in the table's HP Atk Def Spe SpA SpD order), its
@@ -647,50 +671,24 @@ pub fn base_stats(species: u16) -> Option<[u8; 6]> {
 /// Gens 3–5 have them), Omega Ruby / Alpha Sapphire, Ultra Sun / Ultra Moon. Gen 6
 /// retyped some (Fairy) and Gens 6–7 raised some stats, so each is official for its time.
 pub fn official_versions(species: u16) -> Vec<((u8, u8), [u8; 6])> {
-    let mut v = Vec::new();
-    for (t, size, last) in [(PERSONAL_B2W2, 0x4C, 649), (PERSONAL_AO, 0x50, 721), (PERSONAL_UU, 0x54, 807)] {
-        if species < 1 || species > last {
-            continue;
-        }
-        let entry = |i: usize| t.get(i * size..(i + 1) * size);
-        let Some(e) = entry(species as usize) else { continue };
-        let (index, count) = (u16::from_le_bytes([e[0x1C], e[0x1D]]) as usize, e[0x20] as usize);
-        let forms = if index == 0 { 0 } else { count.saturating_sub(1) };
-        for f in std::iter::once(e).chain((0..forms).filter_map(|i| entry(index + i))) {
-            v.push(((f[6], f[7]), [f[0], f[1], f[2], f[3], f[4], f[5]]));
-        }
-    }
-    v
+    [5, 6, 7]
+        .into_iter()
+        .flat_map(|gen| (0..form_count(gen, species)).filter_map(move |f| entry(gen, species, f)))
+        .map(|e| ((e[6], e[7]), [e[0], e[1], e[2], e[3], e[4], e[5]]))
+        .collect()
 }
 
 /// Types of one form: alternate forms have their own entries in the species table
 /// (Alolan Raichu is Electric / Psychic). Falls back to the species' usual types.
 pub fn types_form(species: u16, form: u8) -> Option<(u8, u8)> {
-    let base = types(species)?;
-    if form == 0 {
-        return Some(base);
-    }
-    let e = PERSONAL_UU.get(species as usize * 0x54..species as usize * 0x54 + 0x54)?;
-    let (index, count) = (u16::from_le_bytes([e[0x1C], e[0x1D]]) as usize, e[0x20]);
-    if index == 0 || form >= count {
-        return Some(base);
-    }
-    let f = PERSONAL_UU.get((index + form as usize - 1) * 0x54..(index + form as usize - 1) * 0x54 + 8)?;
-    Some((f[6], f[7]))
+    entry(7, species, form).map(|e| (e[6], e[7]))
 }
 
 /// A species' (or form's) abilities from the Gen 7 table: [first, second, hidden], as
 /// names (None where it has no such ability).
 pub fn species_abilities(species: u16, form: u8) -> Option<[Option<String>; 3]> {
-    let e = PERSONAL_UU.get(species as usize * 0x54..species as usize * 0x54 + 0x54)?;
-    let (index, count) = (u16::from_le_bytes([e[0x1C], e[0x1D]]) as usize, e[0x20]);
-    let e = if form > 0 && index != 0 && form < count {
-        PERSONAL_UU.get((index + form as usize - 1) * 0x54..(index + form as usize - 1) * 0x54 + 0x54)?
-    } else {
-        e
-    };
-    let a = [e[0x18], e[0x19], e[0x1A]];
-    Some(a.map(|id| super::dex::ability_name(id as u16)))
+    let e = entry(7, species, form)?;
+    Some([e[0x18], e[0x19], e[0x1A]].map(|id| super::dex::ability_name(id as u16)))
 }
 
 /// Is `ability` this species' hidden ability? (Some hacks give it without setting the
@@ -708,14 +706,7 @@ pub fn is_hidden_ability(species: u16, form: u8, ability: Option<&str>) -> bool 
 
 /// (abilities [1, 2, hidden], base friendship) of a species in a generation's table.
 fn personal(gen: u8, species: u16) -> Option<([u8; 3], u8)> {
-    let (t, size) = match gen {
-        5 => (PERSONAL_B2W2, 0x4C),
-        6 => (PERSONAL_AO, 0x50),
-        _ => (PERSONAL_UU, 0x54),
-    };
-    let o = species as usize * size;
-    let e = t.get(o..o + size)?;
-    Some(([e[0x18], e[0x19], e[0x1A]], e[0x14]))
+    entry(gen, species, 0).map(|e| ([e[0x18], e[0x19], e[0x1A]], e[0x14]))
 }
 
 fn put_utf16(b: &mut [u8], o: usize, s: &str, chars: usize) {
@@ -857,12 +848,7 @@ pub fn pk6_to_pk7(raw: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 fn personal_gender(gen: u8, species: u16) -> Option<u8> {
-    let (t, size) = match gen {
-        5 => (PERSONAL_B2W2, 0x4C),
-        6 => (PERSONAL_AO, 0x50),
-        _ => (PERSONAL_UU, 0x54),
-    };
-    t.get(species as usize * size + 0x12).copied()
+    entry(gen, species, 0).map(|e| e[0x12])
 }
 
 /// A Pokémon from a CFRU hack (Unbound and friends: unencrypted Gen 3 layout, the hack's
