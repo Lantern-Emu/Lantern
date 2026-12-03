@@ -3617,7 +3617,7 @@ fn run() -> Result<(), String> {
     // Show something while artwork loads.
     gfx.canvas.set_draw_color(settings::theme().bg);
     gfx.canvas.clear();
-    gfx.canvas.present();
+    gfx.present();
 
     if std::env::var_os("LANTERN_GLTEST").is_some() {
         let hw = retro::HwRequest { context_type: 3, major: 4, minor: 3, depth: true, stencil: true, bottom_left: true, reset: None, destroy: None };
@@ -3915,7 +3915,7 @@ fn run() -> Result<(), String> {
                             }
                         }
                     }
-                    app.gfx.canvas.present();
+                    app.gfx.present();
                     std::thread::sleep(Duration::from_millis(16));
                     continue;
                 }
@@ -5017,7 +5017,7 @@ fn run() -> Result<(), String> {
         }
         drop(draw_step);
         let _present = diag::step("presenting the frame");
-        app.gfx.canvas.present();
+        app.gfx.present();
     }
 
     if let Mode::Playing(s) = &mode {
