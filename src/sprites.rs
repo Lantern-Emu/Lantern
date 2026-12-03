@@ -68,6 +68,17 @@ fn cached(title: &str, w: &Want) -> PathBuf {
     game_dir(title).join(format!("{}.png", w.key()))
 }
 
+/// An Essentials game's sprites cached before battlers followed its own numbering
+/// (wrong past #905 in Pokémon Z, Axon…): dropped once, to be read again.
+fn forget_national_numbering(title: &str) {
+    let mark = game_dir(title).join("pbs-numbers");
+    if !mark.exists() {
+        let _ = std::fs::remove_dir_all(game_dir(title));
+        let _ = std::fs::create_dir_all(game_dir(title));
+        let _ = std::fs::write(mark, b"");
+    }
+}
+
 /// Marks a sprite the game turned out not to have, so it isn't looked for again.
 fn missing(title: &str, w: &Want) -> PathBuf {
     game_dir(title).join(format!("{}.none", w.key()))
@@ -615,6 +626,9 @@ pub fn warm_wants(lib: &Library, wants: Vec<(String, Want)>) -> Option<std::thre
     let games: Vec<Game> = lib.games.clone();
     Some(std::thread::spawn(move || {
         for (title, wants) in jobs {
+            if let Some(Source::Essentials(_)) = games.iter().find(|g| g.title == title).and_then(source) {
+                forget_national_numbering(&title);
+            }
             let todo: Vec<Want> = wants.into_iter().filter(|w| !cached(&title, w).exists() && !missing(&title, w).exists()).collect();
             if todo.is_empty() {
                 continue;
@@ -628,7 +642,10 @@ pub fn warm_wants(lib: &Library, wants: Vec<(String, Want)>) -> Option<std::thre
                 Source::Gba(p) => std::fs::read(p).ok().map(|rom| gba_sprites(&rom, &todo)),
                 Source::Gen4(p) => gen4_sprites(p, &todo),
                 Source::Gen5(p) => gen5_sprites(p, &todo),
-                Source::Essentials(d) => Some(todo.iter().map(|w| (w.clone(), essentials_sprite(d, w))).collect()),
+                Source::Essentials(d) => {
+                    let nums = crate::bank::essentials::species_numbers(d);
+                    Some(todo.iter().map(|w| (w.clone(), essentials_sprite(d, nums.as_ref(), w))).collect())
+                }
             }))
             .unwrap_or_else(|_| Some(todo.iter().map(|w| (w.clone(), None)).collect()));
             for (w, img) in made.unwrap_or_default() {
@@ -1035,8 +1052,9 @@ fn lookup(dir: &Path, name: &str) -> Option<PathBuf> {
 
 /// The species' front sprite from an Essentials game's Graphics folder. Newer games keep
 /// Graphics/Pokemon/Front/SPECIES.png (shinies in "Front shiny"); older ones
-/// Graphics/Battlers/025.png and 025s.png; Rejuvenation a folder per species.
-fn essentials_sprite(dir: &Path, w: &Want) -> Option<RgbaImage> {
+/// Graphics/Battlers/025.png and 025s.png, numbered as the game's PBS numbers them
+/// (`nums`; the National Dex without one); Rejuvenation a folder per species.
+fn essentials_sprite(dir: &Path, nums: Option<&HashMap<String, u16>>, w: &Want) -> Option<RgbaImage> {
     let g = dir.join("Graphics");
     let sym = match w.national {
         Some(29) => "NIDORANfE".to_string(),
@@ -1050,7 +1068,11 @@ fn essentials_sprite(dir: &Path, w: &Want) -> Option<RgbaImage> {
         tries.extend(lookup(&f, &format!("{sym}.png")));
     }
     let bat = g.join("Battlers");
-    if let Some(n) = w.national {
+    let own = match nums {
+        Some(m) => m.get(&ident(&sym)).copied(),
+        None => w.national,
+    };
+    if let Some(n) = own {
         let s = if w.shiny { "s" } else { "" };
         tries.extend(lookup(&bat, &format!("{n:03}{s}.png")));
         let sub = if w.shiny { "FrontShiny" } else { "Front" };

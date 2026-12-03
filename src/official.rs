@@ -165,6 +165,18 @@ pub const STAT_NAMES: [&str; 6] = ["HP", "Attack", "Defense", "Sp. Atk", "Sp. De
 /// The same, short enough for a stat bar.
 pub const STAT_SHORT: [&str; 6] = ["HP", "Atk", "Def", "Sp. Atk", "Sp. Def", "Speed"];
 
+/// Base stats changed after Gen 7 (HP Atk Def Sp. Atk Sp. Def Speed), for checking
+/// games against: Aegislash's Shield Forme in Gen 8, Cresselia in Gen 9.
+pub const LATER_STATS: &[(u16, [u8; 6])] = &[(681, [60, 50, 140, 50, 140, 60]), (488, [120, 70, 110, 75, 120, 85])];
+
+/// Names in official games' species tables that aren't species: eggs, placeholders
+/// and Black 2 / White 2's Pokéstar Studios props (which their hacks keep).
+pub const NOT_SPECIES: &[&str] = &[
+    "Egg", "Bad Egg", "Missingno", "Ufo", "Ufo 2", "Brycen-Man", "MT", "MT2", "Transport", "Giant ♀", "Giant ♀ 2", "Humanoid", "Monster",
+    "F-00", "F-002", "Spirit", "White Door", "Black Door", "Black Belt", "Prop U1", "Prop U2", "Prop H1", "Prop M1", "Prop M2", "Prop T1",
+    "Prop O1", "Prop O2", "Prop C1", "Prop C2", "Prop G1", "Prop W1", "Prop W2", "Prop R1", "Prop R2", "Prop K1",
+];
+
 /// Growth rates by PokeAPI id (species.tsv column 3); 0 is unused.
 pub const GROWTH: [&str; 7] = ["", "Slow", "Medium Fast", "Fast", "Medium Slow", "Erratic", "Fluctuating"];
 

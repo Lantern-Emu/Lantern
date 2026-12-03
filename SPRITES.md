@@ -15,7 +15,7 @@ after that. Pokémon are matched by National Dex number and shininess (fakemon b
 | FireRed and GBA hacks built on it (Unbound…) | the ROM's sprite tables |
 | Diamond / Pearl / Platinum / HeartGold / SoulSilver and hacks | the ROM's sprite archive |
 | Black / White / Black 2 / White 2 and hacks | the ROM's sprite archive |
-| Pokémon Essentials fan games | the game's `Graphics` folder (animated strips show their first frame) |
+| Pokémon Essentials fan games | the game's `Graphics` folder, numbered as its `PBS/pokemon.txt` numbers them (animated strips show their first frame) |
 | 3DS games, other GBA hacks | none: borrowed from another of your games (official first) |
 
 `lantern --bank-sprites` reports what each game got.

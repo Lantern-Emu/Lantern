@@ -1,8 +1,11 @@
 //! The Poké Bank's Pokédex.
 //!
-//! Two kinds: the main Pokédex (every real species; data and saves from the games ticked
-//! in its Games list, the official ones unless changed), and one per ROM hack / fan game
-//! with that game's own species, entries, stats, moves and places. Everything shown comes
+//! Two kinds: the main Pokédex (every real species, with the official facts: names,
+//! types, stats; data and saves from the games ticked in its Games list, the official
+//! ones unless changed), and one per ROM hack / fan game with that game's own species,
+//! entries, stats, moves and places. A hack or fan game that contradicts the official
+//! facts (species of its own, changed types or stats; see dexdata::disagreement) has
+//! only its own Pokédex and can't be ticked into the main one. Everything shown comes
 //! from the games themselves (see dexdata.rs); new games and changed saves are picked up
 //! while it's open.
 //!
@@ -288,14 +291,30 @@ impl DexView {
         self.games.iter().filter(|g| g.kind != "official").collect()
     }
 
-    /// Every game the main Pokédex can count, as the home page names them, and Lantern
-    /// Bank's storage.
+    /// The Games list: official games, Lantern Bank's storage, the hacks and fan games
+    /// that agree with the official facts, then those that don't (own Pokédex only).
     fn game_choices(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.lib.games.iter().map(|g| g.title.clone()).collect();
+        let titles = || self.lib.games.iter().map(|g| g.title.clone());
+        let mut v: Vec<String> = titles().filter(|t| self.is_official(t)).collect();
         if self.saves.iter().any(|s| s.is_bank) {
             v.push("Lantern Bank".into());
         }
+        v.extend(titles().filter(|t| !self.is_official(t) && self.conflict(t).is_none()));
+        v.extend(titles().filter(|t| !self.is_official(t) && self.conflict(t).is_some()));
         v
+    }
+
+    /// Why this game can't count in the main Pokédex: where it contradicts the official
+    /// facts, or that its data can't be checked. None for official games and the Bank.
+    fn conflict(&self, title: &str) -> Option<String> {
+        if title == "Lantern Bank" || self.is_official(title) {
+            return None;
+        }
+        match self.game(title) {
+            Some(g) => g.differs.clone(),
+            None if dexdata::reading() => Some("still being read".into()),
+            None => Some("Lantern can't read its Pokédex to check it".into()),
+        }
     }
 
     fn is_official(&self, title: &str) -> bool {
@@ -305,13 +324,14 @@ impl DexView {
         }
     }
 
-    /// Does the main Pokédex count this game? Official games unless ticked out; hacks,
-    /// fan games and Lantern Bank only when ticked in.
+    /// Does the main Pokédex count this game? Official games unless ticked out; Lantern
+    /// Bank and hacks or fan games that agree with the official facts only when ticked
+    /// in; ones that contradict them never.
     fn counted(&self, title: &str) -> bool {
         if title != "Lantern Bank" && self.is_official(title) {
             !self.exclude.iter().any(|t| t == title)
         } else {
-            self.include.iter().any(|t| t == title)
+            self.include.iter().any(|t| t == title) && self.conflict(title).is_none()
         }
     }
 
@@ -456,8 +476,17 @@ impl DexView {
             Chip::Gender => GENDERS.iter().map(|s| s.to_string()).collect(),
             Chip::Gen => std::iter::once("Any".to_string()).chain((1..=9).map(|g| format!("Generation {g}"))).collect(),
             Chip::Caught => vec!["Any".into(), "Caught".into(), "Not caught".into()],
-            Chip::Dex => std::iter::once("Main Pokédex".to_string()).chain(self.hack_games().iter().map(|g| format!("{} Pokédex", g.title))).collect(),
-            Chip::Games => self.game_choices().iter().map(|t| format!("{}  {}", if self.counted(t) { "✓" } else { "  " }, t)).collect(),
+            Chip::Dex => std::iter::once("Main Pokédex (official)".to_string())
+                .chain(self.hack_games().iter().map(|g| format!("{} Pokédex{}", g.title, if g.differs.is_some() { "  (own facts)" } else { "" })))
+                .collect(),
+            Chip::Games => self
+                .game_choices()
+                .iter()
+                .map(|t| match self.conflict(t) {
+                    Some(_) => format!("✕  {t} (own Pokédex only)"),
+                    None => format!("{}  {}", if self.counted(t) { "✓" } else { "  " }, t),
+                })
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -700,7 +729,9 @@ impl DexView {
             Chip::Games => {
                 // Ticks stay open so several can be changed.
                 let opts = self.game_choices();
-                if let Some(t) = opts.get(k) {
+                if let Some(why) = opts.get(k).and_then(|t| self.conflict(t).map(|w| (t, w))).map(|(t, w)| format!("{t}: {w}, so it has only its own Pokédex")) {
+                    self.toast = Some(why);
+                } else if let Some(t) = opts.get(k) {
                     let on = self.counted(t);
                     let official = t != "Lantern Bank" && self.is_official(t);
                     let list = if official { &mut self.exclude } else { &mut self.include };
