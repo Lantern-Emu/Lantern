@@ -52,6 +52,22 @@ pub fn ability_from_ident(name: &str) -> Option<String> {
     ability_names().iter().find(|n| !n.is_empty() && ident(n) == id).map(|n| n.to_string())
 }
 
+/// Letters to add, drop or change to turn `a` into `b`.
+fn edits(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for j in 0..b.len() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + (x != b[j]) as usize).min(row[j] + 1).min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+
 impl Dex {
     /// An ability named by a fan game (an internal name like INTIMIDATE): the official
     /// name if it's one, else tidied up ("CURSEDSKIN" -> "Cursedskin").
@@ -138,8 +154,10 @@ impl Dex {
 
     /// The National Dex number of an official Pokémon, by its species name as a game
     /// spells it ("Nidoran♀", "NIDORANfE", "MR_MIME"), or None when no official Pokémon
-    /// has that name (a fakemon). Gen 3 ROMs cut names to 10 letters, so a name that
-    /// long also matches the one official name it starts.
+    /// has that name (a fakemon). Older games fit names in 10 letters, cut ("Fletchindr")
+    /// or squeezed ("Flechinder", "Blacefalon"), so a name of 9 letters or more also
+    /// matches the one official name it starts, or else the one nearest official name a
+    /// letter or two longer and at most two letters off. Every reader matches names here.
     pub fn official(&self, name: &str) -> Option<u16> {
         let key = ident(&name.replace('♀', "f").replace('♂', "m"));
         if key.is_empty() {
@@ -148,13 +166,27 @@ impl Dex {
         if let Some(&n) = self.by_ident.get(&key) {
             return Some(n);
         }
-        if key.len() >= 9 {
-            let mut hits = self.species.iter().filter(|(_, s)| ident(&s.name).starts_with(&key)).map(|(&n, _)| n);
-            if let (Some(n), None) = (hits.next(), hits.next()) {
-                return Some(n);
-            }
+        if key.len() < 9 {
+            return None;
         }
-        None
+        let mut hits = self.species.iter().filter(|(_, s)| ident(&s.name).starts_with(&key)).map(|(&n, _)| n);
+        if let (Some(n), None) = (hits.next(), hits.next()) {
+            return Some(n);
+        }
+        let mut near: Vec<(usize, u16)> = self
+            .species
+            .iter()
+            .filter_map(|(&n, s)| {
+                let o = ident(&s.name);
+                (o.len() > key.len() && o.len() <= key.len() + 2).then(|| (edits(&key, &o), n))
+            })
+            .filter(|(d, _)| *d <= 2)
+            .collect();
+        near.sort();
+        match near.as_slice() {
+            [(d, n), rest @ ..] if rest.first().is_none_or(|(d2, _)| d2 > d) => Some(*n),
+            _ => None,
+        }
     }
 
     /// Sanity check for a species from a game that may have fakemon: the name, when the

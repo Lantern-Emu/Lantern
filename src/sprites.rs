@@ -158,16 +158,27 @@ fn reach(s: &Source) -> u16 {
 /// own species). Without PokéSprite: the game's sprite, else another game's copy of the
 /// species (official games first). None until the scan has made one.
 pub fn find(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
+    remembered(lib, title, w, false)
+}
+
+/// The same for the main Pokédex: the downloaded icon, else a sprite from `title` or
+/// another game only when the main Pokédex may draw on it (official games and those
+/// that agree with the official facts; see dexdata::agrees). None otherwise.
+pub fn find_official(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
+    remembered(lib, title, w, true)
+}
+
+fn remembered(lib: &Library, title: &str, w: &Want, official_only: bool) -> Option<PathBuf> {
     // Screens ask for every visible sprite each frame; the answer is remembered for a
     // moment so that isn't several file checks per sprite per frame. Short enough that a
     // sprite decoded in the background shows up almost at once.
-    let key = (title.to_string(), w.clone());
+    let key = (format!("{}{title}", if official_only { "\u{1}" } else { "" }), w.clone());
     if let Some((at, p)) = FOUND.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(&key) {
         if at.elapsed().as_millis() < 1500 {
             return p.clone();
         }
     }
-    let p = find_now(lib, title, w);
+    let p = find_now(lib, title, w, official_only);
     let mut c = FOUND.lock().unwrap_or_else(|e| e.into_inner());
     let c = c.get_or_insert_with(HashMap::new);
     if c.len() > 20_000 {
@@ -185,16 +196,17 @@ pub fn forget() {
     *FOUND.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-fn find_now(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
+fn find_now(lib: &Library, title: &str, w: &Want, official_only: bool) -> Option<PathBuf> {
     if let Some(p) = icon(w) {
         return Some(p);
     }
-    let own = cached(title, &Want { form: 0, female: false, gen: 0, ..w.clone() });
-    if own.exists() {
+    let base = Want { form: 0, female: false, gen: 0, ..w.clone() };
+    let own = cached(title, &base);
+    if own.exists() && (!official_only || crate::dexdata::agrees(lib, title)) {
         return Some(own);
     }
     w.national?;
-    fallbacks(lib, title).into_iter().map(|t| cached(&t, &Want { form: 0, female: false, gen: 0, ..w.clone() })).find(|p| p.exists())
+    fallbacks(lib, title, official_only).into_iter().map(|t| cached(&t, &base)).find(|p| p.exists())
 }
 
 // ---- Downloaded icons (PokéSprite and PKHeX; see spritefetch.rs) ------------
@@ -523,11 +535,13 @@ pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
 
 /// Other games to borrow a species' sprite from, best first: official DS, official GBA,
 /// then the rest.
-fn fallbacks(lib: &Library, title: &str) -> Vec<String> {
+/// Other games to borrow a species' sprite from, best first; with `official_only`, only
+/// those the main Pokédex may draw on.
+fn fallbacks(lib: &Library, title: &str, official_only: bool) -> Vec<String> {
     let mut v: Vec<(u8, String)> = lib
         .games
         .iter()
-        .filter(|g| g.title != title)
+        .filter(|g| g.title != title && (!official_only || crate::dexdata::agrees(lib, &g.title)))
         .filter_map(|g| {
             let s = source(g)?;
             let official = crate::game_kind(g) == "official";
@@ -561,7 +575,7 @@ pub fn warm_dex(lib: &Library) {
                 std::thread::sleep(std::time::Duration::from_millis(300));
             }
             let wants = (1..=crate::bank_ui::DEX_MAX).map(|n| (String::new(), Want { national: Some(n), species: String::new(), shiny, form: 0, female: false, gen: 0 })).collect();
-            if let Some(h) = warm_wants(&lib, wants) {
+            if let Some(h) = warm_from(&lib, wants, true) {
                 let _ = h.join();
             }
         }
@@ -598,6 +612,12 @@ pub fn warm(lib: &Library, reports: &[GameReport]) -> Option<std::thread::JoinHa
 /// later is covered the first time either screen shows it. Does nothing while an
 /// earlier run is still going.
 pub fn warm_wants(lib: &Library, wants: Vec<(String, Want)>) -> Option<std::thread::JoinHandle<()>> {
+    warm_from(lib, wants, false)
+}
+
+/// warm_wants; with `official_only`, borrowed copies come only from games the main
+/// Pokédex may draw on.
+fn warm_from(lib: &Library, wants: Vec<(String, Want)>, official_only: bool) -> Option<std::thread::JoinHandle<()>> {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return None;
     }
@@ -616,7 +636,7 @@ pub fn warm_wants(lib: &Library, wants: Vec<(String, Want)>) -> Option<std::thre
         }
         // Borrowed copies: the best other game that can have this species.
         if let Some(n) = w.national {
-            if let Some(t) = fallbacks(lib, &title).into_iter().find(|t| {
+            if let Some(t) = fallbacks(lib, &title, official_only).into_iter().find(|t| {
                 lib.games.iter().find(|g| &g.title == t).and_then(source).is_some_and(|s| reach(&s) >= n)
             }) {
                 jobs.entry(t).or_default().insert(w);
