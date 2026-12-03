@@ -139,6 +139,7 @@ pub fn read_mon(raw: &[u8], party: bool, format: &str, max: u16, location: Strin
         format: format.into(),
         raw: Some(raw[..232].to_vec()),
         form: u[0x1D] >> 3,
+        female: u[0x1D] & 2 != 0,
     })
 }
 

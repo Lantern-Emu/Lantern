@@ -310,7 +310,7 @@ impl SavesView {
         let groups = crate::cutecharm::groups();
         let offset = st.as_ref().map(|s| s.original.is_some() as usize).unwrap_or(0);
         let at = st.as_ref().ok().and_then(|s| groups.iter().position(|x| x.psv == s.tsv())).map(|i| i + offset).unwrap_or(0);
-        let sprite = st.as_ref().ok().and_then(|s| s.lead.as_ref()).map(|l| (g.title.clone(), crate::sprites::Want { national: Some(l.national), species: l.species.clone(), shiny: false, form: 0 }));
+        let sprite = st.as_ref().ok().and_then(|s| s.lead.as_ref()).map(|l| (g.title.clone(), crate::sprites::Want { national: Some(l.national), species: l.species.clone(), shiny: false, form: 0, female: false, gen: 0 }));
         if let Some(w) = sprite {
             crate::sprites::warm_wants(&self.lib, vec![w]);
         }
@@ -325,7 +325,7 @@ impl SavesView {
             let wants = list
                 .iter()
                 .filter_map(|gift| gift.mon.as_ref())
-                .map(|m| (g.title.clone(), crate::sprites::Want { national: m.national, species: m.species.clone(), shiny: m.shiny == crate::gifts::GiftShiny::Always, form: 0 }))
+                .map(|m| (g.title.clone(), crate::sprites::Want { national: m.national, species: m.species.clone(), shiny: m.shiny == crate::gifts::GiftShiny::Always, form: 0, female: false, gen: 0 }))
                 .collect();
             crate::sprites::warm_wants(&self.lib, wants);
         }
@@ -872,7 +872,7 @@ impl SavesView {
         // The lead: sprite on the right, the check beside it.
         let size = 96.0f32;
         if let Some(l) = &st.lead {
-            let want = crate::sprites::Want { national: Some(l.national), species: l.species.clone(), shiny: false, form: 0 };
+            let want = crate::sprites::Want { national: Some(l.national), species: l.species.clone(), shiny: false, form: 0, female: false, gen: 0 };
             let title = self.game.as_ref().map(|g| g.title.clone()).unwrap_or_default();
             if let Some(path) = crate::sprites::find(&self.lib, &title, &want) {
                 let tex = self.sprite_tex.entry((path.clone(), size as u32)).or_insert_with(|| crate::bank_ui::sprite_texture(gfx, &path, size, false));
@@ -938,7 +938,7 @@ impl SavesView {
         // Sprite on the right of the facts block, sized to the space that's left.
         let size = 140.0f32.min(w * 0.32);
         let (sx, sy) = (x + w - 28.0 - size, yy);
-        let want = crate::sprites::Want { national: mon.national, species: mon.species.clone(), shiny: mon.shiny == GiftShiny::Always, form: 0 };
+        let want = crate::sprites::Want { national: mon.national, species: mon.species.clone(), shiny: mon.shiny == GiftShiny::Always, form: 0, female: false, gen: 0 };
         let title = self.game.as_ref().map(|g| g.title.clone()).unwrap_or_default();
         if let Some(path) = crate::sprites::find(&self.lib, &title, &want) {
             // The same scale as everywhere else in Lantern.

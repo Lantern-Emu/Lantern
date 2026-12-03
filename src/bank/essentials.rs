@@ -237,6 +237,10 @@ fn read_mon(p: &Value, location: String, place: Place, pbs: &Pbs, trainer_id: i6
         problem: None,
         format: "essentials".into(),
         raw: None,
-        form: 0,
+        form: iv("@form").or(iv("@forcedForm")).and_then(|v| v.int()).unwrap_or(0).clamp(0, 255) as u8,
+        female: match iv("@gender").or(iv("@genderflag")).and_then(|v| v.int()) {
+            Some(g) => g == 1,
+            None => super::convert::female_from_pid(national, pid),
+        },
     })
 }
