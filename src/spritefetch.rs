@@ -68,7 +68,7 @@ pub fn root() -> PathBuf {
 
 /// A short fingerprint of the list, kept with a finished download: a Lantern with a
 /// different list knows to check again.
-fn manifest_id() -> String {
+pub fn manifest_id() -> String {
     hex(&Sha256::digest(MANIFEST.as_bytes()))[..16].to_string()
 }
 

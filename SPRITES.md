@@ -31,13 +31,20 @@ game's own new Pokémon keep the game's sprite.
 | Icons | From |
 |---|---|
 | #1–905: every form, shiny, female; items | [PokéSprite](https://github.com/msikma/pokesprite) `pokemon-gen8`, `items` |
-| #906–1025, Paldean Tauros / Wooper, Bloodmoon Ursaluna, Legend Arceus | [PKHeX](https://github.com/kwsch/PKHeX)'s box icons (same 68×56 canvas) |
+| #1–1025: every form, shiny, female | [PKHeX](https://github.com/kwsch/PKHeX)'s box icons (same 68×56 canvas) |
+
+**Which set:** **Settings → Pokémon icon style**, switched at once. PokéSprite (default):
+PokéSprite's, with PKHeX's for what it lacks (#906–1025, Paldean Tauros / Wooper, Bloodmoon
+Ursaluna, Legend Arceus). PKHeX: PKHeX's for every Pokémon and form, PokéSprite's where
+PKHeX has none or an older save numbers the form differently (Gen 6 Pikachu). Items are
+always PokéSprite's.
 
 **Getting them:** the Poké Bank asks the first time it opens (A downloads, B doesn't ask
 again); **Settings → Poké Bank pictures** downloads or repairs them any time, and shows
-progress; or `lantern --get-sprites`. About 3 MB, into `~/.local/share/lantern/pokesprite/`.
+progress; or `lantern --get-sprites`. About 8 MB, into `~/.local/share/lantern/pokesprite/`.
 A PokéSprite zip still imports through **Settings → Import console files…** or
-`lantern --import-pokesprite ZIP` (PKHeX's icons then come with the button).
+`lantern --import-pokesprite ZIP`; the Poké Bank then offers to fetch the missing PKHeX
+icons (once per icon list; a newer Lantern listing more icons asks again).
 
 **Checked:** files come from each repository at a pinned commit, and each one is kept only
 if its SHA-256 matches `data/sprite_manifest.tsv` (zip imports too). A changed or swapped

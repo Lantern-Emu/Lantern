@@ -298,6 +298,7 @@ pub fn icon(w: &Want) -> Option<PathBuf> {
         None => w.species.trim().to_lowercase().replace(['.', '\'', '’', ':'], "").replace(' ', "-").replace('♀', "-f").replace('♂', "-m"),
     };
     let file = w.national.and_then(|n| form_file(n, w.form, w.gen));
+    let pkhex_first = crate::settings::get().icon_style == "pkhex";
     let mut tries: Vec<PathBuf> = Vec::new();
     for shiny in if w.shiny { vec![true, false] } else { vec![false] } {
         let kind = if shiny { "shiny" } else { "regular" };
@@ -307,6 +308,19 @@ pub fn icon(w: &Want) -> Option<PathBuf> {
             let f = if form > 0 { format!("-{form}") } else { String::new() };
             pkhex_dir().join(kind).join(format!("a_{n}{f}{}{}.png", if fem { "f" } else { "" }, if shiny { "s" } else { "" }))
         };
+        // PKHeX's style: its icon first. Its form numbers are the newest games'; a form
+        // an older save numbers differently (Gen 6 Pikachu) keeps PokéSprite's mapping.
+        if pkhex_first && w.national.is_some() {
+            let n = w.national.unwrap_or(0);
+            if w.form > 0 && (w.gen == 0 || !form_table().contains_key(&(n, w.gen, w.form))) {
+                tries.push(pk(w.form, w.female));
+                tries.push(pk(w.form, false));
+            }
+            if w.form == 0 {
+                tries.push(pk(0, w.female));
+                tries.push(pk(0, false));
+            }
+        }
         match file {
             Some(f) => {
                 if let Some(rest) = f.strip_prefix("female/") {
@@ -366,6 +380,14 @@ fn variants_now(national: u16) -> Vec<(String, PathBuf, Option<PathBuf>)> {
     }
     let dir = gen8_dir().join("regular");
     let shiny_dir = gen8_dir().join("shiny");
+    // PKHeX's style: each form's PKHeX icon where it has one (by the form's number).
+    let pkhex_first = crate::settings::get().icon_style == "pkhex";
+    let form_of = |f: &str| form_table().iter().find(|((n, g, _), file)| *n == national && *g == 0 && **file == f).map(|((_, _, k), _)| *k);
+    let pk = |f: &str, shiny: bool| {
+        let k = form_of(f).filter(|_| pkhex_first)?;
+        let p = pkhex_dir().join(if shiny { "shiny" } else { "regular" }).join(format!("a_{national}-{k}{}.png", if shiny { "s" } else { "" }));
+        p.exists().then_some(p)
+    };
     let mut v: Vec<(usize, String, PathBuf, Option<PathBuf>)> = variant_files()
         .iter()
         .filter_map(|f| {
@@ -385,8 +407,8 @@ fn variants_now(national: u16) -> Vec<(String, PathBuf, Option<PathBuf>)> {
             }
             let rest: Vec<String> = parts[1..].iter().map(|p| if p.len() == 1 { p.to_uppercase() } else { p[..1].to_uppercase() + &p[1..] }).collect();
             let label = std::iter::once(first.to_string()).chain(rest).collect::<Vec<_>>().join(" ");
-            let shiny = shiny_dir.join(format!("{f}.png"));
-            Some((rank, label, dir.join(format!("{f}.png")), shiny.exists().then_some(shiny)))
+            let shiny = pk(f, true).or_else(|| Some(shiny_dir.join(format!("{f}.png"))).filter(|p| p.exists()));
+            Some((rank, label, pk(f, false).unwrap_or_else(|| dir.join(format!("{f}.png"))), shiny))
         })
         .collect();
     v.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));

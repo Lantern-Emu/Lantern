@@ -133,8 +133,9 @@ emulator. Key values are never shown. Don't share these files.
 
 Sprites are read from your own GBA, DS and Essentials games. For one matching set of
 box icons like PKHeX's (every species to #1025, forms, shiny and female looks, items), the
-Poké Bank offers to download them the first time it opens (about 3 MB), or **Settings →
+Poké Bank offers to download them the first time it opens (about 8 MB), or **Settings →
 Poké Bank pictures**, or `lantern --get-sprites`. Every file is checked by SHA-256.
+**Settings → Pokémon icon style** switches every Pokémon between PokéSprite's and PKHeX's icons.
 
 Lantern includes no Pokémon images; see **[SPRITES.md](SPRITES.md)**.
 

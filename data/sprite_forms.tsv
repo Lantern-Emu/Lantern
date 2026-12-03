@@ -2,6 +2,8 @@
 # numbering and PokéSprite's file names). national, games (* = any, else that generation's
 # saves only), form, file in pokemon-gen8/<regular|shiny>/ (female/… = the female folder).
 3	*	1	venusaur-mega
+6	*	1	charizard-mega-x
+6	*	2	charizard-mega-y
 9	*	1	blastoise-mega
 15	*	1	beedrill-mega
 18	*	1	pidgeot-mega
@@ -104,6 +106,8 @@
 145	*	1	zapdos-galar
 146	*	0	moltres
 146	*	1	moltres-galar
+150	*	1	mewtwo-mega-x
+150	*	2	mewtwo-mega-y
 157	*	0	typhlosion
 157	*	1	typhlosion-hisui
 172	*	0	pichu
