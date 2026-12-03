@@ -244,7 +244,14 @@ pub struct BankView {
     pub dragging: bool,
     /// Tiles per row in the tiles view (set when drawn).
     tile_cols: usize,
+    /// The cursor is on the selected Pokémon's moves (Right from the list), on this one.
+    move_sel: Option<usize>,
+    /// The move info card is open for this move of the selected Pokémon.
+    card: Option<usize>,
 }
+
+/// Hit-list id for a move in the detail panel (opens its info card).
+pub const MOVE: u8 = 23;
 
 /// Highest National Dex number (real Pokémon only).
 pub use crate::official::DEX_MAX;
@@ -252,7 +259,7 @@ pub use crate::official::DEX_MAX;
 impl BankView {
     pub fn new(reports: Vec<GameReport>, lib: Library) -> Self {
         let _s = crate::diag::step("opening the Bank");
-        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, ask_icons: false, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, query: String::new(), renaming: None, typing: false, sprite_tex: Default::default(), item_tex: Default::default(), dex: None, dex_scan: None, dex_scan_at: std::time::Instant::now(), list_bar: None, dragging: false, tile_cols: 1 };
+        let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, ask_icons: false, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, query: String::new(), renaming: None, typing: false, sprite_tex: Default::default(), item_tex: Default::default(), dex: None, dex_scan: None, dex_scan_at: std::time::Instant::now(), list_bar: None, dragging: false, tile_cols: 1, move_sel: None, card: None };
         crate::sprites::warm(&v.lib, &v.reports);
         let s = crate::settings::get();
         // Asked once with none here; with some (a PokéSprite zip, an older list) but not
@@ -806,6 +813,9 @@ impl BankView {
     /// Mouse wheel at logical x: scrolls the menu, the game list or the Pokémon list,
     /// whichever is under the pointer.
     pub fn wheel(&mut self, x: f32, down: bool) {
+        if self.card.is_some() {
+            return;
+        }
         if self.filter_sel.is_some() {
             self.nav(!down, down, false, false, false);
             return;
@@ -827,6 +837,8 @@ impl BankView {
         if self.menu.is_some() || self.confirm.is_some() || self.filter_sel.is_some() {
             return;
         }
+        self.move_sel = None;
+        self.card = None;
         if i != self.game {
             self.game = i;
             self.row = 0;
@@ -841,10 +853,27 @@ impl BankView {
         if self.menu.is_some() || self.confirm.is_some() || self.filter_sel.is_some() {
             return false;
         }
-        let again = self.right && self.row == i;
+        let again = self.right && self.row == i && self.move_sel.is_none();
         self.right = true;
         self.row = i;
+        self.move_sel = None;
+        self.card = None;
         again
+    }
+
+    /// A click on one of the selected Pokémon's moves: its info card.
+    pub fn click_move(&mut self, i: usize) {
+        if self.menu.is_some() || self.confirm.is_some() || self.filter_sel.is_some() {
+            return;
+        }
+        self.move_sel = Some(i);
+        self.card = Some(i);
+    }
+
+    /// The selected Pokémon's moves (none when the cursor isn't on the Pokémon list).
+    fn sel_moves(&self) -> usize {
+        let rows = self.rows();
+        rows.get(self.row).filter(|_| self.right).map(|&(ri, mi)| self.reports[ri].mons[mi].moves.len()).unwrap_or(0)
     }
 
     /// Highlights a menu entry; true means "act on it now".
@@ -877,6 +906,15 @@ impl BankView {
     }
 
     pub fn accept(&mut self) -> bool {
+        // The move info card: A closes it; on a move, A opens it.
+        if self.card.is_some() {
+            self.card = None;
+            return true;
+        }
+        if let Some(i) = self.move_sel {
+            self.card = Some(i);
+            return true;
+        }
         if self.ask_icons {
             self.answer_icons(true);
             return true;
@@ -1036,6 +1074,29 @@ impl BankView {
             }
             return Action::None;
         }
+        // The move info card: Up / Down show the other moves, B closes it. On the moves:
+        // Up / Down pick one, Left or B go back to the list.
+        let n_moves = self.sel_moves();
+        if let Some(c) = self.card {
+            if back {
+                self.card = None;
+            } else if up || down {
+                let c = if up { c.saturating_sub(1) } else { (c + 1).min(n_moves.saturating_sub(1)) };
+                self.card = Some(c);
+                self.move_sel = Some(c);
+            }
+            return Action::None;
+        }
+        if let Some(m) = self.move_sel {
+            if back || left {
+                self.move_sel = None;
+            } else if up && m > 0 {
+                self.move_sel = Some(m - 1);
+            } else if down && m + 1 < n_moves {
+                self.move_sel = Some(m + 1);
+            }
+            return Action::None;
+        }
         if let Some(m) = &mut self.menu {
             if back || left {
                 match m.parent.take() {
@@ -1076,6 +1137,11 @@ impl BankView {
             // Tiles: left / right along a row (left off its start goes back to the games),
             // up / down a row at a time.
             let cols = self.tile_cols.max(1);
+            // Right off the end of a row: onto the Pokémon's moves.
+            if right && (self.row % cols + 1 == cols || self.row + 1 >= n_rows) && n_moves > 0 {
+                self.move_sel = Some(0);
+                return Action::None;
+            }
             if left && self.row % cols == 0 {
                 self.right = false;
             } else if left {
@@ -1093,6 +1159,11 @@ impl BankView {
         }
         if left {
             self.right = false;
+        }
+        // Right on the Pokémon list: onto its moves.
+        if right && self.right && n_moves > 0 {
+            self.move_sel = Some(0);
+            return Action::None;
         }
         if right && n_rows > 0 {
             self.right = true;
@@ -1450,6 +1521,21 @@ impl BankView {
         if self.menu.is_some() {
             self.draw_menu(gfx, lw, dt);
         }
+        if let (Some(c), Some(&(ri, mi))) = (self.card, rows.get(self.row)) {
+            let r = &self.reports[ri];
+            let info = r.mons[mi].moves.get(c).and_then(|mv| crate::move_card::for_game(mv, &r.title, self.gen(ri)));
+            match info {
+                Some(info) => {
+                    crate::move_card::draw(gfx, &info, Some(&r.title.replace("Pokémon ", "")), xbox);
+                    crate::hints(gfx, &[("↕", "Other moves"), ("B", "Close")], xbox);
+                    return;
+                }
+                None => {
+                    self.toast = Some("Lantern has no data for this move".into());
+                    self.card = None;
+                }
+            }
+        }
         if self.ask_icons {
             self.draw_ask_icons(gfx, lw);
             crate::hints(gfx, &[("A", "Download"), ("B", "Not now")], xbox);
@@ -1472,8 +1558,10 @@ impl BankView {
             crate::hints(gfx, &[("A", "Confirm"), ("B", "Cancel")], xbox);
         } else if self.menu.is_some() {
             crate::hints(gfx, &[("A", "Choose"), ("B", "Close")], xbox);
+        } else if self.move_sel.is_some() {
+            crate::hints(gfx, &[("A", "Move info"), ("B", "Back")], xbox);
         } else if self.right {
-            crate::hints(gfx, &[("A", "Actions"), ("B", "Back")], xbox);
+            crate::hints(gfx, &[("→", "Moves"), ("A", "Actions"), ("B", "Back")], xbox);
         } else if let Some(o) = self.head {
             let what = if self.closed.contains(&o) { "Open" } else { "Close" };
             crate::hints(gfx, &[("A", what), ("B", "Back")], xbox);
@@ -1757,8 +1845,20 @@ impl BankView {
         };
         label(gfx, "MOVES", yy);
         yy += 26.0;
-        for mv in &mon.moves {
-            gfx.text(mv, 21.0, false, x, yy, WHITE, Align::Left);
+        // Each opens its info card (A on it, or a click).
+        let th = crate::settings::theme();
+        for (i, mv) in mon.moves.iter().enumerate() {
+            if self.move_sel == Some(i) {
+                gfx.pill(x - 10.0, yy - 3.0, w - 40.0, 30.0, lighten(th.panel, 30));
+            }
+            gfx.hit(x - 10.0, yy - 3.0, w - 40.0, 30.0, Hit::Item(MOVE, i));
+            let tx = x + gfx.text(mv, 21.0, false, x, yy, WHITE, Align::Left);
+            if let Some(info) = crate::move_card::find(mv, self.gen(ri)) {
+                if (info.ty as usize) < TYPES.len() {
+                    let (r, g, b) = TYPE_COLORS[info.ty as usize];
+                    gfx.pill(tx + 12.0, yy + 9.0, 10.0, 10.0, rgba(r, g, b, 255));
+                }
+            }
             yy += 30.0;
         }
         yy += 14.0;

@@ -45,6 +45,7 @@ move them between games from FireRed to Ultra Sun.
 - Checks compatibility first and backs up every save it touches; works out unknown saves (`lantern --analyze-save`).
 - Search, filter (type, IVs, EVs, level, nature, shiny), rename into the save; list or tiles; sprites, forms, held items.
 - A Pokédex of all 1025 species, coloured in as you catch them, with stats, matchups, entries and moves read from your games, plus one per hack or fan game; hacks that change official species, types or stats stay out of the main one.
+- Move info for every move in the Pokédex and on your Pokémon: type, category, power, accuracy, PP, priority, effect and the game's own description, as in that generation (or the hack's ROM).
 
 **🎁 Event gifts**
 - PKHeX's Gen 4–7 Wonder Card database built in, filtered per game; Secret Key, Member Card, Oak's Letter (Platinum) and Liberty Pass (Black).
@@ -165,7 +166,7 @@ buttons go by letter (Xbox) or by position (Nintendo); **Auto** picks for the pa
 plug in.
 
 In the Poké Bank: Start / S filter, View / V list or tiles, LB / F search, X / N rescan,
-Y / P rescan from scratch, RB / D Pokédex. Settings → **Guide** lists every screen's
+Y / P rescan from scratch, RB / D Pokédex, → on a Pokémon then A for a move's info. Settings → **Guide** lists every screen's
 buttons.
 
 ## Steam Deck
