@@ -1684,7 +1684,13 @@ impl BankView {
         let mon: &Mon = &r.mons[mi];
         let vx = x + (w * 0.3).min(150.0);
         let mut yy = y;
-        let mut tw = gfx.text(&mon.species, 34.0, true, x, yy, WHITE, Align::Left);
+        // A long name ("Zorua (regional form)") is drawn smaller, so the sprite beside it
+        // still fits.
+        let room = w - 44.0 - 146.0; // the sprite's full 130 and its gap
+
+        let full = gfx.measure(&mon.species, 34.0, true).0;
+        let name_size = if full > room { (34.0 * room / full).max(20.0) } else { 34.0 };
+        let mut tw = gfx.text(&mon.species, name_size, true, x, yy + (34.0 - name_size) * 0.6, WHITE, Align::Left);
         if let Some((form, _)) = mon.national.and_then(|n| crate::bank::dex::form_name(n, mon.form)) {
             tw += gfx.text(form, 20.0, true, x + tw + 12.0, yy + 10.0, rgba(255, 255, 255, 170), Align::Left) + 12.0;
         }
