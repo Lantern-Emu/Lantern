@@ -12,9 +12,9 @@ hash changed.
 Sources:
 - msikma/pokesprite: pokemon-gen8 (regular, shiny, female) for #1-905 and their forms,
   and items/.
-- kwsch/PKHeX: its "Artwork" box icons (same 68x56 canvas) for what PokéSprite lacks:
-  #906-1025 and the later forms of older species (Paldean Tauros / Wooper, Bloodmoon
-  Ursaluna, Legend Arceus).
+- kwsch/PKHeX: its "Artwork" box icons (same 68x56 canvas), every species and form,
+  regular and shiny: they fill what PokéSprite lacks (#906-1025, Paldean Tauros / Wooper,
+  Bloodmoon Ursaluna, Legend Arceus) and are the whole set when Settings picks PKHeX's.
 """
 import concurrent.futures
 import hashlib
@@ -28,8 +28,6 @@ import urllib.request
 POKESPRITE = "msikma/pokesprite"
 PKHEX = "kwsch/PKHeX"
 PKHEX_IMG = "PKHeX.Drawing.PokeSprite/Resources/img"
-# Forms of species before #906 that PokéSprite has no icon for.
-PKHEX_EXTRA = {"128-1", "128-2", "128-3", "194-1", "901-1", "493-18"}
 PLAIN = re.compile(r"^[a-z0-9-]+\.png$")
 
 
@@ -99,8 +97,7 @@ def main():
             dirs.append(("pokesprite", f"items/{cat}", f"items/{cat}", files))
 
     def wanted(n, shiny):
-        m = re.match(r"^a_(\d+)((?:-\d+)?)(f?)" + ("s" if shiny else "") + r"\.png$", n)
-        return bool(m) and (int(m[1]) >= 906 or f"{m[1]}{m[2]}" in PKHEX_EXTRA)
+        return bool(re.match(r"^a_\d+(?:-\d+)?f?" + ("s" if shiny else "") + r"\.png$", n))
 
     for folder, local, shiny in [("Artwork Pokemon Sprites", "pkhex/regular", False), ("Artwork Shiny Sprites", "pkhex/shiny", True)]:
         files = sorted(n for n, t in tree(PKHEX, pk, f"{PKHEX_IMG}/{folder}") if t == "blob" and wanted(n, shiny))

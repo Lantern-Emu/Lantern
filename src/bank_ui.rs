@@ -227,7 +227,11 @@ impl BankView {
         let mut v = BankView { lib, menu: None, order: Vec::new(), confirm: None, toast: None, ask_icons: false, reports, game: 0, right: false, row: 0, scroll: 0.0, game_scroll: 0.0, menu_scroll: 0.0, list_x: 500.0, closed: Vec::new(), head: None, filter: crate::settings::get().bank_filter, filter_sel: None, filter_open: crate::settings::get().bank_filter_open, filter_scroll: 0.0, filter_cols: 4, query: String::new(), renaming: None, typing: false, sprite_tex: Default::default(), item_tex: Default::default(), dex: None, dex_scan: None, dex_scan_at: std::time::Instant::now(), list_bar: None, dragging: false, tile_cols: 1 };
         crate::sprites::warm(&v.lib, &v.reports);
         let s = crate::settings::get();
-        v.ask_icons = !s.icons_asked && !crate::spritefetch::some_installed() && crate::spritefetch::progress().is_none();
+        // Asked once with none here; with some (a PokéSprite zip, an older list) but not
+        // all, asked once per icon list to fetch the rest.
+        v.ask_icons = crate::spritefetch::progress().is_none()
+            && !crate::spritefetch::installed()
+            && if crate::spritefetch::some_installed() { s.icons_rest_asked != crate::spritefetch::manifest_id() } else { !s.icons_asked };
         let saved = s.bank_closed;
         v.closed = (0..ORIGINS.len()).filter(|&o| saved.iter().any(|s| s == ORIGINS[o])).collect();
         v.sort_games();
@@ -834,6 +838,7 @@ impl BankView {
         self.ask_icons = false;
         let mut s = crate::settings::get();
         s.icons_asked = true;
+        s.icons_rest_asked = crate::spritefetch::manifest_id();
         crate::settings::save(&s);
         self.toast = Some(if yes {
             crate::spritefetch::start();
@@ -1544,9 +1549,15 @@ impl BankView {
         gfx.fill(0.0, 0.0, lw, 1080.0, rgba(5, 6, 10, 170));
         let w = 860.0f32.min(lw - 120.0);
         let x = (lw - w) / 2.0;
+        let rest = crate::spritefetch::some_installed();
+        let first = if rest {
+            "Some Pokémon icons are missing: a PokéSprite zip has none of PKHeX's (#906–1025 and the PKHeX icon style), and a newer Lantern may list more. Only the missing ones are fetched."
+        } else {
+            "Lantern can download box icons for every Pokémon: PokéSprite's for #1–905 with their forms, shiny and female looks, and held items, and PKHeX's for every Pokémon to #1025 (Settings → Pokémon icon style picks whose)."
+        };
         let lines: Vec<String> = [
-            "Lantern can download box icons for every Pokémon, the ones PKHeX uses: PokéSprite's for #1–905 with their forms, shiny and female looks, and held items, and PKHeX's for #906–1025.",
-            "About 3 MB from GitHub, once. Every file is checked against Lantern's SHA-256 list before it's used. Lantern doesn't include these pictures; without them, sprites come from your games.",
+            first,
+            "From GitHub, once. Every file is checked against Lantern's SHA-256 list before it's used. Lantern doesn't include these pictures; without them, sprites come from your games.",
         ]
         .iter()
         .flat_map(|p| {
@@ -1558,7 +1569,7 @@ impl BankView {
         let h = 130.0 + lines.len() as f32 * 30.0;
         let y = (1080.0 - h) / 2.0;
         crate::rounded_rect(gfx, x, y, w, h, 22.0, crate::settings::theme().panel);
-        gfx.text("Download Pokémon icons?", 30.0, true, x + 40.0, y + 34.0, WHITE, Align::Left);
+        gfx.text(if rest { "Download the missing icons?" } else { "Download Pokémon icons?" }, 30.0, true, x + 40.0, y + 34.0, WHITE, Align::Left);
         for (i, l) in lines.iter().enumerate() {
             gfx.text(l, 20.0, false, x + 40.0, y + 96.0 + i as f32 * 30.0, crate::settings::with_alpha(WHITE, 210), Align::Left);
         }

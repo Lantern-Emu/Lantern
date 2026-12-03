@@ -49,6 +49,8 @@ pub struct SettingsView {
 
 /// Choices for "Save backups kept".
 const BACKUPS: [u32; 5] = [3, 5, 10, 20, 50];
+/// Settings → Pokémon icon style: (settings value, name).
+const ICON_STYLES: [(&str, &str); 2] = [("", "PokéSprite"), ("pkhex", "PKHeX")];
 
 /// Artwork services whose API key Settings stores.
 #[derive(Clone, Copy, PartialEq)]
@@ -162,7 +164,12 @@ impl SettingsView {
             Item {
                 label: "Poké Bank pictures",
                 value: Some(crate::spritefetch::status_line()),
-                desc: "A downloads PokéSprite's and PKHeX's box icons (about 3 MB, every Pokémon to #1025, forms, shiny, female, items), each checked by SHA-256. Without them, sprites come from your games.",
+                desc: "A downloads PokéSprite's and PKHeX's box icons (every Pokémon to #1025, forms, shiny, female, items), each checked by SHA-256. Without them, sprites come from your games.",
+            },
+            Item {
+                label: "Pokémon icon style",
+                value: Some(ICON_STYLES.iter().find(|x| x.0 == s.icon_style).map(|x| x.1).unwrap_or(ICON_STYLES[0].1).into()),
+                desc: "Whose box icons every Pokémon shows, switched at once (both sets come with the download): PokéSprite's, or PKHeX's. Either fills in what the other lacks.",
             },
             Item {
                 label: "Save backups kept",
@@ -285,6 +292,7 @@ impl SettingsView {
             ),
             "DS screens" => pick(vec!["Side by side".into(), "Stacked".into()], Some((lib.ds_screens == "stacked") as usize)),
             "Route guide panel" => pick(vec!["Shown".into(), "Hidden".into()], Some((!s.route_hud) as usize)),
+            "Pokémon icon style" => pick(ICON_STYLES.iter().map(|x| x.1.to_string()).collect(), ICON_STYLES.iter().position(|x| x.0 == s.icon_style)),
             "Save backups kept" => pick(BACKUPS.iter().map(|n| n.to_string()).collect(), BACKUPS.iter().position(|n| *n == s.backups_kept).or(Some(1))),
             "SteamGridDB key" | "TheGamesDB key" => pick(vec!["Paste key from clipboard".into(), "Type the key".into(), "Remove key".into()], Some(0)),
             "Discord status" => pick(crate::discord::LEVELS.iter().map(|l| l.1.to_string()).collect(), crate::discord::LEVELS.iter().position(|l| l.0 == s.discord_presence).or(Some(0))),
@@ -317,6 +325,12 @@ impl SettingsView {
             "Motion" => s.fx_motion = MOTIONS[at(3)].0.into(),
             "Fast-forward speed" => s.ff_speed = FF_SPEEDS[at(FF_SPEEDS.len())],
             "Route guide panel" => s.route_hud = k == 0,
+            "Pokémon icon style" => {
+                s.icon_style = ICON_STYLES[at(ICON_STYLES.len())].0.into();
+                settings::save(&s);
+                crate::sprites::forget();
+                return;
+            }
             "Discord status" => s.discord_presence = crate::discord::LEVELS[at(crate::discord::LEVELS.len())].0.into(),
             "Save backups kept" => {
                 s.backups_kept = BACKUPS[at(BACKUPS.len())];
