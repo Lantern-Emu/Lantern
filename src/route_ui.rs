@@ -271,6 +271,9 @@ fn icon(gfx: &mut Gfx, species: u16, x: f32, y: f32, size: f32) -> bool {
         if m.len() > 300 {
             m.clear();
         }
+        if !m.contains_key(&(species, size as u32)) && !crate::bank_ui::decode_allowed() {
+            return false; // decoded over the next frames
+        }
         let t = m.entry((species, size as u32)).or_insert_with(|| {
             let want = crate::sprites::Want { national: Some(species), species: routes::species_name(species), shiny: false, form: 0, female: false, gen: 0 };
             crate::sprites::icon(&want).and_then(|p| crate::bank_ui::sprite_texture(gfx, &p, size, false))

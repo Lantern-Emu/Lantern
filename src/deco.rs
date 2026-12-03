@@ -2057,6 +2057,9 @@ fn edge(gfx: &mut Gfx, e: Edge, path: &[P], closed: bool, g: f32, bounds: (f32, 
 /// Decorates a selected rect (a game card, a Pokémon tile, a list row): drawn after it.
 pub fn selection(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, radius: f32) {
     crate::skin::selection(gfx, x, y, w, h, radius);
+    // The theme's edge goes round the style's own highlight, so both show.
+    let o = crate::skin::selection_outset();
+    let (x, y, w, h, radius) = (x - o, y - o, w + 2.0 * o, h + 2.0 * o, radius + o);
     let e = look().select;
     if e == Edge::None {
         return;

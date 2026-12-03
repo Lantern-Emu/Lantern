@@ -54,22 +54,50 @@ pub(crate) use crate::official::{TYPES, TYPE_COLORS};
 /// without smoothing first, so the pixels stay crisp; `grey` dims it to a silhouette.
 pub(crate) fn sprite_texture(gfx: &Gfx, path: &std::path::Path, size: f32, grey: bool) -> Option<(crate::gfx::Tex, f32, f32)> {
     let _s = crate::diag::step("decoding a sprite");
-    // Sprites cached before strips were cut to their first frame are cut here.
-    let img = crate::sprites::first_frame(image::open(path).ok()?.to_rgba8());
-    let (w, h) = img.dimensions();
-    // The canvas is drawn wider than the box: icons have wide margins all round.
-    let f = size * 1.6 / 68.0 * 56.0 / h.max(1) as f32;
-    let k = f.ceil().max(1.0) as u32;
-    let mut big = image::imageops::resize(&img, w * k, h * k, image::imageops::FilterType::Nearest);
-    if grey {
-        for p in big.pixels_mut() {
-            let l = (p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000;
-            let v = (60 + l * 70 / 255) as u8;
-            *p = image::Rgba([v, v, v, (p[3] as u32 * 150 / 255) as u8]);
+    let started = std::time::Instant::now();
+    let out = (|| {
+        // Sprites cached before strips were cut to their first frame are cut here.
+        let mut img = crate::sprites::first_frame(image::open(path).ok()?.to_rgba8());
+        let (w, h) = img.dimensions();
+        // Greyed before it's enlarged: a fraction of the pixels to go through.
+        if grey {
+            for p in img.pixels_mut() {
+                let l = (p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000;
+                let v = (60 + l * 70 / 255) as u8;
+                *p = image::Rgba([v, v, v, (p[3] as u32 * 150 / 255) as u8]);
+            }
         }
-    }
-    let t = crate::gfx::texture_from_rgba(&gfx.tc, &big)?;
-    Some((t, w as f32 * f, h as f32 * f))
+        // The canvas is drawn wider than the box: icons have wide margins all round.
+        let f = size * 1.6 / 68.0 * 56.0 / h.max(1) as f32;
+        let k = f.ceil().max(1.0) as u32;
+        let big = image::imageops::resize(&img, w * k, h * k, image::imageops::FilterType::Nearest);
+        let t = crate::gfx::texture_from_rgba(&gfx.tc, &big)?;
+        Some((t, w as f32 * f, h as f32 * f))
+    })();
+    DECODE.with(|d| {
+        let (at, spent) = d.get();
+        d.set((at, spent + started.elapsed()));
+    });
+    out
+}
+
+thread_local! {
+    /// When the current decoding window began, and how long sprites took in it.
+    static DECODE: std::cell::Cell<(std::time::Instant, std::time::Duration)> = std::cell::Cell::new((std::time::Instant::now(), std::time::Duration::ZERO));
+}
+
+/// May another sprite be decoded this frame? Each ~16 ms window gets 6 ms of decoding;
+/// the rest wait for the next frames (a screen full of new sprites fills in over a few
+/// frames rather than freezing for one). Callers draw a placeholder meanwhile.
+pub(crate) fn decode_allowed() -> bool {
+    DECODE.with(|d| {
+        let (at, spent) = d.get();
+        if at.elapsed() > std::time::Duration::from_millis(16) {
+            d.set((std::time::Instant::now(), std::time::Duration::ZERO));
+            return true;
+        }
+        spent < std::time::Duration::from_millis(6)
+    })
 }
 
 /// Draws a sprite from `sprite_texture` standing on the bottom of the `size` box at
@@ -1669,7 +1697,11 @@ impl BankView {
         let (title, mon) = (&self.reports[ri].title, &self.reports[ri].mons[mi]);
         let want = crate::sprites::Want { national: mon.national, species: mon.species.clone(), shiny: mon.shiny, form: mon.form, female: mon.female, gen: crate::sprites::gen_of(&mon.format) };
         let Some(path) = crate::sprites::find(&self.lib, title, &want) else { return };
-        let tex = self.sprite_tex.entry((path.clone(), size as u32)).or_insert_with(|| sprite_texture(gfx, &path, size, false));
+        let key = (path.clone(), size as u32);
+        if !self.sprite_tex.contains_key(&key) && !decode_allowed() {
+            return; // decoded over the next frames
+        }
+        let tex = self.sprite_tex.entry(key).or_insert_with(|| sprite_texture(gfx, &path, size, false));
         if let Some((t, w, h)) = tex {
             draw_sprite_at(gfx, t, *w, *h, x, y, size, 255);
         }

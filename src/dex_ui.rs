@@ -895,7 +895,11 @@ impl DexView {
             None => crate::sprites::find_official(&self.lib, &title, &want),
         };
         let Some(path) = path else { return false };
-        let tex = self.tex.entry((path.clone(), grey, size as u32)).or_insert_with(|| sprite_texture(gfx, &path, size, grey));
+        let key = (path.clone(), grey, size as u32);
+        if !self.tex.contains_key(&key) && !crate::bank_ui::decode_allowed() {
+            return false; // decoded over the next frames
+        }
+        let tex = self.tex.entry(key).or_insert_with(|| sprite_texture(gfx, &path, size, grey));
         let Some((t, w, h)) = tex else { return false };
         draw_sprite_at(gfx, t, *w, *h, x, y, size, alpha);
         true
@@ -1209,7 +1213,8 @@ impl DexView {
                     (true, Some(p)) => (p.clone(), !have_shiny),
                     _ => (usual.clone(), !have),
                 };
-                let tex = self.tex.entry((path.clone(), grey, fs as u32)).or_insert_with(|| sprite_texture(gfx, &path, fs, grey));
+                let key = (path.clone(), grey, fs as u32);
+                let tex = if self.tex.contains_key(&key) || crate::bank_ui::decode_allowed() { self.tex.entry(key).or_insert_with(|| sprite_texture(gfx, &path, fs, grey)).as_mut() } else { None };
                 if let Some((t, tw, th)) = tex {
                     draw_sprite_at(gfx, t, *tw, *th, fx + (fw - 8.0 - fs) / 2.0, fy, fs, 255);
                 }

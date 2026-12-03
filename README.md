@@ -52,7 +52,7 @@ move them between games from FireRed to Ultra Sun.
 
 **🎨 Look**
 - Themes after Pokémon types (Grass, Fire, Water, Electric, Ice, Ghost, Steel, Fairy, Dragon) with animated decorations, or your own mix.
-- Interface styles over any theme: Lantern, Pixel art, RGB split, Sci-fi HUD, Cyberpunk, Organic, Spatial glass.
+- Interface styles over any theme: Lantern, Pixel art, RGB split, Sci-fi HUD, Cyberpunk, Organic, iOS.
 - Scales to any window size: narrow windows shrink the layout instead of overlapping it.
 - Button hints beside what they do, shaped like the real controls, in your pad's names and colours (Xbox, PlayStation, Nintendo, Steam Deck).
 - Games without a cover get a Poké Ball styled from their title.

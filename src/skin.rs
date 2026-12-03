@@ -13,8 +13,8 @@
 //! | Cyber    | square, green hairline, a      | green glow, glitches    | horizon grid,         |
 //! |          | magenta tag                    |                         | scanlines             |
 //! | Organic  | very round, soft shadows       | plain                   | drifting blobs, waves |
-//! | Spatial  | very round frosted glass,      | plain                   | soft coloured lights  |
-//! |          | bright rims, deep shadows      |                         |                       |
+//! | iOS      | flat grouped cards, white      | plain                   | plain black           |
+//! |          | focus card on a soft shadow    |                         |                       |
 //!
 //! Everything goes through `Gfx::rounded`, `Gfx::text`, `deco::selection`,
 //! `deco::ambient` and `deco::overlay`, so every screen follows without changes.
@@ -44,7 +44,7 @@ pub const SKINS: [(&str, &str, Skin, &str); 7] = [
     ("hud", "Sci-fi HUD", Skin::Hud, "HUD"),
     ("cyber", "Cyberpunk", Skin::Cyber, "Neon"),
     ("organic", "Organic", Skin::Organic, "Grove"),
-    ("spatial", "Spatial glass", Skin::Spatial, "Glass"),
+    ("spatial", "iOS", Skin::Spatial, "Glass"),
 ];
 
 static CUR: AtomicU8 = AtomicU8::new(0);
@@ -213,18 +213,17 @@ pub fn rounded(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, rad: f32, c: Color
             gfx.rounded_plain(x, y, w, h, r, c, false);
         }
         Skin::Spatial => {
-            let r = if panel { rad.max(30.0) } else { rad.max(h.min(w) * 0.5) };
+            // iOS: flat grouped cards with continuous-looking corners, no borders;
+            // the focused row a white card lifted on a soft shadow (as on Apple TV).
             if panel {
-                gfx.rounded_plain(x - 4.0, y + 12.0, w + 8.0, h + 8.0, r + 4.0, rgba(0, 0, 0, 70), false);
-                // Rim light, then the frosted glass inside it.
-                gfx.rounded_plain(x - 1.5, y - 1.5, w + 3.0, h + 3.0, r + 1.5, rgba(255, 255, 255, 70), false);
-                gfx.rounded_plain(x, y, w, h, r, alpha(c, 0.78), false);
-                gfx.fill_raw(x + r, y + 1.0, w - 2.0 * r, 1.0, rgba(255, 255, 255, 90));
+                gfx.rounded_plain(x, y, w, h, rad.clamp(14.0, 20.0), c, false);
             } else if white {
-                gfx.glow(x + w / 2.0, y + h / 2.0, w * 0.6, h * 1.3, rgba(150, 190, 255, 60), true);
-                gfx.rounded_plain(x, y, w, h, r, rgba(240, 244, 255, 250), false);
+                let r = 12.0f32.min(h / 2.0);
+                gfx.rounded_plain(x - 2.0, y + 5.0, w + 4.0, h + 4.0, r + 2.0, rgba(0, 0, 0, 60), false);
+                gfx.rounded_plain(x - 1.0, y + 2.0, w + 2.0, h + 2.0, r + 1.0, rgba(0, 0, 0, 70), false);
+                gfx.rounded_plain(x, y, w, h, r, rgba(255, 255, 255, 255), false);
             } else {
-                gfx.rounded_plain(x, y, w, h, r, c, false);
+                gfx.rounded_plain(x, y, w, h, rad, c, false);
             }
         }
     }
@@ -274,6 +273,19 @@ pub fn text_fx(px: f32, c: Color) -> Vec<(f32, f32, Color, bool)> {
     }
 }
 
+/// How far the style's selection mark reaches outside the selected rect: the type
+/// theme's edge is drawn beyond it.
+pub fn selection_outset() -> f32 {
+    match current() {
+        Skin::Lantern | Skin::Spatial => 0.0,
+        Skin::Pixel => 12.0,
+        Skin::Chroma => 12.0,
+        Skin::Hud => 12.0,
+        Skin::Cyber => 12.0,
+        Skin::Organic => 8.0,
+    }
+}
+
 /// Marks the selected rect, on top of it.
 pub fn selection(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, radius: f32) {
     let t = now();
@@ -305,9 +317,7 @@ pub fn selection(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, radius: f32) {
         Skin::Organic => {
             gfx.rounded_plain(x - 6.0, y - 6.0, w + 12.0, h + 12.0, radius + 6.0, rgba(34, 139, 34, 90), false);
         }
-        Skin::Spatial => {
-            gfx.glow(x + w / 2.0, y + h / 2.0, w * 0.75, h * 0.75, rgba(150, 190, 255, 60), true);
-        }
+        Skin::Spatial => {}
     }
 }
 
@@ -414,15 +424,8 @@ pub fn backdrop(gfx: &mut Gfx) {
                 }
             }
         }
-        Skin::Spatial => {
-            let lights = [rgba(90, 120, 255, 70), rgba(190, 90, 255, 55), rgba(40, 200, 220, 45)];
-            for (i, c) in lights.iter().enumerate() {
-                let i = i as u32;
-                let cx = sx + (0.2 + 0.3 * i as f32) * sw + (t * 0.12 + i as f32 * 2.0).sin() * 120.0;
-                let cy = sy + (0.3 + 0.25 * (i % 2) as f32) * sh + (t * 0.09 + i as f32).cos() * 80.0;
-                gfx.glow(cx, cy, sw * 0.38, sh * 0.5, *c, true);
-            }
-        }
+        // iOS: a plain black background; the cards carry the layout.
+        Skin::Spatial => {}
     }
 }
 
