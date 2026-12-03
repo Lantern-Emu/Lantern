@@ -33,6 +33,8 @@ pub const BAR: u8 = 16;
 pub const PANEL: u8 = 17;
 pub const TABS: u8 = 18;
 pub const MOVES: u8 = 19;
+/// Found In's game tabs.
+pub const FOUND: u8 = 20;
 
 const WHITE: Color = Color::RGBA(255, 255, 255, 255);
 const INK: Color = Color::RGBA(12, 14, 20, 255);
@@ -206,6 +208,14 @@ pub struct DexView {
     moves_open: bool,
     moves_scroll: usize,
     panel_scroll: f32,
+    /// Found In (opened out): the game tab picked, when it was picked (its box grows
+    /// from the tab), and how far its places are scrolled, of how many lines.
+    found_tab: usize,
+    found_since: Instant,
+    found_scroll: usize,
+    found_lines: (usize, usize),
+    /// The first Found In tab in view (the row slides to keep the picked one shown).
+    found_first: usize,
     panel_h: f32,
     tex: HashMap<(PathBuf, bool, u32), Option<(crate::gfx::Tex, f32, f32)>>,
     /// Triggers held (left, right), to turn one page per pull.
@@ -248,6 +258,11 @@ impl DexView {
             moves_open: false,
             moves_scroll: 0,
             panel_scroll: 0.0,
+            found_tab: 0,
+            found_since: Instant::now(),
+            found_scroll: 0,
+            found_lines: (0, 0),
+            found_first: 0,
             panel_h: 0.0,
             tex: HashMap::new(),
             trig: [false; 2],
@@ -511,6 +526,10 @@ impl DexView {
     fn reset_details(&mut self) {
         self.panel_scroll = 0.0;
         self.moves_scroll = 0;
+        self.found_tab = 0;
+        self.found_scroll = 0;
+        self.found_first = 0;
+        self.found_since = Instant::now();
         let n = self.cur().map(|k| self.tabs(k).len()).unwrap_or(0);
         self.tab = self.tab.min(n.saturating_sub(1));
     }
@@ -617,13 +636,27 @@ impl DexView {
                         self.focus = Focus::Grid;
                     }
                     (In::Left | In::Right, 0) => return self.input(if i == In::Left { In::TabPrev } else { In::TabNext }),
+                    // Found In's tabs: Left / Right pick a game, Up / Down scroll its places.
+                    (In::Left | In::Right, 3) => {
+                        let (n, _) = self.found_lines;
+                        if n > 0 {
+                            self.found_tab = if i == In::Left { (self.found_tab + n - 1) % n } else { (self.found_tab + 1) % n };
+                            self.found_since = Instant::now();
+                            self.found_scroll = 0;
+                        }
+                    }
                     (In::Left | In::Right, _) => {
                         let n = n.max(1);
                         self.sel = if i == In::Left { (self.sel + n - 1) % n } else { (self.sel + 1) % n };
                         self.reset_details();
                     }
+                    (In::Down, 3) => self.found_scroll = (self.found_scroll + 1).min(self.found_lines.1),
+                    (In::Up, 3) if self.found_scroll > 0 => self.found_scroll -= 1,
+                    (In::Up, 3) => self.focus = Focus::Detail(if self.moves_open && moves > 0 { 2 } else { 1 }),
                     (In::Down, 0) => self.focus = Focus::Detail(1),
                     (In::Down, 1) if self.moves_open && moves > 0 => self.focus = Focus::Detail(2),
+                    (In::Down, 1) => self.focus = Focus::Detail(3),
+                    (In::Down, 2) if self.moves_scroll + 1 >= moves => self.focus = Focus::Detail(3),
                     (In::Down, 2) => self.moves_scroll = (self.moves_scroll + 1).min(moves.saturating_sub(1)),
                     (In::Up, 2) if self.moves_scroll == 0 => self.focus = Focus::Detail(1),
                     (In::Up, 2) => self.moves_scroll -= 1,
@@ -787,6 +820,17 @@ impl DexView {
             TABS => {
                 self.tab = i;
                 self.moves_scroll = 0;
+                false
+            }
+            FOUND => {
+                if self.found_tab != i {
+                    self.found_tab = i;
+                    self.found_since = Instant::now();
+                    self.found_scroll = 0;
+                }
+                if self.expanded {
+                    self.focus = Focus::Detail(3);
+                }
                 false
             }
             MOVES => {
@@ -1372,14 +1416,128 @@ impl DexView {
                 ly += 21.0;
             }
         } else if full {
-            for (g, places) in &found {
-                gfx.text(g, 14.0, true, lx, ly + 1.0, lift(game_color(g)), Align::Left);
-                for l in crate::wrap(gfx, &places.join(", "), 15.0, cw - 118.0) {
-                    gfx.text(&l, 15.0, false, lx + 118.0, ly, rgba(255, 255, 255, 210), Align::Left);
-                    ly += 20.0;
-                }
-                ly += 4.0;
+            // One row of tabs, a game (or a pair of sister games) each; the picked one
+            // joins the box below it, which lists that game's places in two columns.
+            let groups = group_found(&found);
+            let n = groups.len();
+            if self.found_tab >= n {
+                self.found_tab = 0;
             }
+            let sel = self.found_tab;
+            let focus = self.focus == Focus::Detail(3);
+            let label = |grp: &[(String, Vec<String>)]| grp.iter().map(|(g, _)| g.as_str()).collect::<Vec<_>>().join(" / ");
+            let box_fill = lighten(th.panel, 12);
+            let (tab_h, pad) = (30.0, 14.0);
+            let widths: Vec<f32> = groups.iter().map(|g| gfx.measure(&label(g), 13.0, true).0 + 2.0 * pad).collect();
+            // Slide the row so the picked tab is in view; ‹ › show there are more.
+            let room = cw - 40.0;
+            if sel < self.found_first {
+                self.found_first = sel;
+            }
+            while self.found_first < sel && widths[self.found_first..=sel].iter().sum::<f32>() > room {
+                self.found_first += 1;
+            }
+            let first = self.found_first.min(n.saturating_sub(1));
+            let mut tx = lx + 16.0;
+            let mut last = first;
+            let mut sel_x = None;
+            for i in first..n {
+                let tw = widths[i];
+                if tx + tw > lx + 16.0 + room && i > first {
+                    break;
+                }
+                let lab = label(&groups[i]);
+                let col = lift(game_color(&groups[i][0].0));
+                if i == sel {
+                    sel_x = Some((tx, tw));
+                } else {
+                    gfx.text(&lab, 13.0, true, tx + tw / 2.0, ly + 7.0, with_alpha(col, 150), Align::Center);
+                }
+                gfx.hit(tx, ly, tw, tab_h, Hit::Item(FOUND, i));
+                tx += tw;
+                last = i;
+            }
+            let dimc = rgba(255, 255, 255, 110);
+            if first > 0 {
+                gfx.text("‹", 18.0, true, lx + 2.0, ly + 3.0, dimc, Align::Left);
+            }
+            if last + 1 < n {
+                gfx.text("›", 18.0, true, lx + cw, ly + 3.0, dimc, Align::Right);
+            }
+            // Its places: two columns; a small heading per game only when sister games
+            // differ.
+            let grp = &groups[sel];
+            let same = grp.windows(2).all(|w| w[0].1 == w[1].1);
+            let col_w = (cw - 32.0) / 2.0;
+            let mut rows: Vec<(Option<(String, Color)>, Vec<String>)> = Vec::new();
+            for (j, (g, places)) in grp.iter().enumerate() {
+                if same && j > 0 {
+                    break;
+                }
+                let head = (!same).then(|| (g.clone(), lift(game_color(g))));
+                let cells: Vec<String> = places.iter().map(|p| crate::fit_text(gfx, p, 15.0, false, col_w - 20.0)).collect();
+                rows.push((head, cells));
+            }
+            // Laid out as lines: a heading, then rows of two places.
+            let mut lines: Vec<Vec<String>> = Vec::new();
+            let mut heads: Vec<Option<(String, Color)>> = Vec::new();
+            for (head, cells) in &rows {
+                if let Some(h) = head {
+                    heads.push(Some(h.clone()));
+                    lines.push(Vec::new());
+                }
+                // Down the left column, then the right.
+                let half = cells.len().div_ceil(2);
+                for r in 0..half {
+                    heads.push(None);
+                    lines.push(cells.iter().skip(r).step_by(half.max(1)).take(2).cloned().collect());
+                }
+            }
+            let row_h = 23.0;
+            let by = ly + tab_h;
+            let fit = (((bottom - by - 24.0) / row_h).floor() as usize).max(3);
+            let shown = lines.len().min(fit);
+            self.found_lines = (n, lines.len().saturating_sub(shown));
+            self.found_scroll = self.found_scroll.min(self.found_lines.1);
+            let bh = shown as f32 * row_h + 20.0;
+            // The box, and the picked tab sitting on it in the same colour (drawn into
+            // the box's top edge so they read as one shape), a thin line of the game's
+            // colour along the tab's top.
+            gfx.rounded(lx, by, cw, bh, 12.0, box_fill);
+            if let Some((sx, sw)) = sel_x {
+                let gc = lift(game_color(&grp[0].0));
+                gfx.rounded(sx, ly, sw, tab_h + 12.0, 10.0, box_fill);
+                gfx.rounded(sx + 6.0, ly, sw - 12.0, 3.0, 1.5, gc);
+                gfx.text(&label(grp), 13.0, true, sx + sw / 2.0, ly + 7.0, WHITE, Align::Center);
+                if focus {
+                    gfx.rounded(sx + pad, ly + tab_h - 5.0, sw - 2.0 * pad, 2.0, 1.0, with_alpha(WHITE, 200));
+                }
+            }
+            // Its places fade in when a tab is picked.
+            let a = ((self.found_since.elapsed().as_secs_f32() / 0.15).min(1.0) * 255.0) as u8;
+            let mut y2 = by + 10.0;
+            for (line, head) in lines.iter().zip(&heads).skip(self.found_scroll).take(shown) {
+                match head {
+                    Some((g, c)) => {
+                        gfx.text(g, 13.0, true, lx + 16.0, y2 + 4.0, Color::RGBA(c.r, c.g, c.b, a), Align::Left);
+                    }
+                    None => {
+                        for (k, place) in line.iter().enumerate() {
+                            let cx = lx + 16.0 + k as f32 * col_w;
+                            gfx.text("•", 15.0, true, cx, y2, rgba(255, 255, 255, (a as f32 * 0.35) as u8), Align::Left);
+                            gfx.text(place, 15.0, false, cx + 14.0, y2, rgba(255, 255, 255, (a as f32 * 0.88) as u8), Align::Left);
+                        }
+                    }
+                }
+                y2 += row_h;
+            }
+            if self.found_scroll > 0 {
+                gfx.text("▲", 11.0, true, lx + cw - 12.0, by + 6.0, dimc, Align::Right);
+            }
+            if self.found_scroll < self.found_lines.1 {
+                gfx.text("▼", 11.0, true, lx + cw - 12.0, by + bh - 18.0, dimc, Align::Right);
+            }
+            ly = by + bh + 8.0;
         } else {
             let names: Vec<&str> = found.iter().map(|(g, _)| g.as_str()).collect();
             let mut line = String::new();
@@ -1457,4 +1615,49 @@ fn saves_of(reports: &[GameReport]) -> Vec<Save> {
             mons: r.mons.iter().filter(|m| !m.egg).map(|m| (m.national, m.species.clone(), m.shiny)).collect(),
         })
         .collect()
+}
+
+/// Sister games share a Found In tab: (first, second) of each pair. Third versions
+/// (Emerald, Platinum) and hacks or fan games get a tab of their own.
+const SISTERS: [[&str; 2]; 10] = [
+    ["Ruby", "Sapphire"],
+    ["FireRed", "LeafGreen"],
+    ["Diamond", "Pearl"],
+    ["HeartGold", "SoulSilver"],
+    ["Black", "White"],
+    ["Black 2", "White 2"],
+    ["X", "Y"],
+    ["Omega Ruby", "Alpha Sapphire"],
+    ["Sun", "Moon"],
+    ["Ultra Sun", "Ultra Moon"],
+];
+
+/// Found In's (game, places) gathered into tabs: sister games together, in the order
+/// they come.
+fn group_found(found: &[(String, Vec<String>)]) -> Vec<Vec<(String, Vec<String>)>> {
+    let pair = |g: &str| SISTERS.iter().position(|p| p.contains(&g));
+    let mut out: Vec<Vec<(String, Vec<String>)>> = Vec::new();
+    for (g, places) in found {
+        if let Some(k) = pair(g) {
+            if let Some(grp) = out.iter_mut().find(|grp| pair(&grp[0].0) == Some(k)) {
+                grp.push((g.clone(), places.clone()));
+                continue;
+            }
+        }
+        out.push(vec![(g.clone(), places.clone())]);
+    }
+    out
+}
+
+#[cfg(test)]
+mod found_tests {
+    use super::group_found;
+
+    #[test]
+    fn sisters_share_a_tab() {
+        let f = |g: &str| (g.to_string(), vec!["Route 1".to_string()]);
+        let groups = group_found(&[f("FireRed"), f("LeafGreen"), f("Emerald"), f("HeartGold"), f("SoulSilver"), f("Unbound")]);
+        let names: Vec<Vec<&str>> = groups.iter().map(|g| g.iter().map(|(n, _)| n.as_str()).collect()).collect();
+        assert_eq!(names, vec![vec!["FireRed", "LeafGreen"], vec!["Emerald"], vec!["HeartGold", "SoulSilver"], vec!["Unbound"]]);
+    }
 }

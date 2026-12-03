@@ -1,6 +1,6 @@
 # Lantern — features and how complete they are
 
-Last updated: 2026-12-02
+Last updated: 2026-12-03
 
 ✅ done and tested · 🟡 built, not yet tested in real use · 🟠 partly done · ❌ not started · ⏸ parked
 
@@ -107,6 +107,7 @@ Last updated: 2026-12-02
 | All 1025 species, coloured in when one is in a save | ✅ | Number, types, generation, gender, growth, which saves hold it. A on a caught one shows them in the Bank |
 | Chips: Search, Pokédex, Games, Type, Generation, Gender, Caught, ✦ Shiny, Clear | ✅ | View / V jumps to them. Megas and regional forms with PokéSprite pictures |
 | Details (X): base stats, type matchups, entries from your games, your saves, where Gen 3–7 games have it | ✅ | ◀▶ previous / next; LB / RB game tabs; collapsible level-up moves. LT / RT turn pages |
+| Found In: a tab per game, sister games paired | ✅ | FireRed / LeafGreen, HeartGold / SoulSilver… share a tab (one list if they agree, else one per game); third versions, hacks and fan games get their own. One row of tabs that slides to keep the picked one in view; it sits joined on a box listing its places in two columns, scrolling if long. Details: Down to it, ◀▶ games, ▲▼ scroll; or click. Tested on Ditto (11 tabs) and Gloom |
 | Data read from your games | ✅ | Names, stats, types, learnsets, moves, entries and places from GBA, DS and Essentials games (incl. Lazarus, monomyth), cached in `~/.local/share/lantern/dex/`. Not: 3DS, Essentials without PBS, Heartfelt Gold's learnsets |
 | A Pokédex per hack / fan game; hacks in the main one | ✅ | Main one counts ticked games (official by default) |
 
