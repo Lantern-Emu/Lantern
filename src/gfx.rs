@@ -54,6 +54,8 @@ pub struct Gfx {
     text_skin: crate::skin::Skin,
     /// A soft round glow (white, alpha falling off to the edge).
     glow: Tex,
+    /// Rounded-corner outlines by (radius, thickness) in pixels: one quarter ring each.
+    rings: HashMap<(u32, u32), Tex>,
 }
 
 /// The narrowest logical width layouts get: narrower windows scale everything down.
@@ -190,7 +192,7 @@ impl Gfx {
             image::Rgba([255, 255, 255, ((1.0 - d).powi(2) * 255.0) as u8])
         });
         let glow = texture_from_rgba(&tc, &glow_img).ok_or("texture")?;
-        let mut g = Gfx { hits: Vec::new(), field: None, canvas, tc, regular, bold, fallback, cjk: None, text: HashMap::new(), ink: HashMap::new(), grad_v, grad_h, circle, s: 1.0, oy: 0.0, view: (1920, 1080), text_skin: crate::skin::current(), glow };
+        let mut g = Gfx { hits: Vec::new(), field: None, canvas, tc, regular, bold, fallback, cjk: None, text: HashMap::new(), ink: HashMap::new(), grad_v, grad_h, circle, s: 1.0, oy: 0.0, view: (1920, 1080), text_skin: crate::skin::current(), glow, rings: HashMap::new() };
         g.update_scale();
         Ok(g)
     }
@@ -349,6 +351,58 @@ impl Gfx {
     /// The interface style (skin.rs) may square it off, frame it or recolour it.
     pub fn rounded(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32, c: Color) {
         crate::skin::rounded(self, x, y, w, h, rad, c);
+    }
+
+    /// The outline of a rounded rectangle, `t` logical pixels thick, just inside
+    /// (x, y, w, h), in exactly colour `c`. The corners are anti-aliased quarter rings.
+    pub fn rounded_outline(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32, t: f32, c: Color) {
+        let s = self.s;
+        let (x0, y0) = ((x * s).round() as i32, (y * s + self.oy).round() as i32);
+        let (x1, y1) = (((x + w) * s).round() as i32, ((y + h) * s + self.oy).round() as i32);
+        let (pw, ph) = (x1 - x0, y1 - y0);
+        if pw <= 2 || ph <= 2 {
+            return;
+        }
+        let r = ((rad * s).round() as i32).clamp(1, pw.min(ph) / 2);
+        let tp = (t * s).max(1.0);
+        let ti = tp.round().max(1.0) as i32;
+        let key = (r as u32, (tp * 4.0).round() as u32);
+        if !self.rings.contains_key(&key) {
+            if self.rings.len() > 64 {
+                self.rings.clear();
+            }
+            let n = r as u32;
+            // Top-left quarter: centre at (n, n).
+            let img = RgbaImage::from_fn(n, n, |px, py| {
+                let mut a = 0.0;
+                for (sx, sy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                    let d = ((px as f32 + sx - n as f32).powi(2) + (py as f32 + sy - n as f32).powi(2)).sqrt();
+                    if d <= n as f32 && d >= n as f32 - tp {
+                        a += 0.25;
+                    }
+                }
+                image::Rgba([255, 255, 255, (a * 255.0) as u8])
+            });
+            if let Some(t) = texture_from_rgba(&self.tc, &img) {
+                self.rings.insert(key, t);
+            }
+        }
+        self.canvas.set_blend_mode(BlendMode::Blend);
+        self.canvas.set_draw_color(c);
+        let rect = |x: i32, y: i32, w: i32, h: i32| Rect::new(x, y, w.max(0) as u32, h.max(0) as u32);
+        // Straight edges between the corners.
+        let _ = self.canvas.fill_rect(rect(x0 + r, y0, pw - 2 * r, ti));
+        let _ = self.canvas.fill_rect(rect(x0 + r, y1 - ti, pw - 2 * r, ti));
+        let _ = self.canvas.fill_rect(rect(x0, y0 + r, ti, ph - 2 * r));
+        let _ = self.canvas.fill_rect(rect(x1 - ti, y0 + r, ti, ph - 2 * r));
+        if let Some(ring) = self.rings.get_mut(&key) {
+            ring.set_color_mod(c.r, c.g, c.b);
+            ring.set_alpha_mod(c.a);
+            // Bottom-right is turned 180° (SDL's bindings can't flip both ways at once).
+            for (dx, dy, deg, fh, fv) in [(x0, y0, 0.0, false, false), (x1 - r, y0, 0.0, true, false), (x0, y1 - r, 0.0, false, true), (x1 - r, y1 - r, 180.0, false, false)] {
+                let _ = self.canvas.copy_ex(ring, None, rect(dx, dy, r, r), deg, None, fh, fv);
+            }
+        }
     }
 
     /// A rounded rectangle exactly as asked (no interface style); `adapt` turns greys
@@ -553,6 +607,8 @@ impl Gfx {
             Align::Center => x - w / 2.0,
             Align::Right => x - w,
         };
+        // Dark letters on a see-through selection (Glass) turn light.
+        let c = crate::skin::text_on_selection(x, y, w, q.height as f32 / sc, c);
         for (dx, dy, col, add) in crate::skin::text_fx(px, c) {
             self.text_at(s, px, bold, x + dx, y + dy, col, add);
         }
