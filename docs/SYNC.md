@@ -8,7 +8,7 @@ Keep GBA / GB / GBC / DS battery saves (every save profile) the same on every co
 |---|---|
 | Sync one game | Game menu → Misc. → Sync saves (Google Drive) → Sync this game's saves now |
 | Sync every game | … → Sync every game's saves |
-| First time on a device | … → Link Google Drive and sync this game… shows a code: open google.com/device on a phone or computer, enter it, allow. Lantern carries on by itself |
+| First time on a device | … → Link Google Drive and sync this game… shows a code: tap / click **Open google.com/device** (opens the browser and copies the code), or open it on a phone; enter the code, allow. Lantern carries on by itself |
 | Stop syncing on a device | … → Unlink Google Drive on this device (saves stay on Drive) |
 
 - **Use a new Google account made just for Lantern saves.** Lantern asks only for `drive.file` (files it made itself), but a separate account keeps your main one out of it entirely.
