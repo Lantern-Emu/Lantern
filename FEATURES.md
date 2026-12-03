@@ -35,7 +35,7 @@ Last updated: 2026-12-03
 | Mouse: clicks only, wheel scrolls the list under the pointer, right-click = back | ✅ | Lists: first click selects, second opens |
 | Keyboard: Page Up / Down, Home / End in lists | ✅ | |
 | On-screen keyboard for every text box | ✅ | Opens under the box, themed, clickable. Pad: D-pad move, A type, B delete, X space, Y / LB / RB Shift, Start done. Never in games |
-| Long dropdowns in columns | ✅ | 6+ entries fill columns of ~5, within the screen. Up / Down walk all; Left / Right jump a column (Settings, Controls, Add Game, Pokédex, pause menu) |
+| Long dropdowns in columns | ✅ | 6+ entries fill columns of ~5, within the screen. Up / Down walk all; Left / Right jump a column (Settings, Controls, Add Game, Pokédex, pause menu, the library game menu; there Right opens / Left goes back only in a single column) |
 
 ## Button hints
 
@@ -143,7 +143,7 @@ Last updated: 2026-12-03
 | Art: offline scan, picker (Cover / Background / Logo), SteamGridDB, TheGamesDB, Bulbagarden, libretro-thumbnails | ✅ | Exact-title matching so hacks never win. SteamGridDB online search 🟡 not confirmed end to end |
 | Poké Ball default covers | ✅ | ~220 title words pick a ball (Blue → Great, Black → Luxury…); else by title hash |
 | Themes (Settings → Theme…) | ✅ | Presets Grass, Fire, Water, Electric, Ice, Ghost, Steel, Fairy, Dragon (with a perching, flying Garchomp), or Custom: selection, title, chips, palette, pictures, background, amount, motion. Drawn in code; also over the pause menu. Retro palette |
-| Interface styles (Settings → Theme… → Interface style) | 🟡 | Lantern, Pixel art, RGB split, Sci-fi HUD, Cyberpunk, Organic, Glass, each with its palette (Arcade, Chroma, HUD, Neon, Grove, Glass); panels, selection, headings, background, scanlines. Type themes' selection edges go round the style's own highlight. Glass: whatever is behind each shape is blurred (most under big panes, less under controls and the selection) under a thin tint, soft corners, light rims; selection is clear glass (bright rim, light text). Screenshotted on library, route guide, Bank, Settings, pause menu; not yet on every screen |
+| Interface styles (Settings → Theme… → Interface style) | 🟡 | Lantern, Pixel art, RGB split, Sci-fi HUD, Cyberpunk, Organic, Glass, each with its palette (Arcade, Chroma, HUD, Neon, Grove, Glass); panels, selection, headings, background, scanlines. Type themes' selection edges go round the style's own highlight. Glass: whatever is behind each shape is blurred (most under big panes, less under controls and the selection) under a thin tint, soft corners, light rims; the picked game card gets a rim, menus no drop shadow; selection is clear glass (bright rim, light text). Screenshotted on library, route guide, Bank, Settings, pause menu; not yet on every screen |
 | Sprites decoded a few per frame | ✅ | Pokédex, Bank and route guide decode at most ~6 ms of sprites per 16 ms; fast Pokédex scrolling went from ~215 ms frames to ~20 ms (debug build, `LANTERN_DEBUG`) |
 | Scales to window size | 🟡 | Layout ≥1500 logical px wide: narrower windows scale down and centre vertically, backgrounds full-bleed. Checked at 900×700 (`LANTERN_VIEW`); in-game panel untested |
 | Settings with dropdowns; Import console files… | ✅ | Finds keys / BIOS / firmware by name, checks contents, copies to Lantern and ~/Games/Lantern/System Files; replaced files kept as `.old-<date>`; keys never shown |

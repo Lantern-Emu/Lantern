@@ -217,7 +217,7 @@ pub fn rounded(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, rad: f32, c: Color
         Skin::Glass => {
             // Fogged glass: whatever's behind shows through, milky and soft. A faint
             // light rim, then the fill thinned and washed toward white.
-            let r = if panel { rad.max(26.0) } else { rad.max(h.min(w) * 0.3) }.min(h.min(w) / 2.0);
+            let r = if panel { rad.max(26.0) } else { rad.max((h.min(w) * 0.3).min(20.0)) }.min(h.min(w) / 2.0);
             if white {
                 // The selection: clear glass. A thin frosted wash, light gathered
                 // along the top, a bright rim and a faint inner bevel; its letters

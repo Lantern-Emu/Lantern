@@ -2609,7 +2609,12 @@ impl App {
                 if i == self.sel && focus {
                     self.sel_card = (cx, cy, w, h);
                     let pad = 5.0;
-                    rounded_rect(gfx, cx - pad, cy - pad, w + pad * 2.0, h + pad * 2.0, 17.0, rgba(255, 255, 255, (a as f32 * 0.92) as u8));
+                    if skin::current() == skin::Skin::Glass {
+                        // Glass: a bright rounded rim round the card, nothing behind it.
+                        gfx.rounded_outline(cx - pad, cy - pad, w + pad * 2.0, h + pad * 2.0, 17.0, 2.5, rgba(255, 255, 255, (a as f32 * 0.9) as u8));
+                    } else {
+                        rounded_rect(gfx, cx - pad, cy - pad, w + pad * 2.0, h + pad * 2.0, 17.0, rgba(255, 255, 255, (a as f32 * 0.92) as u8));
+                    }
                 }
                 let game = &self.lib.games[i];
                 let ball_ink = self.arts[i].ball_ink;
@@ -4282,6 +4287,9 @@ fn run() -> Result<(), String> {
                             m.nav(false, true);
                             game_menu::Pick::None
                         }
+                        // Left / Right move between columns in a wide list; otherwise they open / go back.
+                        Some(Nav::Right) if m.popup.side(true) => game_menu::Pick::None,
+                        Some(Nav::Left) if m.popup.side(false) => game_menu::Pick::None,
                         Some(Nav::Accept | Nav::Right) => m.accept(),
                         Some(Nav::Back | Nav::Menu | Nav::Left) => m.back(),
                         _ => game_menu::Pick::None,
@@ -4631,7 +4639,7 @@ fn run() -> Result<(), String> {
                         match nav {
                             Some(Nav::Up) => p.nav(true, false),
                             Some(Nav::Down) => p.nav(false, true),
-                            Some(n @ (Nav::Left | Nav::Right)) => p.side(n == Nav::Right),
+                            Some(n @ (Nav::Left | Nav::Right)) => { p.side(n == Nav::Right); }
                             Some(Nav::Back | Nav::Menu) => s.menu_popup = None,
                             Some(Nav::Accept) => {
                                 let choice = p.options.get(p.sel).cloned().unwrap_or_default();
