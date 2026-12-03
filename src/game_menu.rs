@@ -20,6 +20,12 @@ pub enum Pick {
     Bank,
     Route,
     Controls,
+    /// Google Drive: sync this game's saves (links first if needed).
+    DriveSync,
+    /// Google Drive: sync every game's saves.
+    DriveSyncAll,
+    /// Google Drive: forget the account on this device.
+    DriveUnlink,
     Art,
     /// Rename the game in the library.
     Rename,
@@ -33,6 +39,7 @@ enum Level {
     Top,
     Save,
     Misc,
+    Drive,
     Manage,
     RemoveHow,
     RemoveSure(bool),
@@ -53,6 +60,10 @@ enum Key {
     Bank,
     Route,
     Controls,
+    Drive,
+    DriveSync,
+    DriveSyncAll,
+    DriveUnlink,
     Art,
     Rename,
     ShowFile,
@@ -118,6 +129,24 @@ impl GameMenu {
                 v.push(("Poké Bank".into(), Key::Bank));
                 v.push(("Route guide".into(), Key::Route));
                 v.push(("Controls for this game".into(), Key::Controls));
+                if profiles::supported(g) {
+                    v.push(("Sync saves (Google Drive)   ▸".into(), Key::Drive));
+                }
+                v.push(("◀  Back".into(), Key::Back));
+            }
+            Level::Drive => {
+                match crate::gdrive::linked() {
+                    Some(who) => {
+                        title = Some(format!("Google Drive: {who}"));
+                        v.push(("Sync this game's saves now".into(), Key::DriveSync));
+                        v.push(("Sync every game's saves".into(), Key::DriveSyncAll));
+                        v.push(("Unlink Google Drive on this device".into(), Key::DriveUnlink));
+                    }
+                    None => {
+                        title = Some("Tip: use a new Google account just for Lantern saves".into());
+                        v.push(("Link Google Drive and sync this game…".into(), Key::DriveSync));
+                    }
+                }
                 v.push(("◀  Back".into(), Key::Back));
             }
             Level::Manage => {
@@ -168,10 +197,19 @@ impl GameMenu {
             Level::Top => Pick::Close,
             Level::Save => self.up(Level::Top, 1),
             Level::Misc => self.up(Level::Top, 1 + profiles::supported(&self.game) as usize),
+            Level::Drive => {
+                let i = self.misc_drive_row();
+                self.up(Level::Misc, i)
+            }
             Level::Manage => self.up(Level::Top, 2 + profiles::supported(&self.game) as usize),
             Level::RemoveHow => self.up(Level::Manage, 3),
             Level::RemoveSure(_) => self.up(Level::RemoveHow, 0),
         }
+    }
+
+    /// Where "Sync saves" sits in the Misc list.
+    fn misc_drive_row(&self) -> usize {
+        3 + crate::gifts::target(&self.game).is_some() as usize + crate::cutecharm::supported(&self.game) as usize
     }
 
     fn up(&mut self, l: Level, sel: usize) -> Pick {
@@ -202,6 +240,10 @@ impl GameMenu {
             Key::Bank => Pick::Bank,
             Key::Route => Pick::Route,
             Key::Controls => Pick::Controls,
+            Key::Drive => self.up(Level::Drive, 0),
+            Key::DriveSync => Pick::DriveSync,
+            Key::DriveSyncAll => Pick::DriveSyncAll,
+            Key::DriveUnlink => Pick::DriveUnlink,
             Key::Art => Pick::Art,
             Key::Rename => Pick::Rename,
             Key::ShowFile => Pick::ShowFile,

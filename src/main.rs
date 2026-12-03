@@ -44,6 +44,7 @@ mod settings;
 mod settings_ui;
 mod skin;
 mod firstrun;
+mod gdrive;
 mod lanternfolder;
 mod sysfiles;
 mod update;
@@ -387,7 +388,14 @@ impl GlState {
         let attr = video.gl_attr();
         if hw.context_type == 3 {
             attr.set_context_profile(sdl2::video::GLProfile::Core);
-            attr.set_context_version(hw.major.max(3) as u8, hw.minor as u8);
+            if cfg!(target_os = "macos") {
+                // macOS only makes forward-compatible core contexts, 3.2 up to 4.1.
+                attr.set_context_flags().forward_compatible().set();
+                let (maj, min) = if (hw.major, hw.minor) > (4, 1) { (4, 1) } else { (hw.major.max(3), if hw.major <= 3 { hw.minor.max(2) } else { hw.minor }) };
+                attr.set_context_version(maj as u8, min as u8);
+            } else {
+                attr.set_context_version(hw.major.max(3) as u8, hw.minor as u8);
+            }
         } else {
             attr.set_context_profile(sdl2::video::GLProfile::Compatibility);
         }
@@ -2224,6 +2232,8 @@ struct App {
     /// Automatic setup running in the background (decrypting new games…).
     auto_rx: Option<std::sync::mpsc::Receiver<auto::Msg>>,
     auto_checked: Instant,
+    /// Google Drive save sync running in the background.
+    drive_rx: Option<std::sync::mpsc::Receiver<gdrive::Msg>>,
     /// The pop-up on the selected game (A / click): Play, Save, Misc, Manage.
     game_menu: Option<game_menu::GameMenu>,
     /// Where the selected card was drawn (x, y, w, h), for placing that pop-up.
@@ -3685,6 +3695,7 @@ fn run() -> Result<(), String> {
         quit_confirm: false,
         art_dirty: false,
         auto_rx: None,
+        drive_rx: None,
         auto_checked: Instant::now() - Duration::from_secs(120), // check right away
         game_menu: None,
         sel_card: (0.0, 0.0, 0.0, 0.0),
@@ -4384,6 +4395,27 @@ fn run() -> Result<(), String> {
                             app.game_menu = None;
                             next = Some(Mode::Controls(Box::new(controls_ui::ControlsView::new(app.lib.clone(), Some(game.title.clone())))));
                         }
+                        Pick::DriveSync | Pick::DriveSyncAll => {
+                            app.game_menu = None;
+                            if app.drive_rx.is_some() {
+                                app.toast("Google Drive sync is already running");
+                            } else {
+                                let games: Vec<config::Game> = if matches!(pick, Pick::DriveSync) {
+                                    vec![game.clone()]
+                                } else {
+                                    app.lib.games.iter().filter(|g| profiles::supported(g)).cloned().collect()
+                                };
+                                app.toast(if gdrive::linked().is_some() { "Syncing with Google Drive…" } else { "Asking Google for a sign-in code…" });
+                                app.drive_rx = Some(gdrive::start(games));
+                            }
+                        }
+                        Pick::DriveUnlink => {
+                            app.game_menu = None;
+                            match gdrive::unlink() {
+                                Ok(()) => app.toast("Google Drive unlinked on this device (the saves stay on Drive)"),
+                                Err(e) => app.toast(format!("Couldn't unlink Google Drive: {e}")),
+                            }
+                        }
                         Pick::Art => {
                             app.game_menu = None;
                             next = Some(Mode::Add(Box::new(add_ui::AddView::art_for(app.lib.clone(), game))));
@@ -4396,7 +4428,7 @@ fn run() -> Result<(), String> {
                             app.game_menu = None;
                             let p = expand(&game.path);
                             let dir = if p.is_dir() { p.clone() } else { p.parent().map(Path::to_path_buf).unwrap_or(p.clone()) };
-                            match Command::new("xdg-open").arg(&dir).spawn() {
+                            match Command::new(if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" }).arg(&dir).spawn() {
                                 Ok(_) => app.toast(format!("Opened {}", dir.display())),
                                 Err(e) => app.toast(format!("Couldn't open the file manager: {e}")),
                             }
@@ -5015,6 +5047,34 @@ fn run() -> Result<(), String> {
             }
             if keep {
                 app.auto_rx = Some(rx);
+            }
+        }
+        if let Some(rx) = app.drive_rx.take() {
+            let mut keep = true;
+            while let Ok(m) = rx.try_recv() {
+                match m {
+                    gdrive::Msg::Code { url, code } => {
+                        app.notice = Some(format!(
+                            "Link Google Drive\nOn your phone or computer, open {url} and enter the code:\n\n{code}\n\nTip: use a new Google account made just for Lantern saves, so nothing else is shared.\nLantern carries on by itself once you allow it (this message can be closed)."
+                        ));
+                    }
+                    gdrive::Msg::Progress(t) => app.toast(t),
+                    gdrive::Msg::Done(t) => {
+                        keep = false;
+                        if app.notice.as_deref().is_some_and(|n| n.starts_with("Link Google Drive")) {
+                            app.notice = None;
+                        }
+                        app.toast(t);
+                    }
+                    gdrive::Msg::Failed(e) => {
+                        keep = false;
+                        app.toast = None;
+                        app.notice = Some(format!("Google Drive sync didn't finish:\n{e}"));
+                    }
+                }
+            }
+            if keep {
+                app.drive_rx = Some(rx);
             }
         }
         if typing(&mode) {

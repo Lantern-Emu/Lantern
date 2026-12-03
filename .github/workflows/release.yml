@@ -33,6 +33,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       LANTERN_UPDATE_PUBKEY: ${{ vars.LANTERN_UPDATE_PUBKEY }}
+      # Google Drive save sync's OAuth client (docs/SYNC.md); sync is off without it.
+      LANTERN_GDRIVE_CLIENT_ID: ${{ vars.LANTERN_GDRIVE_CLIENT_ID }}
+      LANTERN_GDRIVE_CLIENT_SECRET: ${{ vars.LANTERN_GDRIVE_CLIENT_SECRET }}
       CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.LANTERN_UPDATE_PRIVATE_KEY }}
       CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.LANTERN_UPDATE_PRIVATE_KEY_PASSWORD }}
     steps:
