@@ -702,6 +702,7 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "Saves are backed up before every read and write."),
     ("Pokédex", ""),
     ("", "{RB} or [D] in the Bank. {View} or [V] filters · {LT} {RT} or [PageUp] [PageDown] pages · {X} details · {Y} shiny · {LB} {RB} game tabs."),
+    ("", "In details, Down to Found In: ◀ ▶ picks a game (sister games share a tab), ▲ ▼ scrolls its places."),
     ("Where things live", ""),
     ("", "~/Games/Lantern: games, patches, gifts, art, console files, imports."),
     ("", "~/.config/lantern: library, settings, controls, keys."),

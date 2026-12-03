@@ -3625,7 +3625,7 @@ fn run() -> Result<(), String> {
     let mut pads = Pads { list: Vec::new(), stick_x: 0, stick_y: 0 };
     let (mut cursor_on, mut cursor_t) = (false, Instant::now());
     let (mut repeat_key, mut repeat_at): (Option<Keycode>, Instant) = (None, Instant::now());
-    // Test hook: LANTERN_TEST_INPUT="1.0:N;1.5:Return;2.0:click 400,300;2.5:wheel -1"
+    // Test hook: LANTERN_TEST_INPUT="1.0:N;1.5:Return;2.0:click 400,300;2.5:wheel -1;3.0:text ditto"
     let mut test_input: Vec<(f32, String)> = std::env::var("LANTERN_TEST_INPUT")
         .map(|s| s.split(';').filter_map(|e| e.split_once(':').map(|(t, k)| (t.parse().unwrap_or(0.0), k.to_string()))).collect())
         .unwrap_or_default();
@@ -3895,6 +3895,9 @@ fn run() -> Result<(), String> {
             if let Some(xy) = k.strip_prefix("click ") {
                 let (x, y) = xy.split_once(',').map(|(a, b)| (a.parse().unwrap_or(0), b.parse().unwrap_or(0))).unwrap_or((0, 0));
                 evs.push(Event::MouseButtonDown { timestamp: 0, window_id: 0, which: 0, mouse_btn: MouseButton::Left, clicks: 1, x, y });
+            } else if let Some(t) = k.strip_prefix("text ") {
+                // Typed text, for a search box ("text ditto").
+                evs.push(Event::TextInput { timestamp: 0, window_id: 0, text: t.to_string() });
             } else if let Some(n) = k.strip_prefix("wheel ") {
                 let y = n.parse().unwrap_or(0);
                 evs.push(Event::MouseWheel { timestamp: 0, window_id: 0, which: 0, x: 0, y, direction: sdl2::mouse::MouseWheelDirection::Normal, precise_x: 0.0, precise_y: y as f32, mouse_x: 0, mouse_y: 0 });
@@ -4022,7 +4025,7 @@ fn run() -> Result<(), String> {
                 (Hit::Item(route_ui::LIST, i), Mode::Route(v)) => v.hover(i),
                 (Hit::Item(0, i), Mode::Bank(v)) => v.click_game(i),
                 (Hit::Item(4, o), Mode::Bank(v)) => v.click_head(o),
-                (Hit::Item(l @ (dex_ui::GRID | dex_ui::BAR | dex_ui::PANEL | dex_ui::TABS | dex_ui::MOVES), i), Mode::Bank(v)) if v.dex.is_some() => {
+                (Hit::Item(l @ (dex_ui::GRID | dex_ui::BAR | dex_ui::PANEL | dex_ui::TABS | dex_ui::MOVES | dex_ui::FOUND), i), Mode::Bank(v)) if v.dex.is_some() => {
                     if v.dex.as_mut().is_some_and(|d| d.click(l, i)) {
                         extra.push(key(Keycode::Return, false));
                     }
