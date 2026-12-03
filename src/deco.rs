@@ -2075,7 +2075,30 @@ pub fn selection(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, radius: f32) {
         _ => 4.0,
     };
     let path = rect_path(x, y, w, h, radius, pad, 3.0);
-    edge(gfx, e, &path, true, g, (x, y, w, h));
+    // Drawn later, on top of whatever the screen draws after it (flush_edges).
+    let _ = gfx;
+    PENDING_EDGES.with(|p| p.borrow_mut().push((e, path, g, (x, y, w, h))));
+}
+
+thread_local! {
+    /// Selection edges waiting to be drawn on top: (edge, path, growth, bounds).
+    static PENDING_EDGES: RefCell<Vec<(Edge, Vec<P>, f32, (f32, f32, f32, f32))>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Draws the selection edges held back this frame, over everything drawn so far and
+/// unclipped, so other pictures and bars don't hide them. Runs before anything that
+/// covers the screen (a dialog's dimming, a pop-up), the overlay and the frame's end.
+pub fn flush_edges(gfx: &mut Gfx) {
+    let pending = PENDING_EDGES.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    if pending.is_empty() {
+        return;
+    }
+    let clip = gfx.canvas.clip_rect();
+    gfx.canvas.set_clip_rect(None);
+    for (e, path, g, bounds) in pending {
+        edge(gfx, e, &path, true, g, bounds);
+    }
+    gfx.canvas.set_clip_rect(clip);
 }
 
 /// Decorates the line under a title, from x to x + w at y.
@@ -2233,6 +2256,7 @@ fn meteor(gfx: &mut Gfx, t: f32, k: u32, lw: f32) {
 /// Drawn in front of a screen's content, just before its button hints: Garchomp's
 /// flight, for the Dragon background.
 pub fn overlay(gfx: &mut Gfx) {
+    flush_edges(gfx);
     crate::skin::overlay(gfx);
     // Chips drawn since the last overlay are this frame's perches.
     let chips = CHIPS_NOW.with(|c| std::mem::take(&mut *c.borrow_mut()));

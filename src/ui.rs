@@ -72,6 +72,7 @@ impl Popup {
     /// Draws the list under (or, near the bottom of the screen, above) its row. Six or
     /// more options spread across columns, as many as fit on screen.
     pub fn draw(&self, gfx: &mut Gfx) {
+        crate::deco::flush_edges(gfx);
         let row = 46.0;
         let th = if self.title.is_some() { 44.0 } else { 0.0 };
         let n = self.options.len();

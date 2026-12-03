@@ -207,6 +207,7 @@ impl Gfx {
     /// Shows the frame. With the Glass style the next frame is drawn into a texture
     /// (so glass can blur what's behind it), copied to the window here.
     pub fn present(&mut self) {
+        crate::deco::flush_edges(self);
         if let Some(f) = &self.frame {
             // SAFETY: the renderer is alive; null is the window.
             unsafe { sdl2::sys::SDL_SetRenderTarget(self.canvas.raw(), std::ptr::null_mut()) };
@@ -357,12 +358,14 @@ impl Gfx {
 
     /// Covers the whole drawing area (dims a screen under a dialog).
     pub fn fill_screen(&mut self, c: Color) {
+        crate::deco::flush_edges(self);
         let (x, y, w, h) = self.screen();
         self.fill(x, y, w, h, c);
     }
 
     /// The frame as an image (screenshots).
     pub fn screenshot(&mut self) -> Option<RgbaImage> {
+        crate::deco::flush_edges(self);
         let (w, h) = self.view;
         let px = self.canvas.read_pixels(Rect::new(0, 0, w, h), PixelFormatEnum::ABGR8888).ok()?;
         RgbaImage::from_raw(w, h, px)
