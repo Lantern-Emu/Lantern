@@ -219,9 +219,15 @@ pub fn rounded(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, rad: f32, c: Color
             // light rim, then the fill thinned and washed toward white.
             let r = if panel { rad.max(26.0) } else { rad.max(h.min(w) * 0.3) }.min(h.min(w) / 2.0);
             if white {
-                // The selection: thick frosted white, still a little see-through.
-                gfx.rounded_plain(x, y + 4.0, w, h, r, rgba(0, 0, 0, 40), false);
-                gfx.rounded_plain(x, y, w, h, r, rgba(255, 255, 255, 228), false);
+                // The selection: clear glass. A thin frosted wash, light gathered
+                // along the top, a bright rim and a faint inner bevel; its letters
+                // are drawn light (text_on_selection).
+                gfx.glow(x + w / 2.0, y + h / 2.0, w * 0.62, h * 1.1, rgba(170, 200, 255, 34), true);
+                gfx.rounded_plain(x, y, w, h, r, rgba(255, 255, 255, 30), false);
+                gfx.glow(x + w / 2.0, y + h * 0.18, w * 0.46, h * 0.5, rgba(255, 255, 255, 30), true);
+                gfx.rounded_outline(x, y, w, h, r, 1.6, rgba(255, 255, 255, 190));
+                gfx.rounded_outline(x + 2.0, y + 2.0, w - 4.0, h - 4.0, (r - 2.0).max(1.0), 1.0, rgba(255, 255, 255, 40));
+                note_selection(x, y, w, h);
                 return;
             }
             let fog = |v: u8| (v as f32 + (255.0 - v as f32) * 0.16) as u8;
@@ -234,6 +240,34 @@ pub fn rounded(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, rad: f32, c: Color
             }
         }
     }
+}
+
+thread_local! {
+    /// See-through selections drawn in the last moments: (x, y, w, h, when).
+    static SELECTED: std::cell::RefCell<Vec<(f32, f32, f32, f32, Instant)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn note_selection(x: f32, y: f32, w: f32, h: f32) {
+    SELECTED.with(|v| {
+        let mut v = v.borrow_mut();
+        v.retain(|r| r.4.elapsed().as_millis() < 60 && (r.0, r.1) != (x, y));
+        v.push((x, y, w, h, Instant::now()));
+    });
+}
+
+/// Text drawn dark (meant for a white selection) inside a see-through Glass
+/// selection is drawn white instead, so it reads on the glass.
+pub fn text_on_selection(x: f32, y: f32, w: f32, h: f32, c: Color) -> Color {
+    if current() != Skin::Glass || crate::settings::theme().light {
+        return c;
+    }
+    let luma = c.r as f32 * 0.3 + c.g as f32 * 0.59 + c.b as f32 * 0.11;
+    if luma > 90.0 || c.a < 120 {
+        return c;
+    }
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let inside = SELECTED.with(|v| v.borrow().iter().any(|r| r.4.elapsed().as_millis() < 60 && cx >= r.0 && cx <= r.0 + r.2 && cy >= r.1 && cy <= r.1 + r.3));
+    if inside { Color::RGBA(255, 255, 255, c.a) } else { c }
 }
 
 /// Extra copies drawn under a line of text: (dx, dy, colour, added light). Only
