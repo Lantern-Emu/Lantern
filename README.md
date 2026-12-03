@@ -83,31 +83,93 @@ How much works varies by game (route tracking, Bank read/write, gifts); FEATURES
 > and consoles you own. Don't share yours: posted files end up a simple Google search
 > away for anyone.
 
-## Getting started
+## Setup guide
 
-### Build
+Click a section to open it. Do them in order the first time; after that, only the one you need.
 
-You need Rust (stable) and SDL2.
+<details>
+<summary><b>1. Install on Linux</b></summary>
+
+**Release (easiest):** download the `.AppImage` from [Releases](https://github.com/magicdongson/lantern/releases), then:
+
+```sh
+chmod +x lantern_*.AppImage
+./lantern_*.AppImage
+```
+
+The AppImage includes SDL2 and the four tested emulator cores. Updates: **Settings → Check for updates**.
+
+**From source:** you need Rust (stable, via [rustup](https://rustup.rs)) and SDL2.
 
 ```sh
 # Debian / Ubuntu: sudo apt install libsdl2-dev
-# Arch / SteamOS:  sudo pacman -S sdl2
+# Arch:            sudo pacman -S sdl2
 # Fedora:          sudo dnf install SDL2-devel
-# macOS:           brew install sdl2   (or use the .dmg from Releases)
-
 git clone https://github.com/magicdongson/lantern.git
 cd lantern
+python3 tools/fetch_cores.py linux/x86_64   # the emulator cores (step 5)
+cargo build --release
+./target/release/lantern                     # --windowed for a window
+```
+
+`git pull && cargo build --release` updates a source install (or **Settings → Check for updates**).
+</details>
+
+<details>
+<summary><b>2. Install on Steam Deck</b></summary>
+
+1. Hold the power button → **Switch to Desktop**.
+2. In Firefox, download the AppImage from [Releases](https://github.com/magicdongson/lantern/releases) (built for SteamOS's older glibc).
+3. Move it somewhere permanent, e.g. `~/Applications/`. Right-click → **Properties → Permissions → Is executable**.
+4. Open Steam (desktop) → **Games → Add a Non-Steam Game to My Library… → Browse** → pick the AppImage → **Add Selected Programs**.
+5. Optional art: right-click Lantern in Steam → **Properties** / **Manage → Set custom artwork**, using the images in [`assets/steam/`](assets/steam) (capsule, wide, hero, logo).
+6. **Return to Gaming Mode** and launch Lantern from your library.
+
+| On the Deck | Do |
+|---|---|
+| Pause menu | click **both sticks** (Steam keeps the Steam button) |
+| Fast-forward on / off | click the right stick |
+| Route guide panel | click the left stick |
+| Typing | Lantern's on-screen keyboard opens by itself |
+
+EmuDeck users: Lantern finds RetroArch's Flatpak cores and `Emulation/roms` on the internal drive or SD card on its own.
+</details>
+
+<details>
+<summary><b>3. Install on macOS</b></summary>
+
+**Release:** download the `.dmg` from [Releases](https://github.com/magicdongson/lantern/releases) (Apple Silicon), open it and drag **Lantern** to **Applications**.
+
+The app isn't notarized (no Apple Developer account), so the first launch is blocked:
+
+- **Right-click Lantern → Open → Open**, or **System Settings → Privacy & Security → Open Anyway**.
+- Still refused? In Terminal: `xattr -dr com.apple.quarantine /Applications/Lantern.app`
+
+**From source** (Intel or Apple Silicon):
+
+```sh
+xcode-select --install          # compilers
+brew install sdl2 rust          # or rustup from rustup.rs
+git clone https://github.com/magicdongson/lantern.git
+cd lantern
+python3 tools/fetch_cores.py apple/osx/arm64   # Intel: apple/osx/x86_64
 cargo build --release
 ./target/release/lantern
 ```
 
-### Emulator cores
+Files live in `~/Library/Application Support/lantern` and `~/Games/Lantern`.
+</details>
 
-Release builds (AppImage, Windows installer, macOS app) include the four tested
-libretro cores (licenses in `cores/NOTICE.txt`). From source, run
-`python3 tools/fetch_cores.py linux/x86_64` (or `windows/x86_64`, `apple/osx/arm64`), or
-install them through RetroArch or your distro's `libretro-*` packages; those are used
-when bundled ones aren't there:
+<details>
+<summary><b>4. Install on Windows (in progress)</b></summary>
+
+The `-setup.exe` from [Releases](https://github.com/magicdongson/lantern/releases) installs Lantern with its cores. Windows support is still being finished ([FEATURES.md](FEATURES.md#windows)); from source, install Rust and build with `cargo build --release --features static-sdl` (SDL2 is built in, no DLL needed).
+</details>
+
+<details>
+<summary><b>5. Emulator cores</b></summary>
+
+Release builds include the four tested libretro cores (licenses in `cores/NOTICE.txt`). From source, run `python3 tools/fetch_cores.py <platform>` (`linux/x86_64`, `windows/x86_64`, `apple/osx/arm64`), or install them through RetroArch or your distro's `libretro-*` packages; those are used when bundled ones aren't there.
 
 | System | Core |
 |---|---|
@@ -116,36 +178,74 @@ when bundled ones aren't there:
 | DS | melonDS |
 | 3DS | Azahar (Citra works as a fallback) |
 
-On first launch Lantern finds installed cores and ROM folders (RetroArch's Flatpak and
-EmuDeck's included) and writes `library.toml`. **Settings → Emulator cores…** shows each
-core's own options as dropdowns (saved to `[core_options]` in `library.toml`), plus a
-HUD switch for PokéDaisy cores.
+On first launch Lantern finds installed cores and ROM folders (RetroArch's Flatpak and EmuDeck's included) and writes `library.toml`. **Settings → Emulator cores…** shows each core's own options as dropdowns (saved to `[core_options]` in `library.toml`), plus a HUD switch for PokéDaisy cores. `lantern --doctor` checks that every game has a working core.
+</details>
 
-### Add games
+<details>
+<summary><b>6. Add your games</b></summary>
 
-**Add Game** in the library, or put files in `~/Games/Lantern/ROMs` (or any folder in
-`rom_dirs` in `library.toml`).
+- **Add Game** (X / N) in the library: pick a ROM, patch, zip / 7z, 3DS package or fan-game folder. Lantern recognises it, sets it up and says what's ready.
+- Or drop files into `~/Games/Lantern/ROMs` (or any folder in `rom_dirs` in `library.toml`); they're picked up on the next start.
+- **ROM hacks:** add the clean ROM and the patch (IPS, BPS, xdelta, 3DS patch sets); Lantern patches it.
+- **PC fan games (Essentials / RPG Maker):** add the folder or zip; they run natively or through Wine.
+- **Artwork:** game menu → Manage → Find artwork… (SteamGridDB and TheGamesDB need a free key in Settings).
+- `lantern --setup` lists what's ready per game and which save it will use.
+</details>
 
-### Console files
+<details>
+<summary><b>7. Console files (3DS keys, DS BIOS)</b></summary>
 
-3DS games need your console's `aes_keys.txt` (and `seeddb.bin` for some), and raw DS
-dumps need `bios7.bin`. Import them once with **Settings → Import console files…**, or:
+3DS games need your console's `aes_keys.txt` (and `seeddb.bin` for some, like Sun / Moon), and raw DS dumps need `bios7.bin`. Import them once with **Settings → Import console files…**, or:
 
 ```sh
 lantern --import-console-files "System Files.zip"
 ```
 
-Copies go to Lantern's config folder and `~/Games/Lantern/System Files/` for any
-emulator. Key values are never shown. Don't share these files.
+Copies go to Lantern's config folder and `~/Games/Lantern/System Files/` for any emulator. Key values are never shown. Don't share these files.
+</details>
 
-### Poké Bank sprites
+<details>
+<summary><b>8. Bring saves from another emulator</b></summary>
 
-Sprites are read from your own GBA, DS and Essentials games. For one matching set of
-box icons like PKHeX's (every species to #1025, forms, shiny and female looks, items), the
-Poké Bank offers to download them the first time it opens (about 3 MB), or **Settings →
-Poké Bank pictures**, or `lantern --get-sprites`. Every file is checked by SHA-256.
+- Saves from RetroArch, DeSmuME and mGBA (next to the ROM) are picked up automatically on first play, and backed up first.
+- Anything else: **Saves (View / V) → Import saves…** takes a zip, folder or `.sav .srm .dsv .dsz .sa1 .rxdata` file.
+- Unknown save? `lantern --analyze-save FILE` works out what it is.
+</details>
 
-Lantern includes no Pokémon images; see **[SPRITES.md](SPRITES.md)**.
+<details>
+<summary><b>9. Sync saves between devices (Google Drive)</b></summary>
+
+Play on a PC, carry on on a Steam Deck or Mac. Full details: [docs/SYNC.md](docs/SYNC.md).
+
+1. **Make a new Google account just for Lantern saves** (recommended: nothing from your main account is involved).
+2. On the first device: game menu → **Misc. → Sync saves (Google Drive) → Link Google Drive and sync this game…**
+3. Lantern shows a code. On your phone, open **google.com/device**, sign in with that account, enter the code and **Allow**. Lantern carries on by itself.
+4. On every other device, do the same with the **same account**: saves already on Drive come down.
+5. From then on: **Sync this game's saves now** (or **Sync every game's saves**) before you stop playing, and again on the device you pick up.
+
+Newest wins per save file; a local save is backed up before it's replaced. Saves go in a **Lantern Saves** folder on Drive. Building Lantern yourself? You need your own Google API client first ([docs/SYNC.md](docs/SYNC.md#the-google-api-client-once-by-whoever-builds-lantern)).
+</details>
+
+<details>
+<summary><b>10. Poké Bank sprites</b></summary>
+
+Sprites are read from your own GBA, DS and Essentials games. For one matching set of box icons like PKHeX's (every species to #1025, forms, shiny and female looks, items), the Poké Bank offers to download them the first time it opens (about 3 MB), or **Settings → Poké Bank pictures**, or `lantern --get-sprites`. Every file is checked by SHA-256. Lantern includes no Pokémon images; see [SPRITES.md](SPRITES.md).
+</details>
+
+<details>
+<summary><b>11. Troubleshooting</b></summary>
+
+| Problem | Try |
+|---|---|
+| A game won't start | `lantern --doctor`; check its core in **Settings → Emulator cores…** |
+| 3DS game says it's encrypted | import `aes_keys.txt` (step 7); Lantern decrypts it in the background |
+| Wrong buttons on a controller | **Settings → Controls…**; button layout *Auto*, *By letter* or *By position* |
+| macOS "can't be opened" | step 3: right-click → Open, or the `xattr` command |
+| Steam Deck: AppImage won't run | make it executable (step 2.3); use the release AppImage, not a build from a newer distro |
+| Drive sync "needs a Google API client" | your build has no client: see [docs/SYNC.md](docs/SYNC.md) |
+| Drive sync shows other devices' saves missing | link the **same** Google account and the same Lantern release on each device |
+| Something froze or crashed | `lantern --log` prints the log's location and last lines; attach it to an issue |
+</details>
 
 ## Controls
 
@@ -174,11 +274,7 @@ buttons.
 
 ## Steam Deck
 
-Lantern runs in Game Mode as a non-Steam game. Steam keeps the Steam button, so the
-pause menu is **both stick clicks** (over PC games too). It finds RetroArch's Flatpak
-cores and EmuDeck's SD-card ROM folders itself; Steam art is in
-[`assets/steam/`](assets/steam). Use the release AppImage (or build on an older distro)
-to match SteamOS's glibc.
+Runs in Game Mode as a non-Steam game; pause with **both stick clicks**. Setup: [Setup guide → 2](#setup-guide).
 
 ## Command line
 

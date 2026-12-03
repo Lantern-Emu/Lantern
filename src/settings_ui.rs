@@ -967,7 +967,7 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "Google Drive: a Lantern Saves folder on the linked account; the sign-in is in gdrive.toml next to the library."),
     ("Help", ""),
     ("", "Settings → Check for updates (never automatic). Terminal: lantern --help, --setup, --tidy, --log (for bug reports)."),
-    ("", "Full guides: github.com/magicdongson/lantern"),
+    ("", "Full guides and the step-by-step setup guide (Linux, Steam Deck, macOS, Drive sync): github.com/magicdongson/lantern"),
 ];
 
 /// A piece of a guide line: words, a controller button or a keyboard key.
