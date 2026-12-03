@@ -2784,6 +2784,9 @@ fn feed_text(mode: &mut Mode, ev: &Event) {
 /// The physical pad button a hint names (hints use Xbox names).
 fn hint_pad(btn: &str, xbox: bool) -> Option<controls::PadB> {
     use controls::PadB;
+    if controls::hint_keys() {
+        return None;
+    }
     Some(match btn {
         "A" => if xbox { PadB::South } else { PadB::East },
         "B" => if xbox { PadB::East } else { PadB::South },
@@ -2803,9 +2806,28 @@ fn hint_pad(btn: &str, xbox: bool) -> Option<controls::PadB> {
     })
 }
 
+/// The keyboard key that does a hint's button (`nav_from_event`).
+fn hint_keycap(btn: &str) -> &str {
+    match btn {
+        "A" => "Enter",
+        "B" => "Backspace",
+        "X" => "N",
+        "Y" => "P",
+        "Start" => "S",
+        "View" => "V",
+        "Guide" | "Menu" => "Esc",
+        "LB" => "[",
+        "RB" => "]",
+        "LT" => "PgUp",
+        "RT" => "PgDn",
+        "R3" => "H",
+        b => b,
+    }
+}
+
 fn hint_label(btn: &str, xbox: bool) -> String {
-    if controls::pad_name().is_none() {
-        return btn.to_string();
+    if controls::hint_keys() {
+        return hint_keycap(btn).to_string();
     }
     hint_pad(btn, xbox).map(|b| b.label(controls::pad_family()).to_string()).unwrap_or_else(|| btn.to_string())
 }
@@ -2835,6 +2857,9 @@ fn button_kind(btn: &str, xbox: bool) -> ButtonKind {
         '▶' => 8,
         _ => 0,
     };
+    if controls::hint_keys() {
+        return ButtonKind::Key;
+    }
     if !btn.is_empty() && btn.chars().all(|c| arrow(c) != 0 || c == ' ') {
         return ButtonKind::Icon(PadIcon::Dpad(btn.chars().fold(0, |m, c| m | arrow(c))));
     }
@@ -3980,6 +4005,11 @@ fn run() -> Result<(), String> {
             } else if let Some(kc) = Keycode::from_name(&k) {
                 evs.push(key(kc, false));
             }
+        }
+        // Hints follow the keyboard or controller last used (before mouse actions
+        // become key presses below).
+        for ev in &evs {
+            controls::note_input(ev);
         }
         let mut extra: Vec<Event> = Vec::new();
         let mut clicked: Vec<Hit> = Vec::new();

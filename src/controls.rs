@@ -809,6 +809,39 @@ mod tests {
 
 static FAMILY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static PAD_NAME: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+/// What was used last: 0 nothing yet / a pad just connected, 1 a controller, 2 the keyboard.
+static LAST_INPUT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Draw pad buttons whatever was used last (the Guide page, the on-screen keyboard).
+static FORCE_PAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Notes whether a raw event came from the keyboard or a controller, so the hints can
+/// follow it. The mouse never counts (mice drift), and nor does a stick barely moved.
+pub fn note_input(ev: &sdl2::event::Event) {
+    use sdl2::event::Event;
+    let v = match ev {
+        Event::KeyDown { .. } => 2,
+        Event::ControllerButtonDown { .. } => 1,
+        Event::ControllerAxisMotion { value, .. } if value.unsigned_abs() > 16000 => 1,
+        _ => return,
+    };
+    LAST_INPUT.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Should hints name keyboard keys? Yes when the keyboard was used last or no
+/// controller is connected.
+pub fn hint_keys() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    !FORCE_PAD.load(Relaxed) && (pad_name().is_none() || LAST_INPUT.load(Relaxed) == 2)
+}
+
+/// Runs `f` with hints drawn as controller buttons.
+pub fn with_pad_hints<R>(f: impl FnOnce() -> R) -> R {
+    use std::sync::atomic::Ordering::Relaxed;
+    let was = FORCE_PAD.swap(true, Relaxed);
+    let r = f();
+    FORCE_PAD.store(was, Relaxed);
+    r
+}
 
 /// Remembers the most recently connected controller (labels and defaults follow it).
 pub fn note_pad(p: &GameController) {
@@ -817,6 +850,7 @@ pub fn note_pad(p: &GameController) {
     if let Ok(mut n) = PAD_NAME.write() {
         *n = p.name();
     }
+    LAST_INPUT.store(0, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn pad_family() -> Family {
