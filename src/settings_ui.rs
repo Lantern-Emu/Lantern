@@ -37,6 +37,10 @@ pub struct SettingsView {
     pub toast: Option<String>,
     /// library.toml changed (button layout / DS screens): the app reloads it.
     pub reload: bool,
+    /// Google Drive: Some(true) links if needed and syncs every game, Some(false) unlinks.
+    pub drive: Option<bool>,
+    /// With `drive`: only link the account, sync nothing yet.
+    pub drive_link_only: bool,
     popup: Option<Popup>,
     /// The guide page is open, scrolled this many lines.
     guide: Option<usize>,
@@ -157,7 +161,7 @@ struct Item {
 
 impl SettingsView {
     pub fn new() -> Self {
-        SettingsView { sel: 0, typing: false, typed: String::new(), want_paste: false, key_for: Svc::SteamGridDb, toast: None, reload: false, popup: None, guide: None, page: Page::Main, back_sel: Vec::new(), scroll: 0.0 }
+        SettingsView { sel: 0, typing: false, typed: String::new(), want_paste: false, key_for: Svc::SteamGridDb, toast: None, reload: false, drive: None, drive_link_only: false, popup: None, guide: None, page: Page::Main, back_sel: Vec::new(), scroll: 0.0 }
     }
 
     fn items(&self, lib: &Library) -> Vec<Item> {
@@ -206,6 +210,11 @@ impl SettingsView {
                 label: "Poké Bank pictures".into(),
                 value: Some(crate::spritefetch::status_line()),
                 desc: "A downloads PokéSprite's and PKHeX's box icons (about 3 MB, every Pokémon to #1025, forms, shiny, female, items), each checked by SHA-256. Without them, sprites come from your games.".into(),
+            },
+            Item {
+                label: "Google Drive saves".into(),
+                value: Some(crate::gdrive::linked().map(|e| format!("Linked ✓ {e}")).unwrap_or_else(|| "Not linked".into())),
+                desc: "Copies your saves to a \"Lantern Saves\" folder on Google Drive; link the same account on another computer or Steam Deck to get them. Newest save wins; the older one is backed up first. Tip: use a new Google account just for Lantern.".into(),
             },
             Item {
                 label: "Save backups kept".into(),
@@ -359,6 +368,14 @@ impl SettingsView {
             "Save backups kept" => pick(BACKUPS.iter().map(|n| n.to_string()).collect(), BACKUPS.iter().position(|n| *n == s.backups_kept).or(Some(1))),
             "SteamGridDB key" | "TheGamesDB key" => pick(vec!["Paste key from clipboard".into(), "Type the key".into(), "Remove key".into()], Some(0)),
             "Discord status" => pick(crate::discord::LEVELS.iter().map(|l| l.1.to_string()).collect(), crate::discord::LEVELS.iter().position(|l| l.0 == s.discord_presence).or(Some(0))),
+            "Google Drive saves" => pick(
+                if crate::gdrive::linked().is_some() {
+                    vec!["Sync all games now".into(), "Unlink this device".into()]
+                } else {
+                    vec!["Link Google Drive".into(), "Link and sync all games".into()]
+                },
+                Some(0),
+            ),
             "Discord app ID" => pick(vec!["Paste ID from clipboard".into(), "Type the ID".into(), "Remove ID".into()], Some(0)),
             _ => None,
         }
@@ -412,6 +429,19 @@ impl SettingsView {
             "Fast-forward speed" => s.ff_speed = FF_SPEEDS[at(FF_SPEEDS.len())],
             "Route guide panel" => s.route_hud = k == 0,
             "Discord status" => s.discord_presence = crate::discord::LEVELS[at(crate::discord::LEVELS.len())].0.into(),
+            "Google Drive saves" => {
+                let linked = crate::gdrive::linked().is_some();
+                self.drive = Some(match (linked, k) {
+                    (true, 0) => true,
+                    (true, _) => false,
+                    (false, 0) => {
+                        self.drive_link_only = true;
+                        true
+                    }
+                    (false, _) => true,
+                });
+                return;
+            }
             "Save backups kept" => {
                 s.backups_kept = BACKUPS[at(BACKUPS.len())];
                 settings::save(&s);
@@ -933,7 +963,7 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "{A} or [Enter] game menu: Play, saves, route guide, gifts, artwork."),
     ("", "{Y} or [P] Poké Bank · {View} or [V] Saves · {Start} or [S] Settings · {LB} {RB} or [[] []] switch save."),
     ("", "Game menu → Save → Start a new save… · Saves → Nickname… names a save."),
-    ("", "Game menu → Misc. → Sync saves (Google Drive): link a Drive account (a new one just for Lantern is best) with a code, then sync saves between devices."),
+    ("", "Game menu → Misc. → Sync saves (Google Drive), or Settings → Google Drive saves: link a Drive account (a new one just for Lantern is best) with a code, then sync saves between devices."),
     ("", "Saves → Import saves…: zip, folder or .sav .srm .dsv .dsz .sa1 .rxdata file."),
     ("", "Hints show keys or pad buttons, whichever you used last (the mouse doesn't switch them)."),
     ("", "Settings → Theme… for type themes (Grass, Fire, Dragon…) or your own mix."),
