@@ -245,6 +245,8 @@ a test build ran first without publishing, and the CI step "Check the Mac app's 
 **v0.1.2 (2026-12-04):** from the first real Mac run: the empty library had no hints or Add Game button (on every OS); there was no way out of
 full screen on a Mac (now Ctrl+Cmd+F); the Dragon theme's Garchomp came from whatever sprites that computer had cached (now a built-in outline). Also new: Settings → Google Drive saves.
 
+**v0.1.3 (2026-12-04):** Drive sync puts each game's saves in its own folder in Lantern Saves; loose saves from older versions move in at the next sync.
+
 **From now on, never move a published tag:** bump `version` in `Cargo.toml` for the next release instead. A failed, unpublished
 build can still be retried with
 `git tag -f vX.Y.Z && git push -f origin vX.Y.Z && gh workflow run release.yml -R magicdongson/lantern --ref vX.Y.Z -f publish=true`.
