@@ -10,7 +10,7 @@ Last updated: 2026-12-03
 |---|---|---|
 | Built-in GBA / DS emulation (PokeDaisy cores) | ✅ | |
 | Built-in 3DS emulation (Azahar) | ✅ | Ultra Sun, Alpha Sapphire, X, Sun boot; Lantern rebuilds its window after a 3DS game so menus stay intact |
-| Emulator cores in release builds (mGBA, Gambatte, melonDS, Azahar) | 🟡 | `tools/fetch_cores.py` gets libretro's nightlies with licenses and a NOTICE; Lantern looks there first, then RetroArch / system. Tested from source, not yet in a built installer |
+| Emulator cores in release builds (mGBA, Gambatte, melonDS, Azahar) | ✅ | `tools/fetch_cores.py` gets libretro's nightlies with licenses and a NOTICE; Lantern looks there first, then RetroArch / system. In the v0.1.0 AppImage (checked), .dmg and installer |
 | DS screens side by side or stacked; swap (L3 / F3) | ✅ | |
 | Raw DS dumps unscrambled with your `bios7.bin` | ✅ | Platinum, Black 2; originals kept as `.secure-area.bak` |
 | 3DS games decrypted with your `aes_keys.txt` (and `seeddb.bin` for Sun) | ✅ | X (+ update 1.5), Sun (+ update 1.2) |
@@ -192,7 +192,7 @@ Last updated: 2026-12-03
 | Feature | Status | Notes |
 |---|---|---|
 | Setup guide in the README (collapsible: Linux, Steam Deck, macOS, Windows, cores, games, console files, saves, Drive sync, troubleshooting) | ✅ | Checked against the code and release workflow |
-| macOS app (.app / .dmg, arm64 cores) | 🟡 | Built by the release workflow; dylib cores, ~/Library paths, Hiragino fallback font, Finder for “Show the file”, forward-compatible GL 3.2–4.1 for Azahar. Not yet run on a Mac |
+| macOS app (.app / .dmg, arm64 cores) | 🟡 | Built and published in v0.1.0 (`Lantern_0.1.0_aarch64.dmg`); dylib cores, ~/Library paths, Hiragino fallback font, Finder for “Show the file”, forward-compatible GL 3.2–4.1 for Azahar. Not yet run on a Mac |
 
 ## Windows
 
