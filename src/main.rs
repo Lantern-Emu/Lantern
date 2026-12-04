@@ -2535,16 +2535,23 @@ impl App {
         }
 
         if n == 0 {
+            // A new library: say how to add a game, and show the buttons that do it.
+            let xbox = controls::by_letter(&self.lib.button_layout, controls::pad_family());
             gfx.text("No Games Yet", 60.0, true, MARGIN, 300.0, WHITE, Align::Left);
-            gfx.text(
-                &format!("Add games to {}", Library::path().display()),
-                26.0,
-                false,
-                MARGIN,
-                390.0,
-                rgba(255, 255, 255, 180),
-                Align::Left,
-            );
+            let lines = [
+                "Add Game picks a ROM, zip or 7z, patch, 3DS package or fan-game folder you own.".to_string(),
+                format!("Or put games in {}/ROMs: they show up the next time Lantern starts.", crate::config::games_dir_label()),
+            ];
+            for (i, l) in lines.iter().enumerate() {
+                gfx.text(l, 26.0, false, MARGIN, 390.0 + i as f32 * 40.0, rgba(255, 255, 255, 190), Align::Left);
+            }
+            let y = 500.0;
+            button_chip(gfx, "X", "Add Game", MARGIN, y, 26.0, xbox, Some(Hit::Key(Keycode::N)));
+            if self.quit_confirm {
+                hints(gfx, &[("A", "Quit Lantern"), ("B", "Stay")], xbox);
+            } else {
+                hints(gfx, &[("X", "Add game"), ("View", "Saves"), ("Esc", "Quit")], xbox);
+            }
             return;
         }
 

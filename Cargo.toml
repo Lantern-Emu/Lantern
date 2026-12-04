@@ -1,6 +1,6 @@
 [package]
 name = "lantern"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "All-in-one Pokémon emulator front end and Poké Bank"
 repository = "https://github.com/magicdongson/lantern"
