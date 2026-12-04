@@ -142,7 +142,7 @@ Last updated: 2026-12-04
 | Remove a game, asked twice | ✅ | Library only, or file to the Trash; saves never deleted; ends on "No, keep it" |
 | Add Game: auto-detect, file explorer, several at once | ✅ | Places sidebar, columns, Show / Sort; tick files, "Add N ticked" |
 | Adding a DS game through art picking | 🟡 | Full flow not confirmed |
-| Patches: IPS / BPS / xdelta, from a zip / 7z, onto an existing title or a new one | ✅ | Replace keeps saves and the clean ROM. Tested with Blaze Black; also `lantern --patch` |
+| Patches: IPS / BPS / xdelta, from a zip / 7z / rar, onto an existing title or a new one | ✅ | Replace keeps saves and the clean ROM. Tested with Blaze Black; also `lantern --patch` |
 | 3DS patch sets (e.g. Y Legacy) | ✅ | Native: checks the clean game's hashes, applies BPS + GARC, writes a new .cxi. Y Legacy 1.1.0 in 16 s; boots. Needs a cartridge dump |
 | Art: offline scan, picker (Cover / Background / Logo), SteamGridDB, TheGamesDB, Bulbagarden, libretro-thumbnails | ✅ | Exact-title matching so hacks never win. SteamGridDB online search 🟡 not confirmed end to end |
 | Poké Ball default covers | ✅ | ~220 title words pick a ball (Blue → Great, Black → Luxury…); else by title hash |
@@ -153,7 +153,7 @@ Last updated: 2026-12-04
 | Settings with dropdowns; Import console files… | ✅ | Finds keys / BIOS / firmware by name, checks contents, copies to Lantern and ~/Games/Lantern/System Files; replaced files kept as `.old-<date>`; keys never shown |
 | Settings → Emulator cores… (per-core options) | ✅ | Options read from each core without running it (or from its last game, in `core-options/`); dropdowns write `[core_options]`, default removes the line; Reset to defaults. PokéDaisy cores add a HUD Shown / Hidden row (their `settings.ini` `hud=`), tested writing it. Screenshotted on mGBA-based, melonDS-based and Azahar cores; a change saved and restored |
 | Settings → Guide | ✅ | Controls per screen (library, playing, Bank, Pokédex), drawn like the hints; Nuzlocke, Discord, shiny hunt; where files live |
-| Save export / import (zip, folder, file; .sav .srm .dsv .dsz .gz .sa1 .rxdata) | ✅ | gzip unpacked and DeSmuME footer cut whatever the name; ROM code in the name picks the game ("SS IPGE" → SoulSilver). Unit-tested; a real 512 KB SoulSilver .dsz checked |
+| Save export / import (zip / 7z / rar, folder, file; .sav .srm .dsv .dsz .gz .sa1 .rxdata) | ✅ | 7z / rar unpacked to a scratch folder, read, removed. gzip unpacked and DeSmuME footer cut whatever the name; ROM code in the name picks the game ("SS IPGE" → SoulSilver). Unit-tested; a real 512 KB SoulSilver .dsz checked |
 | Everything kept in ~/Games/Lantern (`lantern --tidy`) | ✅ | Moved from Downloads, copied from elsewhere |
 | Lantern folder move for older installs | ✅ | Asked once (A move, B keep, Esc later); also Settings and `--move-to-lantern-folder` / `--keep-folders`. Renames only, backs up library / art tomls, updates Steam shortcuts. Tested on 176,796 files (276 GB), none lost |
 | Log and freeze watchdog (`lantern --log`) | ✅ | `~/.local/share/lantern/logs/lantern.log`: screens, slow frames / steps, panics. A 2 s freeze logs where the main thread is stuck (and all stacks with gdb / eu-stack). Tested with LANTERN_TEST_STALL |
@@ -186,7 +186,9 @@ Last updated: 2026-12-04
 
 | Feature | Status | Notes |
 |---|---|---|
-| Google Drive sync of battery saves (game menu → Misc. → Sync saves, or Settings → Google Drive saves) | 🟡 | Device-code sign-in (works in Game Mode) with a tap / click button that opens google.com/device and copies the code, `drive.file` scope, newest file wins, local copy backed up before it's replaced. Saves in a folder per game; older loose saves moved in. Two-device round trip run against real Drive (temp devices: main + profile save, times kept, loose-save move); not yet on a Steam Deck or Mac |
+| Google Drive sync of battery saves (game menu → Misc. → Sync saves, or Settings → Google Drive saves) | 🟡 | Device-code sign-in (works in Game Mode) with a tap / click button that opens google.com/device and copies the code, `drive.file` scope, newest file wins, local copy backed up before it's replaced. Saves in a folder per game; older loose saves moved in. Two-device round trip run against real Drive (temp devices: main + profile save, times kept, loose-save move); not yet on a Steam Deck or Mac. Looser matching (title / folder ignoring case, accents, "Pokémon", region tags; then official game id): unit-tested, not yet against real Drive |
+| Import a save from Google Drive (Saves screen): any synced save, or a file by share link | 🟠 | Builds; link parsing unit-tested. Not yet run against real Drive (the build sandbox can't reach Google) |
+| RAR archives (Add Game, patch downloads, save import, console files) | ✅ | Bundled unrar library, no helper program. Tested: RAR5 plain, solid, 5-part (from part 3), RAR4, Unicode names; password-protected and corrupt files give clear errors |
 
 ## macOS
 

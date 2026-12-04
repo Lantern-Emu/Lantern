@@ -2539,7 +2539,7 @@ impl App {
             let xbox = controls::by_letter(&self.lib.button_layout, controls::pad_family());
             gfx.text("No Games Yet", 60.0, true, MARGIN, 300.0, WHITE, Align::Left);
             let lines = [
-                "Add Game picks a ROM, zip or 7z, patch, 3DS package or fan-game folder you own.".to_string(),
+                "Add Game picks a ROM, zip / 7z / rar, patch, 3DS package or fan-game folder you own.".to_string(),
                 format!("Or put games in {}/ROMs: they show up the next time Lantern starts.", crate::config::games_dir_label()),
             ];
             for (i, l) in lines.iter().enumerate() {
@@ -3460,11 +3460,11 @@ fn run() -> Result<(), String> {
         return Err(format!("unknown option {bad}. Options: {}", FLAGS.join(" ")));
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("lantern [--windowed]\n\nTools:\n  --doctor            check games, patches, cores, saves\n  --build             build ROM hacks from clean ROM + patch\n  --fetch-art         fill in missing artwork\n  --bank              list every Pokémon in every save\n  --analyze-save FILE work out any Pokémon save on its own (add --import to copy its Pokémon into the bank, --rom FILE for a hack's ROM)\n  --decrypt [FILES]   decrypt 3DS CIAs with your console's keys\n  --decrypt-inspect   show what each CIA is (no keys needed)\n  --decrypt-help      how to get the key files from your 3DS\n  --decrypt-selftest  check the decryptor with made-up keys\n  --import-console-files FILE  import 3DS keys / DS BIOS / firmware from a zip, 7z, folder or file (like Settings → Import console files)\n  --move-to-lantern-folder  move an older install's files from ~/Games into ~/Games/Lantern\n  --keep-folders      keep an older install's files where they are (don't ask again)");
+        println!("lantern [--windowed]\n\nTools:\n  --doctor            check games, patches, cores, saves\n  --build             build ROM hacks from clean ROM + patch\n  --fetch-art         fill in missing artwork\n  --bank              list every Pokémon in every save\n  --analyze-save FILE work out any Pokémon save on its own (add --import to copy its Pokémon into the bank, --rom FILE for a hack's ROM)\n  --decrypt [FILES]   decrypt 3DS CIAs with your console's keys\n  --decrypt-inspect   show what each CIA is (no keys needed)\n  --decrypt-help      how to get the key files from your 3DS\n  --decrypt-selftest  check the decryptor with made-up keys\n  --import-console-files FILE  import 3DS keys / DS BIOS / firmware from a zip, 7z, rar, folder or file (like Settings → Import console files)\n  --move-to-lantern-folder  move an older install's files from ~/Games into ~/Games/Lantern\n  --keep-folders      keep an older install's files where they are (don't ask again)");
         return Ok(());
     }
     if let Some(i) = args.iter().position(|a| a == "--import-console-files") {
-        let src = args.get(i + 1).ok_or("--import-console-files needs a zip, 7z, folder or file")?;
+        let src = args.get(i + 1).ok_or("--import-console-files needs a zip, 7z, rar, folder or file")?;
         println!("{}", sysfiles::import(Path::new(src))?);
         return Ok(());
     }
@@ -3525,13 +3525,13 @@ fn run() -> Result<(), String> {
             Some(g) => addgame::clean_rom_of(g),
             None => PathBuf::from(target),
         };
-        // A whole download (zip / 7z): unpack it and use the patch made for this game.
+        // A whole download (zip / 7z / rar): unpack it and use the patch made for this game.
         if patch.is_dir() && !addgame::is_patch_set(&patch) {
             if let Some(set) = patchset::find(&patch) {
                 patch = set;
             }
         }
-        if matches!(patch.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(), Some("zip" | "7z")) {
+        if matches!(patch.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(), Some("zip" | "7z" | "rar")) {
             let found = addgame::unpack_patches(&patch)?;
             let fitting: Vec<&PathBuf> = found.iter().filter(|p| addgame::patch_fits(p, &base) == Some(true)).collect();
             patch = match (found.len(), fitting.len()) {
@@ -4926,6 +4926,10 @@ fn run() -> Result<(), String> {
                 }
             }
             Mode::Saves(v) => {
+                if v.want_paste {
+                    let clip = video.clipboard().clipboard_text().ok();
+                    v.paste(clip);
+                }
                 v.draw(&mut app.gfx, dt, xbox);
                 if let Some(t) = v.toast.take() {
                     app.toast(t);

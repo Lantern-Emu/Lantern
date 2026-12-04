@@ -66,7 +66,8 @@ Per save file, comparing the local file's modified time with Drive's `modifiedTi
 
 - Uploads set Drive's `modifiedTime` to the local file's time; downloads set the local file's time to Drive's. That's what makes the comparison work across devices.
 - Every profile syncs: `saves/<rom>.srm` (Main) and `saves/<rom>@<profile>.srm`.
-- Matching: by ROM file name first. If nothing matches, by the game title stored in each Drive file's `appProperties.title` (so a differently named ROM on another device still finds its saves).
+- Matching: by ROM file name first. If nothing matches: `appProperties.title` exactly, then title / folder name loosely (`gdrive::loose`), then `appProperties.version` (official game id, set on upload by builds after v0.1.3) — best kind wins, newest per profile.
+- Manual: Saves → Import a save from Google Drive (`gdrive::all_saves`) or from a link (`gdrive::fetch_link`: the API if Lantern may open it, else the public `drive.google.com/uc` download).
 - Save **states** are not synced on purpose: they depend on the core build and can break across versions.
 - Sync is manual. There's no automatic sync on game exit (a possible follow-up, see [What's left](#whats-left)).
 

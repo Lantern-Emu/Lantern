@@ -9,6 +9,13 @@
 //! both have it, the newer one replaces the older. A local save about to be replaced is
 //! backed up first (the bank backups folder).
 //!
+//! A game's saves on Drive are recognised by its ROM's file name, its title (exactly, or
+//! ignoring case, accents and punctuation), its Drive folder's name, or, for official
+//! games, the game the ROM is (so "SoulSilver (USA).nds" on one device finds the saves of
+//! "Pokemon - SoulSilver Version.nds" from another). Any save Lantern can see on Drive can
+//! also be imported by hand (Saves → Import a save from Google Drive), and so can a file
+//! shared by link, since `drive.file` doesn't let Lantern see saves uploaded on the website.
+//!
 //! The OAuth client (Google Cloud project, "TVs and Limited Input devices" type) comes
 //! from, in order: LANTERN_GDRIVE_CLIENT_ID / _SECRET at run time, `client_id` /
 //! `client_secret` in gdrive.toml, or the same variables at build time. docs/SYNC.md
@@ -238,6 +245,9 @@ struct Remote {
     title: Option<String>,
     /// The Drive folder it's in.
     parent: String,
+    /// The official game it's from (PokeAPI id, e.g. "soulsilver"), when Lantern knew.
+    version: Option<String>,
+    size: u64,
 }
 
 /// "Lantern Saves" on Drive: a folder per game, each with that game's save files.
@@ -333,7 +343,7 @@ impl Drive {
             let mut r = self
                 .get(&format!("{API}/files"))
                 .query("q", &format!("'{folder}' in parents and trashed = false"))
-                .query("fields", "nextPageToken, files(id, name, mimeType, modifiedTime, appProperties)")
+                .query("fields", "nextPageToken, files(id, name, mimeType, modifiedTime, size, appProperties)")
                 .query("pageSize", "1000");
             if let Some(p) = &page {
                 r = r.query("pageToken", p);
@@ -346,7 +356,15 @@ impl Drive {
                     continue;
                 }
                 let time = f["modifiedTime"].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|t| t.timestamp()).unwrap_or(0);
-                out.push(Remote { id: id.into(), name: name.into(), time, title: f["appProperties"]["title"].as_str().map(String::from), parent: folder.to_string() });
+                out.push(Remote {
+                    id: id.into(),
+                    name: name.into(),
+                    time,
+                    title: f["appProperties"]["title"].as_str().map(String::from),
+                    parent: folder.to_string(),
+                    version: f["appProperties"]["version"].as_str().map(String::from),
+                    size: f["size"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0),
+                });
             }
             match v["nextPageToken"].as_str() {
                 Some(p) => page = Some(p.to_string()),
@@ -364,9 +382,13 @@ impl Drive {
 
     /// Uploads `bytes` as a new file in `folder`, or over file `id`; Drive's modified time
     /// is set to the local file's so the other devices can compare.
-    fn upload(&self, folder: &str, id: Option<&str>, name: &str, title: &str, time: i64, bytes: &[u8]) -> Result<(), String> {
+    fn upload(&self, folder: &str, id: Option<&str>, name: &str, g: &Game, time: i64, bytes: &[u8]) -> Result<(), String> {
         let when = chrono::DateTime::from_timestamp(time, 0).unwrap_or_default().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        let mut meta = json!({"name": name, "modifiedTime": when, "appProperties": {"title": title}});
+        let mut props = json!({"title": g.title});
+        if let Some(v) = crate::routes::version_for(g) {
+            props["version"] = json!(v);
+        }
+        let mut meta = json!({"name": name, "modifiedTime": when, "appProperties": props});
         if id.is_none() {
             meta["parents"] = json!([folder]);
         }
@@ -412,19 +434,30 @@ fn sync_game(d: &Drive, tree: &mut Tree, g: &Game) -> Result<(usize, usize), Str
     let dir = data_dir().join("saves");
     let remote = tree.files.clone();
     // Saves on Drive: by this ROM's file name, or (a differently named ROM on another
-    // device) by the game's title.
+    // device) by the game's title, its folder's name or the official game it is.
     let mut theirs: Vec<(String, &Remote)> = remote.iter().filter_map(|r| suffix(&r.name, &stem).map(|s| (s.to_string(), r))).collect();
     // This game's folder on Drive, looked up (or made) only once something goes in it.
     let mut folder: Option<String> = None;
     if theirs.is_empty() {
-        theirs = remote
+        let version = crate::routes::version_for(g);
+        let folder_of = |r: &Remote| tree.folders.iter().find(|f| f.0 == r.parent).map(|f| f.1.as_str());
+        // The best kind of match found decides; within it the newest save per profile wins.
+        let mut cands: Vec<(u8, &Remote)> = remote
             .iter()
-            .filter(|r| r.title.as_deref() == Some(g.title.as_str()) && r.name.ends_with(".srm"))
-            .map(|r| {
-                let base = r.name.trim_end_matches(".srm");
-                (base.find('@').map(|i| base[i..].to_string()).unwrap_or_default(), r)
-            })
+            .filter(|r| r.name.ends_with(".srm"))
+            .filter_map(|r| same_game(g, version, r.title.as_deref(), folder_of(r), r.version.as_deref()).map(|k| (k, r)))
             .collect();
+        if let Some(best) = cands.iter().map(|c| c.0).min() {
+            cands.retain(|c| c.0 == best);
+            cands.sort_by_key(|c| std::cmp::Reverse(c.1.time));
+            for (_, r) in cands {
+                let base = r.name.trim_end_matches(".srm");
+                let s = base.find('@').map(|i| base[i..].to_string()).unwrap_or_default();
+                if !theirs.iter().any(|t| t.0 == s) {
+                    theirs.push((s, r));
+                }
+            }
+        }
     }
     let mut ours: Vec<String> = Vec::new();
     for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -449,7 +482,7 @@ fn sync_game(d: &Drive, tree: &mut Tree, g: &Game) -> Result<(usize, usize), Str
                     Some(f) => f.clone(),
                     None => folder.insert(tree.game_folder(d, &g.title)?).clone(),
                 };
-                d.upload(&f, r.filter(|r| r.name == name).map(|r| r.id.as_str()), &name, &g.title, lt, &bytes)?;
+                d.upload(&f, r.filter(|r| r.name == name).map(|r| r.id.as_str()), &name, g, lt, &bytes)?;
                 up += 1;
             }
             (lt, Some(r)) if lt.is_none_or(|lt| r.time > lt + SAME) => {
@@ -479,9 +512,162 @@ fn sync_game(d: &Drive, tree: &mut Tree, g: &Game) -> Result<(usize, usize), Str
     Ok((up, down))
 }
 
+/// How surely a Drive save (its game's title, Drive folder and official game) belongs to
+/// `g`, best first: 0 same title, 1 same title or folder ignoring case / accents /
+/// punctuation / "Pokémon", 2 both the same official game. None: not this game's.
+fn same_game(g: &Game, version: Option<&str>, title: Option<&str>, folder: Option<&str>, their_version: Option<&str>) -> Option<u8> {
+    if title == Some(g.title.as_str()) {
+        return Some(0);
+    }
+    let mine = loose(&g.title);
+    if !mine.is_empty() && [title, folder].into_iter().flatten().any(|t| loose(t) == mine) {
+        return Some(1);
+    }
+    match (version, their_version) {
+        (Some(a), Some(b)) if a == b => Some(2),
+        _ => None,
+    }
+}
+
+/// A title for loose comparison: "Pokémon - SoulSilver Version (USA)" → "soulsilver".
+fn loose(t: &str) -> String {
+    let mut n = crate::art::norm(t).to_lowercase();
+    // Region / dump tags in brackets go first.
+    let mut cut = String::new();
+    let mut depth = 0;
+    for c in t.chars() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = (depth - 1).max(0),
+            c if depth == 0 => cut.push(c),
+            _ => {}
+        }
+    }
+    if !cut.trim().is_empty() {
+        n = crate::art::norm(&cut).to_lowercase();
+    }
+    let n = n.strip_prefix("pokemon").unwrap_or(&n);
+    n.strip_suffix("version").unwrap_or(n).to_string()
+}
+
+/// Signs in with the stored account (no new sign-in: that's Settings' job).
+fn access() -> Result<Drive, String> {
+    let (id, secret) = client().ok_or("Google Drive sync needs a Google API client first: see docs/SYNC.md (Lantern's GitHub page).")?;
+    let rt = load().refresh_token.ok_or("Link Google Drive first: Settings → Google Drive saves")?;
+    match refresh(&id, &secret, &rt) {
+        Ok(token) => Ok(Drive { token }),
+        Err(Revoked) => Err("Google Drive's sign-in has ended; link it again in Settings → Google Drive saves".into()),
+        Err(Other(e)) => Err(e),
+    }
+}
+
+/// A save file found on Google Drive, for importing by hand.
+pub struct DriveSave {
+    /// "Game folder/file name".
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub time: i64,
+    /// The game it was synced from, when Lantern put it there.
+    pub title: Option<String>,
+}
+
+/// Every save in "Lantern Saves" (all games' folders), downloaded, newest first.
+pub fn all_saves() -> Result<Vec<DriveSave>, String> {
+    let d = access()?;
+    let tree = Tree::load(&d, d.folder()?)?;
+    let mut files = tree.files.clone();
+    files.retain(|r| r.size <= 8 << 20);
+    files.sort_by_key(|r| std::cmp::Reverse(r.time));
+    let mut out = Vec::new();
+    for r in files {
+        let folder = tree.folders.iter().find(|f| f.0 == r.parent).map(|f| f.1.clone());
+        let bytes = d.download(&r.id)?;
+        let name = match folder {
+            Some(f) => format!("{f}/{}", r.name),
+            None => r.name.clone(),
+        };
+        out.push(DriveSave { name, bytes, time: r.time, title: r.title.or(tree.folders.iter().find(|f| f.0 == r.parent).map(|f| f.1.clone())) });
+    }
+    if out.is_empty() {
+        return Err("No saves in Lantern Saves on Google Drive yet. A save uploaded on the Drive website can't be seen by Lantern: share it by link and use “Import a save from a Google Drive link”.".into());
+    }
+    Ok(out)
+}
+
+/// The file id in a Google Drive link ("…/file/d/<id>/view", "…?id=<id>", or the id itself).
+pub fn file_id(link: &str) -> Option<String> {
+    let l = link.trim();
+    let ok = |s: &str| s.len() >= 20 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    let token = |s: &str| s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).next().unwrap_or("").to_string();
+    if let Some(i) = l.find("/d/") {
+        let t = token(&l[i + 3..]);
+        return ok(&t).then_some(t);
+    }
+    for key in ["?id=", "&id="] {
+        if let Some(i) = l.find(key) {
+            let t = token(&l[i + key.len()..]);
+            return ok(&t).then_some(t);
+        }
+    }
+    ok(l).then(|| l.to_string())
+}
+
+/// Downloads a save from a Google Drive link: with the linked account when Lantern may
+/// open the file, else as a file shared with "Anyone with the link". Returns (name, bytes).
+pub fn fetch_link(link: &str) -> Result<(String, Vec<u8>), String> {
+    let id = file_id(link).ok_or("That isn't a Google Drive file link (it looks like drive.google.com/file/d/…)")?;
+    if let Ok(d) = access() {
+        let meta = d.get(&format!("{API}/files/{id}")).query("fields", "name, size, mimeType").call().ok().and_then(|r| r.into_json::<Value>().ok());
+        if let Some(m) = meta {
+            if m["mimeType"].as_str() == Some(FOLDER_TYPE) {
+                return Err("That's a folder link; share the save file itself".into());
+            }
+            return Ok((m["name"].as_str().unwrap_or("Drive save.sav").to_string(), d.download(&id)?));
+        }
+    }
+    let r = ureq::get("https://drive.google.com/uc").query("export", "download").query("id", &id).timeout(Duration::from_secs(60)).call().map_err(|e| match e {
+        ureq::Error::Status(404 | 403 | 401, _) => "Google Drive wouldn't hand that file over. On drive.google.com: Share → General access → “Anyone with the link”, then try again.".to_string(),
+        e => net(e),
+    })?;
+    let name = r
+        .header("Content-Disposition")
+        .and_then(|c| c.split("filename=\"").nth(1).and_then(|s| s.split('"').next()).map(String::from))
+        .unwrap_or_else(|| "Drive save.sav".into());
+    let html = r.content_type().starts_with("text/html");
+    let mut buf = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), (16 << 20) + 1), &mut buf).map_err(|e| e.to_string())?;
+    if html {
+        return Err("Google Drive showed a page instead of the file: share it as “Anyone with the link” (Share → General access) and try again.".into());
+    }
+    if buf.len() > 16 << 20 {
+        return Err("That file is too big to be a save".into());
+    }
+    Ok((name, buf))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{folder_name, suffix};
+    use super::{file_id, folder_name, loose, suffix};
+
+    #[test]
+    fn drive_links() {
+        let id = "1AbCdEfGhIjKlMnOpQrStUvWxYz012345";
+        assert_eq!(file_id(&format!("https://drive.google.com/file/d/{id}/view?usp=sharing")).as_deref(), Some(id));
+        assert_eq!(file_id(&format!("https://drive.google.com/open?id={id}")).as_deref(), Some(id));
+        assert_eq!(file_id(&format!("https://drive.google.com/uc?export=download&id={id}")).as_deref(), Some(id));
+        assert_eq!(file_id(&format!("  {id} ")).as_deref(), Some(id));
+        assert_eq!(file_id("https://example.com/save.sav"), None);
+        assert_eq!(file_id("hello"), None);
+    }
+
+    #[test]
+    fn loose_titles() {
+        assert_eq!(loose("Pokémon SoulSilver"), "soulsilver");
+        assert_eq!(loose("Pokemon - SoulSilver Version (USA)"), "soulsilver");
+        assert_eq!(loose("POKEMON SoulSilver [IPGE]"), "soulsilver");
+        assert_ne!(loose("Pokémon HeartGold"), loose("Pokémon SoulSilver"));
+        assert_ne!(loose("Pokémon Black 2"), loose("Pokémon Black"));
+    }
 
     #[test]
     fn game_folder_names() {

@@ -16,7 +16,9 @@ Keep GBA / GB / GBC / DS battery saves (every save profile) the same on every co
 - Saves go in **Lantern Saves** on that Drive, in a folder per game (named after its title); saves left loose by v0.1.2 and older move into their game's folder at the next sync. Link the same account on each device.
 - Newest wins, per save file: only on one side → copied over; on both → the newer replaces the older.
 - A local save about to be replaced is backed up first (`bank/backups/<game>`). Drive also keeps its own file history.
-- Saves match by ROM file name (`Emerald.gba` ↔ `Emerald.srm`), or by game title when the ROM is named differently.
+- Saves match by ROM file name (`Emerald.gba` ↔ `Emerald.srm`); when the ROM is named differently, by game title or Drive folder name (case, accents, "Pokémon", "Version" and `(USA)`-style tags ignored), then, for official games, by the game the ROM is (saves synced by this release on).
+- Pick any synced save by hand: Saves → **Import a save from Google Drive…** (lists every game's saves; the one you pick becomes a new profile of the game you choose).
+- A save you uploaded on drive.google.com is invisible to Lantern (`drive.file`). Share it as **Anyone with the link**, copy the link, then Saves → **Import a save from a Google Drive link…** → Paste.
 - Sync before you put a device down and after you pick another up; it isn't automatic.
 - Save states aren't synced (they depend on the core build).
 

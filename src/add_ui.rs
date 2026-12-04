@@ -78,7 +78,7 @@ enum Job {
     PatchGames(PathBuf, Vec<(String, PathBuf, Option<bool>)>),
     /// A game file picked for a patch, and whether the patch was made for it.
     PatchFits(PathBuf, PathBuf, Option<bool>),
-    /// Patches found inside a zip / 7z.
+    /// Patches found inside a zip / 7z / rar.
     PatchArchive(Result<Vec<PathBuf>, String>),
     /// Patch applied: (title, message, ask for artwork)
     Patched(Result<(String, String, bool), String>),
@@ -369,7 +369,7 @@ impl AddView {
         match self.want {
             Want::Images => ["png", "apng", "jpg", "jpeg"].contains(&e.as_str()),
             Want::Games => addgame::interesting(p),
-            Want::Patch => addgame::PATCH_EXTS.contains(&e.as_str()) || ["zip", "7z"].contains(&e.as_str()),
+            Want::Patch => addgame::PATCH_EXTS.contains(&e.as_str()) || addgame::ARCHIVE_EXTS.contains(&e.as_str()),
             Want::PatchBase if self.patch_ctx.as_deref().map(addgame::is_patch_set).unwrap_or(false) => ["3ds", "cci", "cxi"].contains(&e.as_str()),
             Want::PatchBase => ["gba", "gb", "gbc", "nds"].contains(&e.as_str()),
             Want::SystemFiles => crate::sysfiles::pickable(p),
@@ -965,7 +965,7 @@ impl AddView {
                         }
                     }
                     Want::Games => self.detect(p),
-                    Want::Patch if ["zip", "7z"].contains(&ext_of(&p).as_str()) => {
+                    Want::Patch if addgame::ARCHIVE_EXTS.contains(&ext_of(&p).as_str()) => {
                         self.want = Want::Games;
                         self.work("Unpacking the patch download…", move || Job::PatchArchive(addgame::unpack_patches(&p)));
                     }
@@ -1597,10 +1597,10 @@ impl AddView {
         let sub = match self.want {
             Want::Games => "Open a file to add it, or tick several (Space / X / the box) and add them together.",
             Want::Images => "PNG, APNG or JPEG.",
-            Want::Patch => "IPS, BPS or xdelta, a 3DS patch-set folder, or the whole zip / 7z download. Next you pick the game it goes onto.",
+            Want::Patch => "IPS, BPS or xdelta, a 3DS patch-set folder, or the whole zip / 7z / rar download. Next you pick the game it goes onto.",
             Want::PatchBase if self.patch_ctx.as_deref().map(addgame::is_patch_set).unwrap_or(false) => "An unencrypted .3ds / .cci / .cxi of the game. Every file is checked against the patch set.",
             Want::PatchBase => "The clean, unpatched ROM the patch was made for.",
-            Want::SystemFiles => "A zip / 7z, a folder or one file: aes_keys.txt, seeddb.bin, boot9 / boot11 (3DS), bios7, bios9, firmware (DS), gba_bios. Each is checked before it's copied.",
+            Want::SystemFiles => "A zip / 7z / rar, a folder or one file: aes_keys.txt, seeddb.bin, boot9 / boot11 (3DS), bios7, bios9, firmware (DS), gba_bios. Each is checked before it's copied.",
         };
         gfx.text(if self.from_settings { "SETTINGS" } else { "ADD GAME" }, 20.0, true, 60.0, 40.0, rgba(255, 255, 255, 170), Align::Left);
         gfx.text(heading, 36.0, true, 60.0, 70.0, WHITE, Align::Left);
