@@ -172,7 +172,7 @@ Intel Macs only get a build from source.
 ## README setup guide
 
 `README.md` → **Setup guide**: 11 `<details>` sections replacing the old "Getting started": Linux, Steam Deck,
-macOS, Windows, emulator cores, adding games, console files, saves from other emulators, Drive sync, Poké Bank
+macOS, Windows, emulator cores, adding games, console files, saves from other emulators, Drive sync, Bank
 sprites, troubleshooting. The old Steam Deck section is now a one-line pointer to it. The in-app Settings → Guide
 points there too.
 
@@ -186,7 +186,7 @@ points there too.
 | Hosting | GitHub Pages, built from `main`, live a minute after each push |
 | Linked from | the Lantern repo's homepage field, the README's top links and Guides table, and Google's consent screen |
 | Editing | clone the repo, edit `lantern/index.html` (one self-contained page: CSS inline, fonts from Google Fonts), push |
-| Images | `lantern/*.jpg`: real Lantern screenshots (library, bank, Pokédex, route guide); `icon.png` from `assets/icons` |
+| Images | `lantern/*.jpg`: real Lantern screenshots (library, bank, Dex, route guide); `icon.png` from `assets/icons` |
 
 The privacy policy is what Google's consent screen links to. **Keep it true:** if Lantern starts sending anything new
 anywhere (new sites, analytics, more Drive access), update `lantern/privacy/index.html` in the same change.

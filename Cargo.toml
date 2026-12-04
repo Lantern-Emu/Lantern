@@ -2,8 +2,9 @@
 name = "lantern"
 version = "0.1.4"
 edition = "2021"
-description = "All-in-one Pokémon emulator front end and Poké Bank"
+description = "All-in-one, controller-first emulator front end with a save Bank for fan-favourite handheld RPGs"
 repository = "https://github.com/Lantern-Emu/Lantern"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 sdl2 = { version = "0.38", features = ["unsafe_textures"] }
@@ -17,8 +18,6 @@ gl = "0.14"
 ureq = { version = "2", features = ["json"] }
 serde_json = "1"
 aes = "0.8"
-cbc = "0.1"
-ctr = "0.9"
 sha2 = "0.10"
 sevenz-rust = "0.6"
 zip = { version = "2", default-features = false, features = ["deflate"] }
@@ -54,7 +53,7 @@ icons = ["assets/icons/lantern.png", "assets/icons/lantern-256.png", "assets/ico
 before-packaging-command = "cargo build --release --features updater,static-sdl"
 # Emulator cores (fetched by tools/fetch_cores.py in the release workflow) with their
 # licenses and NOTICE.txt; Lantern looks for them next to itself first.
-resources = ["cores"]
+resources = ["cores", "LICENSE"]
 
 [package.metadata.packager.macos]
 # Ad-hoc signature ("-", no Apple Developer account): without any signature a downloaded

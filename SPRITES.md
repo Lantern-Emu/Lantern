@@ -3,7 +3,7 @@
 The Dragon theme's Garchomp is the one exception: two plain white outlines (standing, flying) built
 into Lantern (`assets/garchomp-*.png`), so it looks the same on every computer.
 
-The Poké Bank (list, tiles, details), the Pokédex and the gift screen show each Pokémon
+The Bank (list, tiles, details), the Dex and the gift screen show each Pokémon
 the same way, at one scale. Lantern ships no Pokémon images: every picture comes from
 files already on your computer.
 
@@ -21,7 +21,7 @@ after that. Pokémon are matched by National Dex number and shininess (fakemon b
 | Pokémon Essentials fan games | the game's `Graphics` folder, numbered as its `PBS/pokemon.txt` numbers them (animated strips show their first frame) |
 | 3DS games, other GBA hacks | none: borrowed from another of your games (official first) |
 
-The main Pokédex borrows only from official games and hacks / fan games that agree with
+The main Dex borrows only from official games and hacks / fan games that agree with
 the official facts; a species none of those has stays blank until the box icons are
 downloaded. `lantern --bank-sprites` reports what each game got.
 
@@ -43,11 +43,11 @@ PokéSprite lacks takes PKHeX's icon of that form before falling back to the usu
 (once, cached in `sprites/~pkhex-fit-v1`) to PokéSprite's scale: a form to the footprint of
 the species' usual PokéSprite icon, #906 on by the two sets' usual size ratio.
 
-**Getting them:** the Poké Bank asks the first time it opens (A downloads, B doesn't ask
-again); **Settings → Poké Bank pictures** downloads or repairs them any time, and shows
+**Getting them:** the Bank asks the first time it opens (A downloads, B doesn't ask
+again); **Settings → Bank pictures** downloads or repairs them any time, and shows
 progress; or `lantern --get-sprites`. About 3 MB, into `~/.local/share/lantern/pokesprite/`.
 A PokéSprite zip still imports through **Settings → Import console files…** or
-`lantern --import-pokesprite ZIP`; the Poké Bank then offers to fetch the missing PKHeX
+`lantern --import-pokesprite ZIP`; the Bank then offers to fetch the missing PKHeX
 icons (once per icon list; a newer Lantern listing more icons asks again).
 
 **Checked:** files come from each repository at a pinned commit, and each one is kept only

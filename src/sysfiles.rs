@@ -1,11 +1,10 @@
-//! Importing the user's own console files (3DS keys, seed database, DS / GBA BIOS…) from a
+//! Importing the user's own console files (3DS boot ROMs, DS / GBA BIOS and firmware) from a
 //! zip, a 7z, a folder or a single file.
 //!
 //! Each file is recognised by its name *and* checked by its contents (size, layout), then
 //! copied to the two places Lantern uses: its own config folder (`~/.config/lantern/3ds`,
 //! `ds`, `gba`) and the shared `~/Games/Lantern/System Files` folder (with SHA1SUMS refreshed).
 //! A different file already in place is renamed `<name>.old-<date>`, never overwritten.
-//! Key values are never printed.
 
 use crate::config::{config_dir, system_files_dir};
 use std::io::Read;
@@ -23,13 +22,11 @@ struct Kind {
     /// Sub-folder: in ~/.config/lantern and in ~/Games/Lantern/System Files.
     lantern_dir: &'static str,
     shared_dir: &'static str,
-    /// Only the owner may read it (keys).
+    /// Only the owner may read it.
     private: bool,
 }
 
-const KINDS: [Kind; 8] = [
-    Kind { name: "aes_keys.txt", what: "3DS keys", lantern_dir: "3ds", shared_dir: "3DS", private: true },
-    Kind { name: "seeddb.bin", what: "3DS seed database", lantern_dir: "3ds", shared_dir: "3DS", private: false },
+const KINDS: [Kind; 6] = [
     Kind { name: "boot9.bin", what: "3DS ARM9 boot ROM", lantern_dir: "3ds", shared_dir: "3DS", private: true },
     Kind { name: "boot11.bin", what: "3DS ARM11 boot ROM", lantern_dir: "3ds", shared_dir: "3DS", private: true },
     Kind { name: "bios7.bin", what: "DS ARM7 BIOS", lantern_dir: "ds", shared_dir: "DS", private: false },
@@ -46,53 +43,29 @@ fn classify(name: &str, b: &[u8]) -> Option<Result<usize, String>> {
     let ext = n.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     let bin = ["bin", "rom", ""].contains(&ext);
     let size = |i: usize, ok: bool, want: &str| Some(if ok { Ok(i) } else { Err(format!("{name}: looks like the {} by its name, but it's {} bytes (expected {want})", KINDS[i].what, b.len())) });
-    if ext == "txt" && (stem.contains("aes_keys") || stem.contains("aeskeys")) || (ext == "txt" && is_aes_keys(b)) {
-        return Some(if is_aes_keys(b) { Ok(0) } else { Err(format!("{name}: no 3DS key lines (slot0x…KeyX=…) inside")) });
-    }
     if !bin {
         return None;
     }
-    if stem.contains("seeddb") {
-        return size(1, is_seeddb(b), "a seed count followed by 32-byte entries");
-    }
     if stem == "boot9" || stem == "boot9_prot" {
-        return size(2, b.len() == 0x10000 || b.len() == 0x8000, "65536 or 32768");
+        return size(0, b.len() == 0x10000 || b.len() == 0x8000, "65536 or 32768");
     }
     if stem == "boot11" {
-        return size(3, b.len() == 0x10000, "65536");
+        return size(1, b.len() == 0x10000, "65536");
     }
     // GBA before DS: "gba_bios" has no 7/9 in it, and both GBA and bios7 are 16 KB.
     if stem.contains("gba") && stem.contains("bios") {
-        return size(7, b.len() == 0x4000, "16384");
+        return size(5, b.len() == 0x4000, "16384");
     }
     if stem.contains("bios7") || stem == "biosnds7" || stem.contains("arm7") && stem.contains("bios") {
-        return size(4, b.len() == 0x4000, "16384");
+        return size(2, b.len() == 0x4000, "16384");
     }
     if stem.contains("bios9") || stem == "biosnds9" || stem.contains("arm9") && stem.contains("bios") {
-        return size(5, b.len() == 0x1000, "4096");
+        return size(3, b.len() == 0x1000, "4096");
     }
     if stem == "firmware" || stem.contains("firmware") && stem.contains("ds") {
-        return size(6, [0x20000, 0x40000, 0x80000].contains(&b.len()), "128, 256 or 512 KB");
+        return size(4, [0x20000, 0x40000, 0x80000].contains(&b.len()), "128, 256 or 512 KB");
     }
     None
-}
-
-fn is_aes_keys(b: &[u8]) -> bool {
-    let Ok(t) = std::str::from_utf8(b) else { return false };
-    t.lines().filter(|l| {
-        let l = l.trim().to_ascii_lowercase();
-        let Some((k, v)) = l.split_once('=') else { return false };
-        (k.starts_with("slot0x") || k.starts_with("common")) && v.trim().len() == 32 && v.trim().chars().all(|c| c.is_ascii_hexdigit())
-    })
-    .count()
-        >= 2
-}
-
-fn is_seeddb(b: &[u8]) -> bool {
-    b.len() >= 0x10 && {
-        let n = u32::from_le_bytes(b[0..4].try_into().unwrap()) as usize;
-        n > 0 && b.len() == 0x10 + n * 0x20
-    }
 }
 
 /// Everything small enough to be a console file in `src`: (name shown, bytes).
@@ -215,7 +188,7 @@ fn refresh_sums(root: &Path) {
 /// Imports every console file found in `src` (zip, 7z, folder or one file). Returns the
 /// report, one line per file.
 pub fn import(src: &Path) -> Result<String, String> {
-    // The player's PokéSprite zip goes to the Poké Bank's sprites instead.
+    // The player's PokéSprite zip goes to the Bank's sprites instead.
     if src.is_file() && crate::sprites::is_pokesprite(src) {
         return crate::sprites::import_pokesprite(src);
     }
@@ -251,7 +224,7 @@ fn import_into(src: &Path, lantern: &Path, shared: &Path) -> Result<String, Stri
     }
     if lines.is_empty() {
         return Err(format!(
-            "No console files found in {}. Lantern imports aes_keys.txt, seeddb.bin, boot9.bin / boot11.bin (3DS), bios7.bin, bios9.bin, firmware.bin (DS) and gba_bios.bin (GBA).",
+            "No console files found in {}. Lantern imports boot9.bin / boot11.bin (3DS), bios7.bin, bios9.bin, firmware.bin (DS) and gba_bios.bin (GBA).",
             src.file_name().unwrap_or_default().to_string_lossy()
         ));
     }
@@ -277,21 +250,14 @@ fn short_path(p: &Path) -> String {
 mod tests {
     use super::*;
 
-    fn fake_keys() -> Vec<u8> {
-        b"slot0x25KeyX=00112233445566778899AABBCCDDEEFF\nslot0x2CKeyX=FFEEDDCCBBAA99887766554433221100\n".to_vec()
-    }
-
     #[test]
     fn recognises_files() {
-        assert_eq!(classify("aes_keys.txt", &fake_keys()).unwrap().unwrap(), 0);
-        assert!(classify("aes_keys.txt", b"hello").unwrap().is_err());
         assert!(classify("readme.txt", b"hello").is_none());
-        let mut seed = vec![0u8; 0x10 + 2 * 0x20];
-        seed[0] = 2;
-        assert_eq!(classify("seeddb.bin", &seed).unwrap().unwrap(), 1);
-        assert_eq!(classify("bios7.bin", &[0; 0x4000]).unwrap().unwrap(), 4);
-        assert_eq!(classify("biosnds9.rom", &[0; 0x1000]).unwrap().unwrap(), 5);
-        assert_eq!(classify("gba_bios.bin", &[0; 0x4000]).unwrap().unwrap(), 7);
+        assert_eq!(classify("bios7.bin", &[0; 0x4000]).unwrap().unwrap(), 2);
+        assert_eq!(classify("biosnds9.rom", &[0; 0x1000]).unwrap().unwrap(), 3);
+        assert_eq!(classify("gba_bios.bin", &[0; 0x4000]).unwrap().unwrap(), 5);
+        assert_eq!(classify("boot11.bin", &[0; 0x10000]).unwrap().unwrap(), 1);
+        assert!(classify("aes_keys.txt", b"slot0x25KeyX=00").is_none());
         assert!(classify("bios9.bin", &[0; 0x4000]).unwrap().is_err());
         assert!(classify("game.bin", &[0; 0x4000]).is_none());
     }
@@ -306,8 +272,8 @@ mod tests {
             let mut z = zip::ZipWriter::new(std::fs::File::create(&zp).unwrap());
             let o = zip::write::SimpleFileOptions::default();
             use std::io::Write;
-            z.start_file("gm9/aes_keys.txt", o).unwrap();
-            z.write_all(&fake_keys()).unwrap();
+            z.start_file("gm9/boot11.bin", o).unwrap();
+            z.write_all(&[3u8; 0x10000]).unwrap();
             z.start_file("melonDS/bios7.bin", o).unwrap();
             z.write_all(&[7u8; 0x4000]).unwrap();
             z.start_file("notes.md", o).unwrap();
@@ -318,13 +284,12 @@ mod tests {
         std::fs::create_dir_all(s.join("DS")).unwrap();
         std::fs::write(s.join("DS/bios7.bin"), [1u8; 0x4000]).unwrap();
         let r = import_into(&zp, &l, &s).unwrap();
-        assert!(r.contains("3DS keys (aes_keys.txt) imported"), "{r}");
+        assert!(r.contains("3DS ARM11 boot ROM (boot11.bin) imported"), "{r}");
         assert!(r.contains("notes.md"), "{r}");
-        assert!(!r.contains("00112233"), "key value leaked: {r}");
         assert_eq!(std::fs::read(l.join("ds/bios7.bin")).unwrap(), vec![7u8; 0x4000]);
         assert_eq!(std::fs::read(s.join("DS/bios7.bin")).unwrap(), vec![7u8; 0x4000]);
         assert!(std::fs::read_dir(s.join("DS")).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("bios7.bin.old-")));
-        assert!(std::fs::read_to_string(s.join("SHA1SUMS")).unwrap().contains("3DS/aes_keys.txt"));
+        assert!(std::fs::read_to_string(s.join("SHA1SUMS")).unwrap().contains("3DS/boot11.bin"));
         // Again: nothing changes.
         let r2 = import_into(&zp, &l, &s).unwrap();
         assert!(r2.contains("already have this exact file") && !r2.contains(" imported"), "{r2}");

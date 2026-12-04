@@ -1,4 +1,4 @@
-//! Poké Bank: reads the Pokémon in every game's save and moves them between games.
+//! Bank: reads the Pokémon in every game's save and moves them between games.
 //!
 //! Every scan first copies each save it is about to read into
 //! ~/.local/share/lantern/bank/backups/<game>/ (only when it changed since the last
@@ -260,7 +260,7 @@ fn save_file(lib: &Library, g: &Game) -> Option<PathBuf> {
 /// Saved Games.
 fn pc_save_candidates(lib: &Library, g: &Game) -> Vec<PathBuf> {
     // The walk below can stat thousands of files (a fan game's Graphics folders), and the
-    // Bank rescans every few seconds while the Pokédex is open: the files found are kept
+    // Bank rescans every few seconds while the Dex is open: the files found are kept
     // for a while, and only their sizes and times are checked again in between.
     type Found = Vec<((String, String), std::time::Instant, Vec<PathBuf>)>;
     static FOUND: std::sync::Mutex<Found> = std::sync::Mutex::new(Vec::new());

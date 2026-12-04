@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>An all-in-one, controller-first home for your Pokémon games.</b><br>
-  Play GBA, DS and 3DS games and PC fan games, follow a live route guide, and move Pokémon between generations with a built-in Poké Bank.
+  Play GBA, DS and 3DS games and PC fan games, follow a live route guide, and move Pokémon between generations with a built-in Bank.
 </p>
 
 <p align="center">
@@ -50,12 +50,12 @@ move them between games from FireRed to Ultra Sun.
 - In battle the panel shows the foe's types and weaknesses, how moves land both ways, and whether your Nuzlocke lets you catch it (Gen 3 FRLGE, Platinum, HGSS).
 - Optional Discord status with your game, place, battles and team (off by default; local Discord app only).
 
-**📦 Poké Bank and Pokédex**
+**📦 Bank and Dex**
 - Reads every Pokémon in every save (official, ROM hacks, Essentials) and copies or moves them between FireRed, HeartGold, Black, Platinum, X/Y, Alpha Sapphire, Sun/Moon and Ultra Sun, converted like the official tools; Gen 7 saves re-signed.
 - Checks compatibility first and backs up every save it touches; works out unknown saves (`lantern --analyze-save`).
 - Search, filter (type, IVs, EVs, level, nature, shiny), rename into the save; list or tiles; sprites, forms, held items.
-- A Pokédex of all 1025 species, coloured in as you catch them, with stats, matchups, entries and moves read from your games, plus one per hack or fan game; hacks that change official species, types or stats stay out of the main one.
-- Move info for every move in the Pokédex and on your Pokémon: type, category, power, accuracy, PP, priority, effect and the game's own description, as in that generation (or the hack's ROM).
+- A Dex of all 1025 species, coloured in as you catch them, with stats, matchups, entries and moves read from your games, plus one per hack or fan game; hacks that change official species, types or stats stay out of the main one.
+- Move info for every move in the Dex and on your Pokémon: type, category, power, accuracy, PP, priority, effect and the game's own description, as in that generation (or the hack's ROM).
 
 **🎁 Event gifts**
 - PKHeX's Gen 4–7 Wonder Card database built in, filtered per game; Secret Key, Member Card, Oak's Letter (Platinum) and Liberty Pass (Black).
@@ -69,7 +69,7 @@ move them between games from FireRed to Ultra Sun.
 - Games without a cover get a Poké Ball styled from their title.
 
 **🧰 Library that sets itself up**
-- Drop in a ROM, patch, zip / 7z / rar or 3DS package: Lantern recognises it, decrypts 3DS games with your keys, unscrambles raw DS dumps and says what's ready.
+- Drop in a ROM, patch or zip / 7z / rar: Lantern recognises it and says what's ready. 3DS games must be decrypted dumps of your own cartridges (.3ds / .cci / .cxi); Lantern doesn't decrypt games or remove copy protection.
 - Native IPS, BPS and xdelta patching, including 3DS patch sets like Y Legacy.
 - Art from libretro-thumbnails, SteamGridDB, TheGamesDB and the Bulbagarden Archives, or the ROM's own icon.
 - Everything lives in `~/Games/Lantern` (`lantern --tidy`); saves from RetroArch, DeSmuME or mGBA are picked up on first play.
@@ -202,15 +202,15 @@ On first launch Lantern finds installed cores and ROM folders (RetroArch's Flatp
 </details>
 
 <details>
-<summary><b>7. Console files (3DS keys, DS BIOS)</b></summary>
+<summary><b>7. Console files (BIOS, firmware)</b></summary>
 
-3DS games need your console's `aes_keys.txt` (and `seeddb.bin` for some, like Sun / Moon), and raw DS dumps need `bios7.bin`. Import them once with **Settings → Import console files…**, or:
+Some cores can use BIOS / firmware files dumped from your own consoles (`bios7.bin`, `bios9.bin`, `firmware.bin`, `gba_bios.bin`, `boot9.bin` / `boot11.bin`). Import them once with **Settings → Import console files…**, or:
 
 ```sh
 lantern --import-console-files "System Files.zip"
 ```
 
-Copies go to Lantern's config folder and `~/Games/Lantern/System Files/` for any emulator. Key values are never shown. Don't share these files.
+Copies go to Lantern's config folder and `~/Games/Lantern/System Files/` for any emulator. Don't share these files.
 </details>
 
 <details>
@@ -237,9 +237,9 @@ Newest wins per save file; a local save is backed up before it's replaced. Saves
 </details>
 
 <details>
-<summary><b>10. Poké Bank sprites</b></summary>
+<summary><b>10. Bank sprites</b></summary>
 
-Sprites are read from your own GBA, DS and Essentials games. For one matching set of box icons like PKHeX's (every species to #1025, forms, shiny and female looks, items), the Poké Bank offers to download them the first time it opens (about 3 MB), or **Settings → Poké Bank pictures**, or `lantern --get-sprites`. Every file is checked by SHA-256. Lantern includes no Pokémon images; see [SPRITES.md](SPRITES.md).
+Sprites are read from your own GBA, DS and Essentials games. For one matching set of box icons like PKHeX's (every species to #1025, forms, shiny and female looks, items), the Bank offers to download them the first time it opens (about 3 MB), or **Settings → Bank pictures**, or `lantern --get-sprites`. Every file is checked by SHA-256. Lantern includes no Pokémon images; see [SPRITES.md](SPRITES.md).
 </details>
 
 <details>
@@ -248,7 +248,7 @@ Sprites are read from your own GBA, DS and Essentials games. For one matching se
 | Problem | Try |
 |---|---|
 | A game won't start | `lantern --doctor`; check its core in **Settings → Emulator cores…** |
-| 3DS game says it's encrypted | import `aes_keys.txt` (step 7); Lantern decrypts it in the background |
+| 3DS game says it's encrypted | Lantern only runs decrypted dumps (.3ds / .cci / .cxi) of your own games |
 | Wrong buttons on a controller | **Settings → Controls…**; button layout *Auto*, *By letter* or *By position* |
 | macOS "can't be opened" or "is damaged" | step 3: Privacy & Security → Open Anyway; "damaged" needs the `xattr -cr` command |
 | Steam Deck: AppImage won't run | make it executable (step 2.3); use the release AppImage, not a build from a newer distro |
@@ -265,7 +265,7 @@ Everything can be changed in **Settings → Controls**, for all games or for one
 | Action | Keyboard | Controller | Steam Deck |
 |---|---|---|---|
 | Pause menu | Esc | Guide / Home | Click both sticks |
-| Add Game / Poké Bank / Saves / Settings (library) | N / P / V / S | X / Y / View / Start | same |
+| Add Game / Bank / Saves / Settings (library) | N / P / V / S | X / Y / View / Start | same |
 | Fast-forward (hold) | Tab | | |
 | Fast-forward on / off | ` | Click both sticks | Click right stick |
 | Save state / Load state | F2 / F4 | Guide + RB / Guide + LB | Pause menu |
@@ -279,8 +279,8 @@ Q / W for L / R, Enter for Start and Right Shift for Select. On a controller, fa
 buttons go by letter (Xbox) or by position (Nintendo); **Auto** picks for the pad you
 plug in.
 
-In the Poké Bank: Start / S filter, View / V list or tiles, LB / F search, X / N rescan,
-Y / P rescan from scratch, RB / D Pokédex, → on a Pokémon then A for a move's info. Settings → **Guide** lists every screen's
+In the Bank: Start / S filter, View / V list or tiles, LB / F search, X / N rescan,
+Y / P rescan from scratch, RB / D Dex, → on a Pokémon then A for a move's info. Settings → **Guide** lists every screen's
 buttons.
 
 ## Steam Deck
@@ -300,14 +300,13 @@ lantern --fetch-art              fill in missing artwork
 lantern --bank                   list every Pokémon in every save
 lantern --analyze-save FILE      work out any Pokémon save (--import, --rom FILE)
 lantern --gifts / --send-gift    list or send event gifts
-lantern --decrypt [FILES]        decrypt 3DS CIAs with your console's keys
-lantern --import-console-files F import keys / BIOS from a zip, 7z, rar, folder or file
+lantern --import-console-files F import BIOS / firmware from a zip, 7z, rar, folder or file
 lantern --pc-unhook              remove Lantern's hook from every PC game
 lantern --tidy                   keep every library file in ~/Games/Lantern
 lantern --move-to-lantern-folder move an older install into ~/Games/Lantern
 lantern --keep-folders           keep an older install as it is (don't ask)
-lantern --bank-sprites           get Poké Bank sprites ready and report coverage
-lantern --get-sprites            download (or repair) the Poké Bank's box icons
+lantern --bank-sprites           get Bank sprites ready and report coverage
+lantern --get-sprites            download (or repair) the Bank's box icons
 lantern --import-pokesprite ZIP  import your PokéSprite icons from its zip
 lantern --check-update / --update  check for / install an update
 lantern --version
@@ -318,7 +317,7 @@ lantern --version
 | | Linux | Windows | macOS |
 |---|---|---|---|
 | Library, settings, controls, console files | `~/.config/lantern` | `%APPDATA%\lantern` | `~/Library/Application Support/lantern` |
-| Saves, states, profiles, play time, Nuzlocke runs, Pokédex cache, core options seen, log | `~/.local/share/lantern` | `%LOCALAPPDATA%\lantern` | `~/Library/Application Support/lantern` |
+| Saves, states, profiles, play time, Nuzlocke runs, Dex cache, core options seen, log | `~/.local/share/lantern` | `%LOCALAPPDATA%\lantern` | `~/Library/Application Support/lantern` |
 | Your games (ROMs, Fan Games), patches, gifts, art, console files, imports | `~/Games/Lantern` | `%USERPROFILE%\Games\Lantern` | `~/Games/Lantern` |
 | Google Drive sign-in | `~/.config/lantern/gdrive.toml` | `%APPDATA%\lantern\gdrive.toml` | `~/Library/Application Support/lantern/gdrive.toml` |
 | Save backups (newest 5 per game, older ones in `older-backups.zip`) | `~/.local/share/lantern/bank/backups` | `%LOCALAPPDATA%\lantern\bank\backups` | `~/Library/Application Support/lantern/bank/backups` |
@@ -353,7 +352,7 @@ newer release, installed only if signed with Lantern's release key
 ## Project layout
 
 ```
-src/            the app (main.rs runs the screens; bank/ is the Poké Bank)
+src/            the app (main.rs runs the screens; bank/ is the Bank)
 data/           built-in game data: species, moves, items, encounters, event gifts
 assets/         fonts, app icon, Steam artwork
 tools/          scripts that regenerate data/
@@ -374,3 +373,13 @@ Lantern stands on a lot of community work:
 
 Pokémon and all related names are trademarks of Nintendo, Game Freak and The Pokémon
 Company. Lantern is a fan project and isn't affiliated with or endorsed by them.
+
+## License
+
+Lantern is free software under the [GNU General Public License v3.0 or later](LICENSE)
+(it includes GPL-3.0 code and data from PKHeX and PokeDaisy). The bundled emulator cores
+keep their own licenses (`cores/NOTICE.txt` in release builds); the fonts theirs
+([assets/fonts](assets/fonts)).
+
+Lantern doesn't include or download games, BIOS files or keys, and doesn't decrypt games
+or remove copy protection: use dumps of games you own.

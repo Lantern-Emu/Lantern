@@ -162,7 +162,7 @@ impl Library {
                 else {
                     continue;
                 };
-                // .cia packages aren't playable until decrypted (Lantern does that itself).
+                // .cia packages aren't playable (Lantern only runs decrypted dumps).
                 if p.extension().map(|e| e.eq_ignore_ascii_case("cia")).unwrap_or(false) {
                     continue;
                 }
@@ -449,7 +449,7 @@ pub fn games_dir_label() -> String {
 }
 
 /// The user's own console files, kept together for any emulator: ~/Games/Lantern/System Files
-/// (3DS/aes_keys.txt, 3DS/seeddb.bin, DS/bios7.bin, DS/bios9.bin). Lantern looks here
+/// (3DS/boot9.bin, DS/bios7.bin, DS/bios9.bin, GBA/gba_bios.bin). Lantern looks here
 /// after its own config folder.
 pub fn system_files_dir() -> PathBuf {
     games_dir().join("System Files")

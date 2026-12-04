@@ -11,7 +11,6 @@ pub enum What {
     Rom,
     Patch,
     PcGame,
-    EncryptedCia,
     Archive,
 }
 
@@ -287,13 +286,7 @@ pub fn detect(p: &Path, lib: &Library) -> Result<Detected, String> {
             d.summary = format!("Nintendo 3DS · {kind}");
         }
         "cia" => {
-            let c = crate::ctr3ds::Cia::open(p)?;
-            d.what = What::EncryptedCia;
-            d.title = crate::title_from_cia_name(&name);
-            d.system = "3ds".into();
-            d.summary = format!("3DS installable package · {}", crate::ctr3ds::describe(&c));
-            d.dest = place(p, crate::encrypted_dir());
-            return Ok(d);
+            return Err("3DS .cia packages aren't supported: add a decrypted dump of your own game (.3ds, .cci or .cxi)".into());
         }
         x if PATCH_EXTS.contains(&x) => {
             d.what = What::Patch;
@@ -667,17 +660,6 @@ pub fn install(d: &Detected, copy: bool, lib: &Library) -> Result<String, String
                 tilde(&out),
                 if d.base_verified { "" } else { "patch_checksum = false\n" }
             );
-        }
-        What::EncryptedCia => {
-            move_or_copy(&d.src, &d.dest, copy)?;
-            if !crate::auto::keys_present() {
-                return Err("Moved to the 3DS “needs decrypting” folder. Put aes_keys.txt from your own 3DS in ~/.config/lantern/3ds/ and Lantern decrypts and adds it by itself (see `lantern --decrypt-help`).".into());
-            }
-            // Decrypt now: a game joins the library, an update / DLC is installed.
-            return match crate::auto::decrypt_cia(&d.dest)? {
-                (_, Some(title)) => Ok(title),
-                (msg, None) => Err(format!("Done: {msg}")),
-            };
         }
         What::Archive => return Err("unpack first".into()),
     }

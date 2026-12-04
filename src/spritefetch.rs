@@ -1,9 +1,9 @@
-//! Downloads the Poké Bank's Pokémon and item icons, the way PKHeX shows them:
+//! Downloads the Bank's Pokémon and item icons, the way PKHeX shows them:
 //! PokéSprite's gen 8 box icons (#1–905 and their forms, shiny and female ones, items)
 //! and PKHeX's box icons for what PokéSprite lacks (#906–1025, later forms).
 //!
 //! Lantern ships none of these images. They're fetched only when the player says so
-//! (the Poké Bank asks once; Settings → Poké Bank pictures), from each project's
+//! (the Bank asks once; Settings → Bank pictures), from each project's
 //! repository at a pinned commit, and every file is checked against the SHA-256 in
 //! `data/sprite_manifest.tsv` before it's kept: a file changed or swapped upstream is
 //! never used. A newer Lantern with a newer list fetches only the files whose hash

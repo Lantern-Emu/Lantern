@@ -1,8 +1,8 @@
-//! Pokédex facts for the Bank's Pokédex screen.
+//! Dex facts for the Bank's Dex screen.
 //!
-//! - Each game's own Pokédex is read from the game itself, never bundled: species names,
+//! - Each game's own Dex is read from the game itself, never bundled: species names,
 //!   base stats, types, level-up moves, move data (type, category, power, accuracy, PP),
-//!   Pokédex entries and where each species is found. GBA (Ruby / Sapphire / Emerald /
+//!   Dex entries and where each species is found. GBA (Ruby / Sapphire / Emerald /
 //!   FireRed / LeafGreen and hacks such as Unbound, monomyth (its own species order)
 //!   and pokeemerald-expansion hacks such as Lazarus: the tables are found by their
 //!   shapes), Gen 4 and Gen 5 DS games and hacks (their archives), and Pokémon Essentials
@@ -71,7 +71,7 @@ pub struct GameDex {
     /// Move data by move name.
     pub moves: HashMap<String, Move>,
     /// Where this game disagrees with the official facts (see `disagreement`); such a
-    /// game has only its own Pokédex and is never counted in the main one.
+    /// game has only its own Dex and is never counted in the main one.
     #[serde(skip)]
     pub differs: Option<String>,
 }
@@ -95,7 +95,7 @@ pub fn games() -> Vec<Arc<GameDex>> {
     store().lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// May the main Pokédex draw on this game (its saves, data or sprites)? Official games
+/// May the main Dex draw on this game (its saves, data or sprites)? Official games
 /// yes; hacks and fan games only once read and found to agree with the official facts.
 pub fn agrees(lib: &Library, title: &str) -> bool {
     match lib.games.iter().find(|g| g.title == title) {
@@ -114,7 +114,7 @@ fn cache_path(title: &str) -> PathBuf {
     data_dir().join("dex").join(format!("{}.json", ident(title)))
 }
 
-/// The files a game's Pokédex comes from: the ROM, or an Essentials game's PBS files.
+/// The files a game's Dex comes from: the ROM, or an Essentials game's PBS files.
 fn source_files(g: &Game) -> Vec<PathBuf> {
     let p = expand(&g.path);
     match g.system.as_str() {
@@ -151,7 +151,7 @@ fn seen() -> &'static Mutex<HashMap<String, String>> {
     S.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Reads (or loads from the cache) every game's Pokédex, in the background. Called
+/// Reads (or loads from the cache) every game's Dex, in the background. Called
 /// again, it reads only games added or changed since, and drops removed ones.
 pub fn warm(lib: &Library) {
     if RUNNING.swap(true, Ordering::SeqCst) {
@@ -180,7 +180,7 @@ pub fn warm(lib: &Library) {
                 Some(c) => c.dex,
                 None => {
                     // A ROM hack the readers trip over mustn't stop the rest (or leave
-                    // the Pokédex "reading" for good): it reads as empty.
+                    // the Dex "reading" for good): it reads as empty.
                     let d = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_game(g, &files))).ok().flatten().unwrap_or_default();
                     if let Ok(b) = serde_json::to_vec(&Cached { stamp: st.clone(), dex: d.clone() }) {
                         let p = cache_path(&g.title);
@@ -213,7 +213,7 @@ pub fn warm(lib: &Library) {
     });
 }
 
-/// Where a game's Pokédex contradicts the official facts, in a few words; None when it
+/// Where a game's Dex contradicts the official facts, in a few words; None when it
 /// agrees. Official means the species list (data/species.tsv) and each species' types
 /// and base stats as some official game had them (Gens 3–5, 6 or 7, since Gen 6 retyped
 /// some and raised some stats; #808 on are checked by name only). Species of its own,
@@ -677,7 +677,7 @@ fn g3_learnsets(rom: &[u8]) -> Option<(usize, Learn)> {
     None
 }
 
-/// A GBA game's Pokédex: the classic tables (FireRed / Emerald and hacks built on
+/// A GBA game's Dex: the classic tables (FireRed / Emerald and hacks built on
 /// them, in any species order), else pokeemerald-expansion's per-species records.
 fn gba_dex(rom: &[u8]) -> Option<GameDex> {
     match gba_classic(rom) {

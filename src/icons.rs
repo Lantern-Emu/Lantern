@@ -1,7 +1,7 @@
-//! Pictures for the Poké Bank and Pokédex buttons: a storage box and a Pokédex, drawn
-//! for the theme and palette. Retro is the plain classic look (a red Pokédex, a white
+//! Pictures for the Bank and Dex buttons: a storage box and a Dex, drawn
+//! for the theme and palette. Retro is the plain classic look (a red Dex, a white
 //! taped box); Fairy turns them pink with a smiling face; each type theme puts its
-//! emblem (a leaf, a flame…) on a sticker and the Pokédex screen.
+//! emblem (a leaf, a flame…) on a sticker and the Dex screen.
 //!
 //! Like deco.rs, they're drawn once from signed-distance shapes, in a 100×100 design
 //! space, at the size they're shown, and kept as textures.
@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Icon {
-    /// The Poké Bank: a box.
+    /// The Bank: a box.
     Bank,
     Pokedex,
 }
@@ -26,8 +26,8 @@ pub fn for_label(label: &str) -> Option<Icon> {
         return None;
     }
     match label {
-        "Poké Bank" => Some(Icon::Bank),
-        "Pokédex" => Some(Icon::Pokedex),
+        "Bank" => Some(Icon::Bank),
+        "Dex" => Some(Icon::Pokedex),
         _ => None,
     }
 }
@@ -306,7 +306,7 @@ fn sticker(p: &mut Paint, shape: Shape, c: C, x: f32, y: f32, s: f32, back: Opti
     p.sprite(shape, x, y, s * k, c);
 }
 
-// ---- the Pokédex ------------------------------------------------------------------
+// ---- the Dex ------------------------------------------------------------------
 
 fn dex(p: &mut Paint, k: Kind, th: &Theme, lw: f32) {
     let retro = th.name == "Retro";
