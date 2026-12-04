@@ -239,6 +239,9 @@ licenses and NOTICE.txt, and has the Google Drive client built in. The `.dmg` an
 **v0.1.1 (2026-12-04):** the Mac app said "is damaged" on download (no signature). Fixed with ad-hoc signing (see [macOS](#macos));
 a test build ran first without publishing, and the CI step "Check the Mac app's signature" confirmed a valid signature with the entitlements.
 
+**v0.1.2 (2026-12-04):** from the first real Mac run: the empty library had no hints or Add Game button (on every OS); there was no way out of
+full screen on a Mac (now Ctrl+Cmd+F); the Dragon theme's Garchomp came from whatever sprites that computer had cached (now a built-in outline).
+
 **From now on, never move a published tag:** bump `version` in `Cargo.toml` for the next release instead. A failed, unpublished
 build can still be retried with
 `git tag -f vX.Y.Z && git push -f origin vX.Y.Z && gh workflow run release.yml -R magicdongson/lantern --ref vX.Y.Z -f publish=true`.

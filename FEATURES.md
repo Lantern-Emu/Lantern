@@ -29,7 +29,7 @@ Last updated: 2026-12-04
 |---|---|---|
 | Cores get only the real console's buttons | ✅ | No L2/R2/L3/R3 on GBA / DS, no L3/R3 on 3DS, so core shortcuts never fire |
 | Built-in layouts per console and pad | ✅ | Xbox / PlayStation / Nintendo recognised; face buttons by letter or position (Auto per pad). No clashes on GBA, DS, 3DS |
-| Lantern hotkeys, keyboard + controller, combos allowed | ✅ | Pause (Guide / Esc), fast-forward hold (Tab) and toggle (both sticks / `), soft reset (Guide + Start / Ctrl+R), save / load state (Guide + RB / LB, F2 / F4), route panel (R3 / H), swap DS screens (L3 / F3), full screen (F11) |
+| Lantern hotkeys, keyboard + controller, combos allowed | ✅ | Pause (Guide / Esc), fast-forward hold (Tab) and toggle (both sticks / `), soft reset (Guide + Start / Ctrl+R), save / load state (Guide + RB / LB, F2 / F4), route panel (R3 / H), swap DS screens (L3 / F3), full screen (F11; Mac: Ctrl+Cmd+F) |
 | Settings → Controls: rebind by pressing; per-game controls | 🟡 | Clashes shown live; "none" / "default" per row; "Settings for" picks a game. Not yet tried with your controller |
 | Controller hold-to-repeat in menus | 🟡 | Not tried on a real controller |
 | Mouse: clicks only, wheel scrolls the list under the pointer, right-click = back | ✅ | Lists: first click selects, second opens |
@@ -133,6 +133,7 @@ Last updated: 2026-12-04
 |---|---|---|
 | Automatic setup on Add Game or drop-in | ✅ | Recognises the game, decrypts 3DS packages (updates / DLC too), unscrambles DS dumps, reports what's ready. Waiting files picked up at startup and every minute |
 | First launch writes library.toml | ✅ | Finds cores (RetroArch Flatpak / native / Steam, system) and ROM folders (incl. EmuDeck's) |
+| Empty library screen | ✅ | How to add games, a clickable Add Game button, hints (Add Game, Saves, Quit). Screenshotted on a fresh install; N opens Add Game |
 | Continues saves from RetroArch, EmuDeck, DeSmuME, mGBA | ✅ | Copied; originals only read |
 | `lantern --setup`, `--doctor`; startup warning when a game can't start | ✅ | |
 | Shelves (official / hacks / fan games) | ✅ | |
