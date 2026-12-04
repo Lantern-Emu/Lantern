@@ -1081,7 +1081,7 @@ const GUIDE: &[(&str, &str)] = &[
     ("Playing", ""),
     ("", "{Guide} or [Esc] pause menu (Steam Deck: both sticks)."),
     ("", "[F11] (Mac: [Ctrl] [Cmd] [F]) full screen · {Guide} + {RB} or [F2] save state (pick a slot) · {Guide} + {LB} or [F4] load the newest state · hold [Tab] fast-forward · {R3} or [H] route panel."),
-    ("", "Pause → Shiny hunt: 2–9 copies side by side; keep the one that hits (GBA, DS)."),
+    ("", "Pause → Shiny hunt: 2–9 copies side by side (3DS: 2 or 4); keep the one that hits."),
     ("", "A shiny wild Pokémon in any game (shiny-hunt copies too) pauses the game and turns fast-forward off (FireRed, LeafGreen, Emerald and every official DS and 3DS game)."),
     ("", "Rebind anything in Settings → Controls…"),
     ("", "Settings → Emulator cores… changes a core's own options (layout, resolution, BIOS, PokéDaisy HUD…) from the next game."),

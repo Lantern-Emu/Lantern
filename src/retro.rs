@@ -653,6 +653,19 @@ impl Azahar {
     }
 }
 
+/// Opens a core library. A shiny-hunt copy's own file binds to its own functions
+/// first: otherwise a C++ core's shared template code (Azahar's) resolves to the game's
+/// copy, and the two emulators end up driving one CPU.
+unsafe fn open_core(path: &Path) -> Result<Library, libloading::Error> {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if !slot_is_main() {
+        use libloading::os::unix::{Library as UnixLibrary, RTLD_LAZY, RTLD_LOCAL};
+        const RTLD_DEEPBIND: std::os::raw::c_int = 0x8;
+        return UnixLibrary::open(Some(path), RTLD_LAZY | RTLD_LOCAL | RTLD_DEEPBIND).map(Library::from);
+    }
+    Library::new(path)
+}
+
 macro_rules! sym {
     ($lib:expr, $name:literal) => {
         *$lib
@@ -695,8 +708,7 @@ impl Core {
         });
 
         unsafe {
-            let lib = Library::new(core_path)
-                .map_err(|e| format!("could not open core {}: {e}", core_path.display()))?;
+            let lib = open_core(core_path).map_err(|e| format!("could not open core {}: {e}", core_path.display()))?;
             let set_env: unsafe extern "C" fn(unsafe extern "C" fn(c_uint, *mut c_void) -> bool) =
                 sym!(lib, "retro_set_environment");
             let set_video: unsafe extern "C" fn(

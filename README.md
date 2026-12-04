@@ -39,7 +39,7 @@ move them between games from FireRed to Ultra Sun.
 - Several saves per game (★ the one you play): start a new one from the game menu and nickname each.
 - Google Drive save sync (game menu → Misc., or Settings → Google Drive saves): carry saves between computers and a Steam Deck ([docs/SYNC.md](docs/SYNC.md)).
 - Saves → Import saves… takes a zip / 7z / rar, folder or file: .sav, .srm, DeSmuME .dsv / gzipped .dsz, .sa1, .rxdata; or a save from Google Drive (synced ones, or any file by its share link).
-- Shiny hunt: 2–9 copies of a GBA or DS game side by side, each a few frames apart; keep the one that hits.
+- Shiny hunt: 2–9 copies of a GBA or DS game (2 or 4 of a 3DS game) side by side, each a few frames apart; keep the one that hits.
 - A shiny wild Pokémon, in your game or any shiny-hunt copy, pauses the game with a notice saying which game and turns fast-forward off (FireRed, LeafGreen, Emerald and every official DS and 3DS game).
 
 **🗺️ Route guide**

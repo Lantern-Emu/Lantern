@@ -23,6 +23,7 @@ mod dexdata;
 mod dex_ui;
 mod move_card;
 mod gfx;
+mod glctx;
 mod cutecharm;
 mod gifts;
 mod hunt;
@@ -51,6 +52,7 @@ mod update;
 
 use config::{expand, system_label, Game, Library, Stats};
 use gfx::{Align, Gfx, Hit};
+use glctx::GlState;
 use sdl2::audio::{AudioQueue, AudioSpecDesired};
 use sdl2::controller::{Axis, Button, GameController};
 use sdl2::event::Event;
@@ -373,81 +375,6 @@ fn art_images(g: &Game) -> ArtImages {
 
 // ---- playing a libretro game ----------------------------------------------
 
-/// OpenGL context + framebuffer for cores that render on the GPU (3DS).
-struct GlState {
-    window: sdl2::video::Window,
-    ctx: sdl2::video::GLContext,
-    fbo: u32,
-    tex: u32,
-    rb: u32,
-}
-
-impl GlState {
-    fn create(window: &sdl2::video::Window, hw: retro::HwRequest, w: u32, h: u32) -> Result<GlState, String> {
-        let video = window.subsystem();
-        let attr = video.gl_attr();
-        if hw.context_type == 3 {
-            attr.set_context_profile(sdl2::video::GLProfile::Core);
-            if cfg!(target_os = "macos") {
-                // macOS only makes forward-compatible core contexts, 3.2 up to 4.1.
-                attr.set_context_flags().forward_compatible().set();
-                let (maj, min) = if (hw.major, hw.minor) > (4, 1) { (4, 1) } else { (hw.major.max(3), if hw.major <= 3 { hw.minor.max(2) } else { hw.minor }) };
-                attr.set_context_version(maj as u8, min as u8);
-            } else {
-                attr.set_context_version(hw.major.max(3) as u8, hw.minor as u8);
-            }
-        } else {
-            attr.set_context_profile(sdl2::video::GLProfile::Compatibility);
-        }
-        attr.set_share_with_current_context(false);
-        let ctx = window.gl_create_context().map_err(|e| format!("OpenGL {}.{} context: {e}", hw.major, hw.minor))?;
-        window.gl_make_current(&ctx)?;
-        gl::load_with(|s| video.gl_get_proc_address(s) as *const _);
-        let (w, h) = (w.clamp(1, 8192) as i32, h.clamp(1, 8192) as i32);
-        let (mut fbo, mut tex, mut rb) = (0, 0, 0);
-        unsafe {
-            gl::GenFramebuffers(1, &mut fbo);
-            gl::BindFramebuffer(gl::FRAMEBUFFER, fbo);
-            gl::GenTextures(1, &mut tex);
-            gl::BindTexture(gl::TEXTURE_2D, tex);
-            gl::TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as i32, w, h, 0, gl::RGBA, gl::UNSIGNED_BYTE, std::ptr::null());
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR as i32);
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::LINEAR as i32);
-            gl::FramebufferTexture2D(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, tex, 0);
-            if hw.depth || hw.stencil {
-                gl::GenRenderbuffers(1, &mut rb);
-                gl::BindRenderbuffer(gl::RENDERBUFFER, rb);
-                gl::RenderbufferStorage(gl::RENDERBUFFER, gl::DEPTH24_STENCIL8, w, h);
-                gl::FramebufferRenderbuffer(gl::FRAMEBUFFER, gl::DEPTH_STENCIL_ATTACHMENT, gl::RENDERBUFFER, rb);
-            }
-            let status = gl::CheckFramebufferStatus(gl::FRAMEBUFFER);
-            gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
-            if status != gl::FRAMEBUFFER_COMPLETE {
-                return Err(format!("framebuffer incomplete ({status:#x})"));
-            }
-        }
-        eprintln!("lantern: GL {}.{} context, {w}x{h} framebuffer", hw.major, hw.minor);
-        Ok(GlState { window: window.clone(), ctx, fbo, tex, rb })
-    }
-
-    fn make_current(&self) {
-        let _ = self.window.gl_make_current(&self.ctx);
-    }
-}
-
-impl Drop for GlState {
-    fn drop(&mut self) {
-        self.make_current();
-        unsafe {
-            gl::DeleteFramebuffers(1, &self.fbo);
-            gl::DeleteTextures(1, &self.tex);
-            if self.rb != 0 {
-                gl::DeleteRenderbuffers(1, &self.rb);
-            }
-        }
-    }
-}
-
 struct Session {
     core: retro::Core,
     gl: Option<GlState>,
@@ -524,7 +451,7 @@ struct Session {
     presence_started: u64,
     /// Shiny-hunt grid: copies of this game running beside it (see hunt.rs).
     hunt: Option<hunt::Hunt>,
-    /// How to start those copies; None for cores that can't have any (3DS).
+    /// How to start those copies.
     hunt_src: Option<hunt::Source>,
     /// The copies' textures and their sizes.
     hunt_tex: Vec<(Option<gfx::Tex>, (u32, u32, bool))>,
@@ -570,7 +497,7 @@ impl Session {
             Some(hw) => {
                 let g = core.av.geometry;
                 let st = GlState::create(window, hw, g.max_width, g.max_height)?;
-                core.context_ready(st.fbo);
+                core.context_ready(st.fbo.id);
                 Some(st)
             }
             None => None,
@@ -613,18 +540,24 @@ impl Session {
         )?;
         audio.resume();
         eprintln!("lantern: {} running {} at {:.2} fps, {} Hz", core.name, game.title, core.av.timing.fps, rate);
-        let hunt_src = core.hw.is_none().then(|| hunt::Source {
+        let mut hunt_overrides = lib.core_options.clone();
+        if core.hw.is_some() {
+            // 3DS copies render at the console's own size: several at 3× would swamp the GPU.
+            hunt_overrides.insert("citra_resolution_factor".into(), "1".into());
+        }
+        let hunt_src = Some(hunt::Source {
             core_path: core_path.clone(),
             rom: rom.clone(),
             sys_dir: sys_dir.clone(),
-            overrides: lib.core_options.clone(),
+            overrides: hunt_overrides,
             battles: battle::Reader::new(game, routes::version_for(game)),
+            hw: core.hw,
         });
         Ok(Session {
             hunt: None,
             hunt_src,
             hunt_tex: Vec::new(),
-            hunt_top_only: game.system == "nds",
+            hunt_top_only: false,
             note: None,
             imported_from,
             core,
@@ -784,9 +717,11 @@ impl Session {
     fn start_hunt(&mut self, total: usize) -> Result<(), String> {
         let src = self.hunt_src.clone().ok_or("Shiny hunt copies aren't available for this system")?;
         self.hunt = None;
+        self.core_gl();
         let state = self.core.save_state().ok_or("This core cannot save states, which copies need")?;
         let sram = self.core.sram().map(|s| s.to_vec());
-        let h = hunt::Hunt::start(&src, total.saturating_sub(1), state, sram)?;
+        let video = self.gl.as_ref().map(|g| g.video());
+        let h = hunt::Hunt::start(&src, total.saturating_sub(1), state, sram, video.as_ref())?;
         self.hunt_tex = (1..h.size()).map(|_| (None, (0, 0, false))).collect();
         self.hunt = Some(h);
         Ok(())
@@ -802,6 +737,7 @@ impl Session {
                         let n = src.len().min(dst.len());
                         dst[..n].copy_from_slice(&src[..n]);
                     }
+                    self.core_gl();
                     if self.core.load_state(&state) {
                         format!("Kept game {keep}")
                     } else {
@@ -1315,7 +1251,8 @@ impl Session {
                 0,
             )),
             "Shiny hunt" => Some(match &self.hunt {
-                None => (hunt::SIZES.iter().map(|n| format!("Run {n} games at once")).collect(), 0),
+                // A 3DS game takes a CPU core and a share of the GPU each: two or four.
+                None => (hunt::SIZES.iter().filter(|&&n| self.gl.is_none() || n <= 4).map(|n| format!("Run {n} games at once")).collect(), 0),
                 Some(h) => {
                     let mut o: Vec<String> = (2..=h.size()).map(|k| format!("Keep game {k} and stop")).collect();
                     o.push("Stop (keep game 1)".into());
@@ -2182,7 +2119,7 @@ fn describe_option(item: &str, era: &str) -> String {
         "Nuzlocke" => "Tracks a Nuzlocke run as you play: the first Pokémon you meet in each place is the only one you may catch, and a Pokémon that faints is gone for good. Lantern files your catches under their places, marks places whose encounter you've used, records who fainted, where and to what, and ends the run if your whole party faints. Dupes clause: a first encounter with a family you already caught doesn't count. Shiny clause: shinies can always be caught. The panel beside the game shows the run, and in battles (FireRed, LeafGreen, Emerald and every official DS and 3DS game) whether you may catch what's in front of you. On 3DS, Lantern can't tell where you are: pick the place in Pause → Route guide. Kept per save profile.".into(),
         "Route guide" => "Every wild Pokémon in every place in this game: grass, caves, surfing, fishing, gifts and one-time encounters, with levels and how often each appears; it opens on where you are. The panel beside the game shows where you are, your party and what can appear there, and follows you as you walk in most GBA and DS games (and hacks built on them). Panel shortcut: H, or click the right stick (left stick on a Steam Deck). Works offline.".into(),
         "Screens" => "DS only: the two screens side by side (biggest on a wide monitor) or stacked like the console, and which one comes first. Swap shortcut: F3, or click the left stick.".into(),
-        "Shiny hunt" => format!("Runs 2, 4, 6 or 9 copies of this game side by side, all following your buttons, so each soft reset checks several Pokémon at once. Each copy gets your input a few frames later than the one before, so it lands on a different random number and a different Pokémon. Best for soft-reset hunts (starters, legendaries, gifts): save in-game in front of the Pokémon, start the hunt, and Reset until one game shows a shiny. Then pick Keep game N here to carry that game into this one; save in-game to keep it. A shiny wild Pokémon in any game pauses the hunt and says which game (FireRed, LeafGreen, Emerald and every official DS game). Only game 1 plays sound and writes your save. Copies can drift apart while walking around. Needs a fast computer for many DS games.{}", rng_note),
+        "Shiny hunt" => format!("Runs 2, 4, 6 or 9 copies of this game side by side, all following your buttons, so each soft reset checks several Pokémon at once. Each copy gets your input a few frames later than the one before, so it lands on a different random number and a different Pokémon. Best for soft-reset hunts (starters, legendaries, gifts): save in-game in front of the Pokémon, start the hunt, and Reset until one game shows a shiny. Then pick Keep game N here to carry that game into this one; save in-game to keep it. A shiny wild Pokémon in any game pauses the hunt and says which game (FireRed, LeafGreen, Emerald and every official DS and 3DS game). Only game 1 plays sound and writes your save. Copies can drift apart while walking around. Needs a fast computer for many DS games; 3DS hunts run 2 or 4 games, the copies at the console's own resolution.{}", rng_note),
         "Reset" => format!("Restarts the game like turning the console off and on. Anything since your last in-game save is lost; your in-game save is kept. This is the classic soft reset for shiny hunting: save in-game right before the encounter, check it, Reset if it isn't shiny.{}", rng_note),
         "Quit to library" => "Leaves the game. Your in-game save is kept and written to disk; progress since your last in-game save is lost unless you made a Save state.".into(),
         _ => String::new(),
@@ -3762,7 +3699,7 @@ fn run() -> Result<(), String> {
         let st = GlState::create(gfx.canvas.window(), hw, 1200, 1440)?;
         let mut px = [0u8; 4];
         unsafe {
-            gl::BindFramebuffer(gl::FRAMEBUFFER, st.fbo);
+            gl::BindFramebuffer(gl::FRAMEBUFFER, st.fbo.id);
             gl::ClearColor(0.2, 0.4, 0.6, 1.0);
             gl::Clear(gl::COLOR_BUFFER_BIT);
             gl::ReadPixels(5, 5, 1, 1, gl::RGBA, gl::UNSIGNED_BYTE, px.as_mut_ptr() as *mut _);

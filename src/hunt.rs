@@ -14,6 +14,10 @@
 //! save memory into the real game, which saves as usual.
 //!
 //! Each copy also reads its own battles, so a shiny in any game can pause the hunt.
+//!
+//! 3DS copies draw on the GPU: each gets a hidden window and OpenGL context, made on
+//! the main thread and used on the copy's, and its own copy of Azahar's folder (the
+//! game's save, so a soft reset finds it).
 
 use crate::battle;
 use crate::retro;
@@ -46,6 +50,8 @@ pub struct Source {
     pub overrides: HashMap<String, String>,
     /// Reads the game's battles (each copy gets its own).
     pub battles: battle::Reader,
+    /// The game's request for an OpenGL context (3DS), which each copy gets too.
+    pub hw: Option<retro::HwRequest>,
 }
 
 /// A copy's latest picture: tightly packed RGB565 or XRGB8888.
@@ -94,31 +100,46 @@ pub struct Hunt {
     frames: usize,
     /// The party last handed to the copies (personality values).
     party: Vec<u32>,
+    /// The copies' OpenGL contexts (3DS), freed once their threads have ended.
+    _contexts: Vec<crate::glctx::Hidden>,
 }
 
 impl Hunt {
     /// Starts `extra` copies of the game from `state` (a save state of it) and its save
-    /// memory `sram`. Blocks until all are running.
-    pub fn start(src: &Source, extra: usize, state: Vec<u8>, sram: Option<Vec<u8>>) -> Result<Hunt, String> {
+    /// memory `sram`. Blocks until all are running. `video` is needed for 3DS copies;
+    /// starting them leaves no OpenGL context current on this thread.
+    pub fn start(src: &Source, extra: usize, state: Vec<u8>, sram: Option<Vec<u8>>, video: Option<&sdl2::VideoSubsystem>) -> Result<Hunt, String> {
         let extra = extra.min(retro::SLOTS - 1);
         let state = Arc::new(state);
         let sram = Arc::new(sram);
         let mut copies = Vec::new();
+        let mut contexts = Vec::new();
         for k in 1..=extra {
             let lib = core_copy(&src.core_path, k)?;
             let save_dir = crate::config::data_dir().join("hunt").join(format!("saves-{k}"));
             let _ = std::fs::create_dir_all(&save_dir);
             copy_core_settings(&save_dir);
+            let gl = match (src.hw, video) {
+                (Some(hw), Some(video)) => {
+                    copy_azahar_folder(&save_dir);
+                    let h = crate::glctx::Hidden::new(video, hw).map_err(|e| format!("copy {}: {e}", k + 1))?;
+                    let handle = h.handle();
+                    contexts.push(h);
+                    Some(handle)
+                }
+                (Some(_), None) => return Err("no OpenGL for the copies".into()),
+                _ => None,
+            };
             let (jtx, jrx) = channel::<Job>();
             let (rtx, rrx) = channel::<Reply>();
             let (src, state, sram) = (src.clone(), state.clone(), sram.clone());
             let thread = std::thread::Builder::new()
                 .name(format!("hunt-{k}"))
-                .spawn(move || worker(k, lib, save_dir, src, state, sram, jrx, rtx))
+                .spawn(move || worker(k, lib, save_dir, src, state, sram, gl, jrx, rtx))
                 .map_err(|e| format!("could not start copy {}: {e}", k + 1))?;
             copies.push(Twin { tx: Some(jtx), rx: rrx, thread: Some(thread), busy: false, lag: k * LAG, frame: None, fresh: false, shiny: None });
         }
-        let hunt = Hunt { copies, history: VecDeque::new(), base: 0, frames: 0, party: Vec::new() };
+        let hunt = Hunt { copies, history: VecDeque::new(), base: 0, frames: 0, party: Vec::new(), _contexts: contexts };
         for (i, c) in hunt.copies.iter().enumerate() {
             match c.rx.recv() {
                 Ok(Reply::Ready(Ok(()))) => {}
@@ -271,10 +292,36 @@ fn worker(
     src: Source,
     state: Arc<Vec<u8>>,
     sram: Arc<Option<Vec<u8>>>,
+    gl: Option<crate::glctx::HiddenHandle>,
     jobs: Receiver<Job>,
     out: Sender<Reply>,
 ) {
     retro::set_slot(slot);
+    if let Some(g) = &gl {
+        if let Err(e) = g.make_current() {
+            let _ = out.send(Reply::Ready(Err(e)));
+            return;
+        }
+    }
+    run_copy(lib, save_dir, src, state, sram, gl.is_some(), jobs, out);
+    // The core (freed above, with its context current) is gone: let the main thread
+    // free the context.
+    if let Some(g) = &gl {
+        g.release();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_copy(
+    lib: PathBuf,
+    save_dir: PathBuf,
+    src: Source,
+    state: Arc<Vec<u8>>,
+    sram: Arc<Option<Vec<u8>>>,
+    has_gl: bool,
+    jobs: Receiver<Job>,
+    out: Sender<Reply>,
+) {
     let mut core = match retro::Core::load(&lib, &src.rom, &src.sys_dir, &save_dir, src.overrides.clone()) {
         Ok(c) => c,
         Err(e) => {
@@ -282,9 +329,27 @@ fn worker(
             return;
         }
     };
-    if core.hw.is_some() {
-        let _ = out.send(Reply::Ready(Err("this core draws with the graphics card; copies need a software core".into())));
-        return;
+    // Declared after the core so it's freed after it.
+    let mut _fbo = None;
+    if let Some(hw) = core.hw {
+        if !has_gl {
+            let _ = out.send(Reply::Ready(Err("this core draws with the graphics card, which copies of this game can't".into())));
+            return;
+        }
+        // Azahar's largest size is for its highest resolution; a copy renders at the
+        // console's own (with room for a wider screen layout).
+        let g = core.av.geometry;
+        let (w, h) = ((g.base_width * 2).min(g.max_width), (g.base_height * 2).min(g.max_height));
+        match crate::glctx::Fbo::new(w, h, hw.depth || hw.stencil) {
+            Ok(f) => {
+                core.context_ready(f.id);
+                _fbo = Some(f);
+            }
+            Err(e) => {
+                let _ = out.send(Reply::Ready(Err(e)));
+                return;
+            }
+        }
     }
     if let (Some(dst), Some(bytes)) = (core.sram(), sram.as_ref()) {
         let n = bytes.len().min(dst.len());
@@ -372,6 +437,31 @@ fn copy_core_settings(save_dir: &Path) {
     }
 }
 
+/// Gives a 3DS copy Azahar's folder (the game's save, system data, shader cache) as
+/// it is now, copying only what changed since the last hunt. The copy writes to its
+/// own folder, never the game's.
+fn copy_azahar_folder(save_dir: &Path) {
+    fn mirror(src: &Path, dst: &Path) {
+        let _ = std::fs::create_dir_all(dst);
+        let Ok(entries) = std::fs::read_dir(src) else { return };
+        for e in entries.flatten() {
+            let (from, to) = (e.path(), dst.join(e.file_name()));
+            let Ok(meta) = e.metadata() else { continue };
+            if meta.is_dir() {
+                mirror(&from, &to);
+                continue;
+            }
+            let same = std::fs::metadata(&to).is_ok_and(|m| m.len() == meta.len() && m.modified().ok() == meta.modified().ok());
+            if !same && std::fs::copy(&from, &to).is_ok() {
+                if let (Ok(t), Ok(f)) = (meta.modified(), std::fs::File::options().write(true).open(&to)) {
+                    let _ = f.set_modified(t);
+                }
+            }
+        }
+    }
+    mirror(&crate::config::data_dir().join("saves").join("Azahar"), &save_dir.join("Azahar"));
+}
+
 fn core_copy(core: &Path, k: usize) -> Result<PathBuf, String> {
     static DONE: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
     let dir = crate::config::data_dir().join("hunt");
@@ -386,8 +476,45 @@ fn core_copy(core: &Path, k: usize) -> Result<PathBuf, String> {
     }
     // A new file (rename over the old) so a mapping left from an earlier run is untouched.
     let tmp = dir.join(format!(".{stem}-copy{k}{ext}.tmp"));
-    std::fs::copy(core, &tmp).map_err(|e| format!("could not copy the core: {e}"))?;
+    let mut bytes = std::fs::read(core).map_err(|e| format!("could not copy the core: {e}"))?;
+    unique_to_weak(&mut bytes);
+    std::fs::write(&tmp, &bytes).map_err(|e| format!("could not copy the core: {e}"))?;
     std::fs::rename(&tmp, &dst).map_err(|e| format!("could not copy the core: {e}"))?;
     done.insert(dst.clone());
     Ok(dst)
+}
+
+/// Makes a 64-bit ELF library's `STB_GNU_UNIQUE` symbols plain weak ones. The loader
+/// shares a unique symbol across every library that has it, however it was opened, so
+/// a C++ core's singletons (Azahar's save-state registries) would be the game's own,
+/// and a copy loading a state would rebuild its emulator with the game's code.
+fn unique_to_weak(elf: &mut [u8]) -> usize {
+    const STB_GNU_UNIQUE: u8 = 10;
+    const STB_WEAK: u8 = 2;
+    const SHT_SYMTAB: u32 = 2;
+    const SHT_DYNSYM: u32 = 11;
+    let u16_at = |b: &[u8], o: usize| b.get(o..o + 2).map(|s| u16::from_le_bytes([s[0], s[1]]) as usize);
+    let u32_at = |b: &[u8], o: usize| b.get(o..o + 4).map(|s| u32::from_le_bytes(s.try_into().unwrap()));
+    let u64_at = |b: &[u8], o: usize| b.get(o..o + 8).map(|s| u64::from_le_bytes(s.try_into().unwrap()) as usize);
+    // 64-bit, little-endian ELF only (the cores Lantern fetches for Linux).
+    if elf.get(0..6) != Some(&[0x7f, b'E', b'L', b'F', 2, 1]) {
+        return 0;
+    }
+    let (Some(shoff), Some(shentsize), Some(shnum)) = (u64_at(elf, 0x28), u16_at(elf, 0x3a), u16_at(elf, 0x3c)) else { return 0 };
+    let mut patched = 0;
+    for i in 0..shnum {
+        let sh = shoff + i * shentsize;
+        let (Some(kind), Some(off), Some(size), Some(entsize)) = (u32_at(elf, sh + 4), u64_at(elf, sh + 0x18), u64_at(elf, sh + 0x20), u64_at(elf, sh + 0x38)) else { continue };
+        if (kind != SHT_DYNSYM && kind != SHT_SYMTAB) || entsize < 24 {
+            continue;
+        }
+        for sym in (off..off + size).step_by(entsize) {
+            let Some(info) = elf.get_mut(sym + 4) else { break };
+            if *info >> 4 == STB_GNU_UNIQUE {
+                *info = (STB_WEAK << 4) | (*info & 0xf);
+                patched += 1;
+            }
+        }
+    }
+    patched
 }
