@@ -1075,6 +1075,14 @@ impl AddView {
                             (Some(_), None) => self.go(Page::Home),
                         }
                     }
+                    // With files ticked, A on any game file adds them all, this one too.
+                    Want::Games if batch == 1 && addgame::interesting(&p) => {
+                        let mut files = std::mem::take(&mut self.marked);
+                        if !files.contains(&p) {
+                            files.push(p);
+                        }
+                        self.add_ticked(files, dir, false);
+                    }
                     Want::Games => self.detect(p),
                     Want::Patch if addgame::ARCHIVE_EXTS.contains(&ext_of(&p).as_str()) => {
                         self.want = Want::Games;

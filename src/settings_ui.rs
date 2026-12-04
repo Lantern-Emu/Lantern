@@ -1061,7 +1061,7 @@ fn update_label() -> &'static str {
 const GUIDE: &[(&str, &str)] = &[
     ("Getting started", ""),
     ("", "{X} or [N] Add Game: a ROM, fan game folder or zip. Lantern sets it up and keeps it in ~/Games/Lantern."),
-    ("", "Adding several: in the file list {X} or [Space] ticks a file, {Y} or [P] the whole folder; then Add the ticked files."),
+    ("", "Adding several: in the file list {X} or [Space] ticks a file, {Y} or [P] the whole folder; then Add the ticked files, or {A} on any game file."),
     ("", "Unpacking shows a progress bar; {B} or [Backspace] cancels. Installing 7-Zip makes big .7z downloads much faster."),
     ("", "Settings → Frame rate limit caps how often Lantern draws (60 by default)."),
     ("", "Settings → Game folders…: EmuDeck's and RetroDECK's ROM folders (SD card too) are found by themselves; add any other folder there. Games stay where they are."),
