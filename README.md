@@ -16,11 +16,11 @@
 </p>
 
 <p align="center">
-  <a href="https://magicdongson.github.io/lantern/"><b>Website</b></a> ·
+  <a href="https://lantern-emu.github.io/"><b>Website</b></a> ·
   <a href="https://github.com/Lantern-Emu/Lantern/releases/latest"><b>Download</b></a> ·
   <a href="#setup-guide"><b>Setup guide</b></a> ·
   <a href="docs/SYNC.md"><b>Save sync</b></a> ·
-  <a href="https://magicdongson.github.io/lantern/privacy/"><b>Privacy</b></a>
+  <a href="https://lantern-emu.github.io/privacy/"><b>Privacy</b></a>
 </p>
 
 ---
@@ -347,7 +347,7 @@ newer release, installed only if signed with Lantern's release key
 | [docs/DISCORD.md](docs/DISCORD.md) | showing your game on Discord |
 | [docs/SYNC.md](docs/SYNC.md) | Google Drive save sync between devices |
 | [RELEASING.md](RELEASING.md) | building and signing releases |
-| [magicdongson.github.io/lantern](https://magicdongson.github.io/lantern/) | the website and privacy policy (source: [magicdongson.github.io](https://github.com/magicdongson/magicdongson.github.io)) |
+| [lantern-emu.github.io](https://lantern-emu.github.io/) | the website and privacy policy (source: [lantern-emu.github.io](https://github.com/Lantern-Emu/lantern-emu.github.io)) |
 | [docs/HANDOFF.md](docs/HANDOFF.md) | Drive sync, macOS, website, accounts and release setup: what was done and why |
 
 ## Project layout
