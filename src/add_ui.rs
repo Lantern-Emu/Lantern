@@ -132,6 +132,8 @@ enum Want {
     PatchBase,
     /// Console files (keys, BIOS) to import, opened from Settings.
     SystemFiles,
+    /// A folder of games for Settings → Game folders.
+    GameFolder,
 }
 
 #[derive(Clone)]
@@ -269,6 +271,8 @@ pub struct AddView {
     pub reload: Option<String>,
     /// Opened from Settings to import console files: closing goes back there.
     pub from_settings: bool,
+    /// Opened from Settings → Game folders: closing goes back to that page.
+    pub to_folders: bool,
     /// The explorer was left while importing: the app closes this screen.
     pub close_now: bool,
     /// Opened on one task from the library's game menu: back at Home means done.
@@ -300,6 +304,7 @@ impl AddView {
             toast: None,
             reload: None,
             from_settings: false,
+            to_folders: false,
             close_now: false,
             direct: false,
         }
@@ -324,6 +329,16 @@ impl AddView {
 
     pub fn at_home(&self) -> bool {
         matches!(self.page, Page::Home)
+    }
+
+    /// Settings → Game folders → Add a folder: the explorer, to pick a folder of games.
+    pub fn pick_game_folder(lib: Library) -> Self {
+        let mut v = AddView::new(lib, None);
+        v.from_settings = true;
+        v.to_folders = true;
+        let start = crate::gamedirs::detect().first().and_then(|(d, _)| d.parent().map(Path::to_path_buf)).unwrap_or_else(home);
+        v.start_browse(Want::GameFolder, start);
+        v
     }
 
     /// Settings → Import console files: the explorer, for zips / folders / single files.
@@ -373,6 +388,7 @@ impl AddView {
             Want::PatchBase if self.patch_ctx.as_deref().map(addgame::is_patch_set).unwrap_or(false) => ["3ds", "cci", "cxi"].contains(&e.as_str()),
             Want::PatchBase => ["gba", "gb", "gbc", "nds"].contains(&e.as_str()),
             Want::SystemFiles => crate::sysfiles::pickable(p),
+            Want::GameFolder => addgame::ROM_EXTS.contains(&e.as_str()) || ["zip", "7z"].contains(&e.as_str()),
         }
     }
 
@@ -404,7 +420,8 @@ impl AddView {
         }
         let use_here = (self.want == Want::Games && addgame::folder_is_pc_game(&dir))
             || (self.want == Want::Patch && addgame::is_patch_set(&dir))
-            || (self.want == Want::SystemFiles && crate::sysfiles::folder_has_some(&dir));
+            || (self.want == Want::SystemFiles && crate::sysfiles::folder_has_some(&dir))
+            || self.want == Want::GameFolder;
         self.go(Page::Browse { dir, entries, use_here });
     }
 
@@ -435,7 +452,7 @@ impl AddView {
                     None => self.go(Page::Home),
                 }
             }
-            Want::SystemFiles => self.close_now = true,
+            Want::SystemFiles | Want::GameFolder => self.close_now = true,
             _ => {
                 self.want = Want::Games;
                 self.go(Page::Home);
@@ -471,6 +488,7 @@ impl AddView {
                     let what = match self.want {
                         Want::Patch => "Use this patch set",
                         Want::SystemFiles => "Import everything in this folder",
+                        Want::GameFolder => "Use this folder for games",
                         _ => "Use this folder (PC game)",
                     };
                     v.push((what.into(), dir.display().to_string(), true));
@@ -701,6 +719,7 @@ impl AddView {
             Want::PatchBase if self.patch_ctx.as_deref().map(addgame::is_patch_set).unwrap_or(false) => "3DS games",
             Want::PatchBase => "GBA / DS games",
             Want::SystemFiles => "Console files",
+            Want::GameFolder => "Games",
         }
     }
 
@@ -912,7 +931,13 @@ impl AddView {
                 }
                 let base = self.browse_base_for(use_here);
                 if use_here && sel == batch {
-                    if self.want == Want::SystemFiles {
+                    if self.want == Want::GameFolder {
+                        crate::gamedirs::add(&dir);
+                        let n = crate::gamedirs::count(&dir);
+                        self.toast = Some(format!("Added {}: {n} game{}", addgame::tilde(&dir), if n == 1 { "" } else { "s" }));
+                        self.reload = Some(String::new());
+                        self.close_now = true;
+                    } else if self.want == Want::SystemFiles {
                         self.work("Importing your console files…", move || Job::Imported(crate::sysfiles::import(&dir)));
                     } else if self.want == Want::Patch {
                         self.want = Want::Games;
@@ -973,6 +998,8 @@ impl AddView {
                         self.go(Page::PatchTarget { patch: p });
                     }
                     Want::SystemFiles => self.work("Importing your console files…", move || Job::Imported(crate::sysfiles::import(&p))),
+                    // Picking a folder: a file is only shown for context.
+                    Want::GameFolder => {}
                     Want::PatchBase => {
                         let patch = self.patch_ctx.take().unwrap_or_default();
                         self.want = Want::Games;
@@ -1592,6 +1619,7 @@ impl AddView {
             Want::Patch => "Choose the patch file",
             Want::PatchBase => "Choose the game to patch",
             Want::SystemFiles => "Import console files",
+            Want::GameFolder => "Add a game folder",
         };
         let sub = match self.want {
             Want::Games => "Open a file to add it, or tick several (Space / X / the box) and add them together.",
@@ -1600,6 +1628,7 @@ impl AddView {
             Want::PatchBase if self.patch_ctx.as_deref().map(addgame::is_patch_set).unwrap_or(false) => "An unencrypted .3ds / .cci / .cxi of the game. Every file is checked against the patch set.",
             Want::PatchBase => "The clean, unpatched ROM the patch was made for.",
             Want::SystemFiles => "A zip / 7z / rar, a folder or one file: boot9 / boot11 (3DS), bios7, bios9, firmware (DS), gba_bios. Each is checked before it's copied.",
+            Want::GameFolder => "Open the folder your games are in, then “Use this folder for games”. They stay where they are.",
         };
         gfx.text(if self.from_settings { "SETTINGS" } else { "ADD GAME" }, 20.0, true, 60.0, 40.0, rgba(255, 255, 255, 170), Align::Left);
         gfx.text(heading, 36.0, true, 60.0, 70.0, WHITE, Align::Left);

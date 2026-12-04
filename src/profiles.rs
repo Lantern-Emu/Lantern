@@ -30,6 +30,10 @@ struct Entry {
     /// Display names the player gave saves (profile → nickname). Files keep their names.
     #[serde(default)]
     nicknames: BTreeMap<String, String>,
+    /// The save another emulator keeps for this game (RetroArch's, say), which the Main
+    /// save is kept the same as (`sync_shared`).
+    #[serde(default)]
+    shared: Option<String>,
 }
 
 fn store_path() -> PathBuf {
@@ -54,6 +58,18 @@ fn stem(g: &Game) -> String {
     expand(&g.path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// The names other emulators save this game under: the ROM's, and the archive's for a
+/// game that came in a zip / 7z (RetroArch names saves after the archive).
+fn stems(g: &Game) -> Vec<String> {
+    let mut v = vec![stem(g)];
+    if let Some(a) = g.archive.as_deref().map(expand).and_then(|a| a.file_stem().map(|s| s.to_string_lossy().into_owned())) {
+        if !v.contains(&a) {
+            v.insert(0, a);
+        }
+    }
+    v
+}
+
 pub fn sram_path(g: &Game, profile: &str) -> PathBuf {
     let s = stem(g);
     let name = if profile == MAIN { format!("{s}.srm") } else { format!("{s}@{profile}.srm") };
@@ -66,8 +82,25 @@ pub fn sram_path(g: &Game, profile: &str) -> PathBuf {
 fn external_dirs(g: &Game) -> Vec<PathBuf> {
     let h = crate::config::home();
     let mut v: Vec<PathBuf> = Vec::new();
-    if let Some(d) = expand(&g.path).parent() {
+    let rom = g.archive.as_deref().map(expand).unwrap_or_else(|| expand(&g.path));
+    if let Some(d) = rom.parent() {
         v.push(d.to_path_buf());
+    }
+    // EmuDeck / RetroDECK next to the ROM (an SD card has its own): their save folders.
+    for a in rom.ancestors() {
+        match a.file_name().map(|n| n.to_string_lossy()) {
+            Some(n) if n == "Emulation" => {
+                v.push(a.join("saves/retroarch/saves"));
+                v.push(a.join("saves/melonds/saves"));
+            }
+            Some(n) if n == "retrodeck" => {
+                if let Some(console) = rom.parent().and_then(|p| p.file_name()) {
+                    v.push(a.join("saves").join(console));
+                }
+                v.push(a.join("saves"));
+            }
+            _ => {}
+        }
     }
     let mut ra = vec![
         h.join(".var/app/org.libretro.RetroArch/config/retroarch"),
@@ -99,7 +132,10 @@ fn external_dirs(g: &Game) -> Vec<PathBuf> {
 /// own: same file name as the ROM, ending .srm, .sav or .dsv, in `external_dirs` or
 /// one folder below them (RetroArch can sort saves by core).
 pub fn external_save(g: &Game) -> Option<PathBuf> {
-    let s = stem(g);
+    find_external(g, &["srm", "sav", "dsv"])
+}
+
+fn find_external(g: &Game, exts: &[&str]) -> Option<PathBuf> {
     let mine = data_dir().join("saves");
     let mut found: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
     for d in external_dirs(g) {
@@ -108,20 +144,153 @@ pub fn external_save(g: &Game) -> Option<PathBuf> {
             look.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
         }
         for dir in look {
-            for ext in ["srm", "sav", "dsv"] {
-                let p = dir.join(format!("{s}.{ext}"));
-                if p.starts_with(&mine) || found.iter().any(|(_, q)| q == &p) {
-                    continue;
-                }
-                if let Ok(m) = std::fs::metadata(&p) {
-                    if m.is_file() && m.len() > 0 {
-                        found.push((m.modified().unwrap_or(std::time::UNIX_EPOCH), p));
+            for s in stems(g) {
+                for ext in exts {
+                    let p = dir.join(format!("{s}.{ext}"));
+                    if p.starts_with(&mine) || found.iter().any(|(_, q)| q == &p) {
+                        continue;
+                    }
+                    if let Ok(m) = std::fs::metadata(&p) {
+                        if m.is_file() && m.len() > 0 {
+                            found.push((m.modified().unwrap_or(std::time::UNIX_EPOCH), p));
+                        }
                     }
                 }
             }
         }
     }
     found.into_iter().max_by_key(|(t, _)| *t).map(|(_, p)| p)
+}
+
+/// The save another emulator keeps for this game, which its Main save is kept the same
+/// as (Settings → Share saves with other emulators). Picked once and remembered: the
+/// newest .srm / .sav another emulator left for it, else (a Game Boy game in EmuDeck's
+/// or RetroDECK's folders) where RetroArch will look for one. DeSmuME's .dsv files
+/// hold more than the save, so they're only ever read (`external_save`).
+pub fn shared_save(g: &Game) -> Option<PathBuf> {
+    if !supported(g) || !crate::settings::get().share_saves {
+        return None;
+    }
+    if let Some(s) = load().games.get(&g.title).and_then(|e| e.shared.clone()) {
+        // On a card that's out: nothing to share with until it's back.
+        let p = expand(&s);
+        return p.parent().is_some_and(|d| d.is_dir()).then_some(p);
+    }
+    // Games with nothing to share with are looked at again only once a minute (the
+    // Bank checks saves every few seconds).
+    static NONE: std::sync::Mutex<BTreeMap<String, std::time::Instant>> = std::sync::Mutex::new(BTreeMap::new());
+    if NONE.lock().ok().and_then(|m| m.get(&g.title).copied()).is_some_and(|t| t.elapsed().as_secs() < 60) {
+        return None;
+    }
+    let Some(p) = find_external(g, &["srm", "sav"]).or_else(|| retroarch_save_for(g)) else {
+        if let Ok(mut m) = NONE.lock() {
+            m.insert(g.title.clone(), std::time::Instant::now());
+        }
+        return None;
+    };
+    let mut st = load();
+    st.games.entry(g.title.clone()).or_default().shared = Some(crate::addgame::tilde(&p));
+    let _ = save(&st);
+    Some(p)
+}
+
+/// Where RetroArch will keep the save of a Game Boy game in EmuDeck's or RetroDECK's
+/// folders, when it has none yet.
+fn retroarch_save_for(g: &Game) -> Option<PathBuf> {
+    if !matches!(g.system.as_str(), "gba" | "gb" | "gbc") {
+        return None;
+    }
+    let rom = g.archive.as_deref().map(expand).unwrap_or_else(|| expand(&g.path));
+    let name = format!("{}.srm", stems(g).first()?);
+    let anc: Vec<&std::path::Path> = rom.ancestors().collect();
+    // <root>/Emulation/roms/<console>/… → <root>/Emulation/saves/retroarch/saves
+    if let Some(i) = anc.iter().position(|a| a.file_name().is_some_and(|n| n == "roms") && a.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "Emulation")) {
+        let d = anc[i].parent()?.join("saves/retroarch/saves");
+        if d.is_dir() {
+            return Some(d.join(name));
+        }
+    }
+    // <root>/retrodeck/roms/<console>/… → <root>/retrodeck/saves/<console>
+    if let Some(i) = anc.iter().position(|a| a.file_name().is_some_and(|n| n == "roms") && a.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "retrodeck")) {
+        let console = anc.get(i.checked_sub(1)?)?.file_name()?;
+        let d = anc[i].parent()?.join("saves").join(console);
+        if d.parent().is_some_and(|p| p.is_dir()) {
+            return Some(d.join(name));
+        }
+    }
+    None
+}
+
+/// What happened when a shared save was brought in step.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Synced {
+    /// The other emulator's save was newer: Lantern's Main save is now a copy of it.
+    Pulled,
+    /// Lantern's was newer: the other emulator's save is now a copy of it.
+    Pushed,
+}
+
+/// Brings this game's Main save and the one another emulator keeps for it in step:
+/// the newer one wins, and the one it replaces is backed up first (the Bank's backups).
+pub fn sync_shared(g: &Game) -> Option<Synced> {
+    let theirs = shared_save(g)?;
+    sync_pair(&g.title, &sram_path(g, MAIN), &theirs)
+}
+
+/// `sync_shared` for every game.
+pub fn sync_all(lib: &crate::config::Library) -> usize {
+    lib.games.iter().filter(|g| supported(g)).filter(|g| sync_shared(g).is_some()).count()
+}
+
+fn modified_at(p: &std::path::Path) -> Option<std::time::SystemTime> {
+    let m = std::fs::metadata(p).ok()?;
+    (m.is_file() && m.len() > 0).then(|| m.modified().ok()).flatten()
+}
+
+fn set_modified(p: &std::path::Path, t: std::time::SystemTime) {
+    if let Ok(f) = std::fs::File::options().write(true).open(p) {
+        let _ = f.set_modified(t);
+    }
+}
+
+/// Makes `ours` and `theirs` the same file, newest wins. After a copy both have the
+/// same modified time, so an unchanged pair is skipped without reading either.
+pub fn sync_pair(title: &str, ours: &std::path::Path, theirs: &std::path::Path) -> Option<Synced> {
+    sync_files(ours, theirs, |p| crate::bank::backup(title, p).map(|_| ()))
+}
+
+fn sync_files(ours: &std::path::Path, theirs: &std::path::Path, backup: impl Fn(&std::path::Path) -> Result<(), String>) -> Option<Synced> {
+    // A save that's a link (EmuDeck links folders) is written where it really is.
+    let theirs = theirs.canonicalize().unwrap_or_else(|_| theirs.to_path_buf());
+    let (mo, mt) = (modified_at(ours), modified_at(&theirs));
+    let pull = match (mo, mt) {
+        (None, None) => return None,
+        (Some(a), Some(b)) if a == b => return None,
+        (None, Some(_)) => true,
+        (Some(_), None) => false,
+        (Some(a), Some(b)) => b > a,
+    };
+    if mo.is_some() && mt.is_some() && std::fs::read(ours).ok() == std::fs::read(&theirs).ok() {
+        set_modified(ours, mt?);
+        set_modified(&theirs, mt?);
+        return None;
+    }
+    let (from, to, when) = if pull { (theirs.as_path(), ours, mt?) } else { (ours, theirs.as_path(), mo?) };
+    let bytes = std::fs::read(from).ok()?;
+    // An empty file isn't a save: nothing to keep.
+    if modified_at(to).is_some() {
+        if let Err(e) = backup(to) {
+            eprintln!("lantern: not replacing {} (no backup: {e})", to.display());
+            return None;
+        }
+    }
+    if let Err(e) = write_atomic(to, &bytes) {
+        eprintln!("lantern: couldn't copy {} to {}: {e}", from.display(), to.display());
+        return None;
+    }
+    set_modified(to, when);
+    eprintln!("lantern: save {} → {}", from.display(), to.display());
+    Some(if pull { Synced::Pulled } else { Synced::Pushed })
 }
 
 /// "RetroArch", "DeSmuME"… for a save `external_save` found.
@@ -283,4 +452,94 @@ pub fn delete(g: &Game, p: &str) -> Result<(), String> {
         }
     }
     save(&s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("lantern-share-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn write_at(p: &std::path::Path, b: &[u8], t: SystemTime) {
+        std::fs::write(p, b).unwrap();
+        set_modified(p, t);
+    }
+
+    #[test]
+    fn newer_save_wins_and_the_other_is_backed_up() {
+        let d = dir("newer");
+        let (ours, theirs) = (d.join("ours.srm"), d.join("theirs.srm"));
+        let t0 = SystemTime::now() - Duration::from_secs(3600);
+        write_at(&ours, b"lantern", t0);
+        write_at(&theirs, b"retroarch", t0 + Duration::from_secs(60));
+        let backed = std::cell::RefCell::new(Vec::new());
+        let r = sync_files(&ours, &theirs, |p| {
+            backed.borrow_mut().push(std::fs::read(p).unwrap());
+            Ok(())
+        });
+        assert_eq!(r, Some(Synced::Pulled));
+        assert_eq!(std::fs::read(&ours).unwrap(), b"retroarch");
+        assert_eq!(backed.borrow().as_slice(), [b"lantern".to_vec()]);
+        // In step now: nothing more to do, and nothing read.
+        assert_eq!(sync_files(&ours, &theirs, |_| panic!("no backup expected")), None);
+        // Lantern saves again: it goes the other way.
+        write_at(&ours, b"lantern 2", t0 + Duration::from_secs(120));
+        assert_eq!(sync_files(&ours, &theirs, |_| Ok(())), Some(Synced::Pushed));
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"lantern 2");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_missing_or_empty_side_is_filled_without_backup() {
+        let d = dir("missing");
+        let (ours, theirs) = (d.join("ours.srm"), d.join("sub/theirs.srm"));
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        write_at(&ours, b"save", SystemTime::now());
+        assert_eq!(sync_files(&ours, &theirs, |_| panic!("nothing to back up")), Some(Synced::Pushed));
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"save");
+        std::fs::write(&ours, b"").unwrap();
+        // An empty file isn't a save: the other one is copied over it.
+        assert_eq!(sync_files(&ours, &theirs, |_| panic!("nothing to back up")), Some(Synced::Pulled));
+        assert_eq!(std::fs::read(&ours).unwrap(), b"save");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn same_bytes_only_line_up_the_times() {
+        let d = dir("same");
+        let (ours, theirs) = (d.join("a.srm"), d.join("b.srm"));
+        let t0 = SystemTime::now() - Duration::from_secs(600);
+        write_at(&ours, b"x", t0);
+        write_at(&theirs, b"x", t0 + Duration::from_secs(5));
+        assert_eq!(sync_files(&ours, &theirs, |_| panic!("no copy")), None);
+        assert_eq!(modified_at(&ours), modified_at(&theirs));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn retroarch_save_for_emudeck_and_retrodeck() {
+        let d = dir("ra");
+        std::fs::create_dir_all(d.join("Emulation/roms/gba")).unwrap();
+        std::fs::create_dir_all(d.join("Emulation/saves/retroarch/saves")).unwrap();
+        std::fs::create_dir_all(d.join("retrodeck/roms/gbc")).unwrap();
+        std::fs::create_dir_all(d.join("retrodeck/saves")).unwrap();
+        let g = |p: PathBuf, sys: &str, archive: Option<PathBuf>| Game { title: "T".into(), system: sys.into(), path: p.to_string_lossy().into_owned(), archive: archive.map(|a| a.to_string_lossy().into_owned()), ..Default::default() };
+        let emu = g(d.join("Emulation/roms/gba/Pokemon - Unbound.gba"), "gba", None);
+        assert_eq!(retroarch_save_for(&emu), Some(d.join("Emulation/saves/retroarch/saves/Pokemon - Unbound.srm")));
+        // A zipped game: RetroArch names the save after the zip.
+        let zipped = g(d.join("cache/Inner Name.gba"), "gba", Some(d.join("Emulation/roms/gba/Crystal Dust.zip")));
+        assert_eq!(retroarch_save_for(&zipped), Some(d.join("Emulation/saves/retroarch/saves/Crystal Dust.srm")));
+        let rd = g(d.join("retrodeck/roms/gbc/Crystal.gbc"), "gbc", None);
+        assert_eq!(retroarch_save_for(&rd), Some(d.join("retrodeck/saves/gbc/Crystal.srm")));
+        // DS games aren't given a new RetroArch save (EmuDeck plays them in melonDS).
+        let ds = g(d.join("Emulation/roms/nds/Platinum.nds"), "nds", None);
+        assert_eq!(retroarch_save_for(&ds), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

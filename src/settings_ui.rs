@@ -24,6 +24,8 @@ pub enum Act {
     Restart,
     /// Ask about moving an older install's files into ~/Games/Lantern.
     MoveFolder,
+    /// Open the explorer to pick a folder of games.
+    AddFolder,
 }
 
 pub struct SettingsView {
@@ -50,6 +52,8 @@ pub struct SettingsView {
     back_sel: Vec<usize>,
     /// The list's scroll, in rows.
     scroll: f32,
+    /// The Game folders page's folders and how many games each has, read when it opens.
+    folders: Vec<(crate::gamedirs::Folder, usize)>,
 }
 
 
@@ -62,6 +66,8 @@ enum Page {
     Cores,
     /// One core's options (the index into `core_list`).
     Core(usize),
+    /// Game folders: where the library's games come from (gamedirs.rs).
+    Folders,
 }
 
 /// The cores in library.toml: (systems' names, core file), one row per core file.
@@ -161,7 +167,27 @@ struct Item {
 
 impl SettingsView {
     pub fn new() -> Self {
-        SettingsView { sel: 0, typing: false, typed: String::new(), want_paste: false, key_for: Svc::SteamGridDb, toast: None, reload: false, drive: None, drive_link_only: false, popup: None, guide: None, page: Page::Main, back_sel: Vec::new(), scroll: 0.0 }
+        SettingsView { sel: 0, typing: false, typed: String::new(), want_paste: false, key_for: Svc::SteamGridDb, toast: None, reload: false, drive: None, drive_link_only: false, popup: None, guide: None, page: Page::Main, back_sel: Vec::new(), scroll: 0.0, folders: Vec::new() }
+    }
+
+    /// Settings opened on the Game folders page (back from adding one).
+    pub fn folders(lib: &Library) -> Self {
+        let mut v = SettingsView::new();
+        v.select_label("Game folders…", lib);
+        v.open_page(Page::Folders);
+        v.read_folders(lib);
+        v
+    }
+
+    fn read_folders(&mut self, lib: &Library) {
+        let memory = crate::gamedirs::Memory::load();
+        self.folders = crate::gamedirs::all(lib)
+            .into_iter()
+            .map(|f| {
+                let n = if f.path.is_dir() { crate::gamedirs::count(&f.path) } else { memory.get(&f.path).len() };
+                (f, n)
+            })
+            .collect();
     }
 
     fn items(&self, lib: &Library) -> Vec<Item> {
@@ -170,6 +196,7 @@ impl SettingsView {
             Page::Theme => self.theme_items(),
             Page::Cores => cores_items(lib),
             Page::Core(i) => core_items(i, lib),
+            Page::Folders => folder_items(&self.folders),
         }
     }
 
@@ -259,6 +286,16 @@ impl SettingsView {
                 label: "Import console files…".into(),
                 value: None,
                 desc: "3DS boot ROMs, DS / GBA BIOS, or a PokéSprite zip (its icons checked by SHA-256): pick a zip, 7z, rar, folder or file. Copied to System Files; replaced files kept as .old.".into(),
+            },
+            Item {
+                label: "Game folders…".into(),
+                value: None,
+                desc: "Where your games come from: Lantern's folder, EmuDeck's and RetroDECK's (found by themselves, SD card too), and any you add. Games stay where they are.".into(),
+            },
+            Item {
+                label: "Share saves with other emulators".into(),
+                value: Some(if s.share_saves { "On".into() } else { "Off".into() }),
+                desc: "On: a game's Main save is kept the same as RetroArch's (EmuDeck, RetroDECK, PokeDaisy) both ways; the newer one wins, the other is backed up first. Off: Lantern keeps its own.".into(),
             },
             Item {
                 label: "Lantern folder".into(),
@@ -365,6 +402,7 @@ impl SettingsView {
             ),
             "DS screens" => pick(vec!["Side by side".into(), "Stacked".into()], Some((lib.ds_screens == "stacked") as usize)),
             "Route guide panel" => pick(vec!["Shown".into(), "Hidden".into()], Some((!s.route_hud) as usize)),
+            "Share saves with other emulators" => pick(vec!["On".into(), "Off".into()], Some((!s.share_saves) as usize)),
             "Save backups kept" => pick(BACKUPS.iter().map(|n| n.to_string()).collect(), BACKUPS.iter().position(|n| *n == s.backups_kept).or(Some(1))),
             "SteamGridDB key" | "TheGamesDB key" => pick(vec!["Paste key from clipboard".into(), "Type the key".into(), "Remove key".into()], Some(0)),
             "Discord status" => pick(crate::discord::LEVELS.iter().map(|l| l.1.to_string()).collect(), crate::discord::LEVELS.iter().position(|l| l.0 == s.discord_presence).or(Some(0))),
@@ -428,6 +466,15 @@ impl SettingsView {
             "Motion" => s.fx_motion = MOTIONS[at(3)].0.into(),
             "Fast-forward speed" => s.ff_speed = FF_SPEEDS[at(FF_SPEEDS.len())],
             "Route guide panel" => s.route_hud = k == 0,
+            "Share saves with other emulators" => {
+                s.share_saves = k == 0;
+                settings::save(&s);
+                if s.share_saves {
+                    let n = crate::profiles::sync_all(lib);
+                    self.toast = Some(if n == 0 { "Saves are shared from now on".into() } else { format!("Saves shared; {n} brought up to date (older ones backed up)") });
+                }
+                return;
+            }
             "Discord status" => s.discord_presence = crate::discord::LEVELS[at(crate::discord::LEVELS.len())].0.into(),
             "Google Drive saves" => {
                 let linked = crate::gdrive::linked().is_some();
@@ -665,6 +712,21 @@ impl SettingsView {
                 return Act::None;
             }
             Page::Core(_) if label.as_deref() != Some("Back") => return Act::None,
+            Page::Folders if label.as_deref() == Some("Add a folder…") => return Act::AddFolder,
+            Page::Folders if label.as_deref() != Some("Back") => {
+                if let Some((f, _)) = self.folders.get(self.sel) {
+                    crate::gamedirs::toggle(f);
+                    self.reload = true;
+                    self.toast = Some(match (f.source, f.hidden) {
+                        (crate::gamedirs::Source::Added, _) => "Folder removed (its files are untouched)".into(),
+                        (_, true) => "Its games are back in the library".into(),
+                        (_, false) => "Its games are hidden (nothing deleted)".into(),
+                    });
+                    self.read_folders(lib);
+                    self.sel = self.sel.min(self.folders.len());
+                }
+                return Act::None;
+            }
             _ => {}
         }
         match label.as_deref() {
@@ -674,6 +736,11 @@ impl SettingsView {
             }
             Some("Emulator cores…") => {
                 self.open_page(Page::Cores);
+                Act::None
+            }
+            Some("Game folders…") => {
+                self.open_page(Page::Folders);
+                self.read_folders(lib);
                 Act::None
             }
             Some("Back") if self.page != Page::Main => {
@@ -727,6 +794,7 @@ impl SettingsView {
             (Some(_), ..) => "Guide".to_string(),
             (_, Page::Theme, _) => "Theme".into(),
             (_, Page::Cores, _) => "Emulator cores".into(),
+            (_, Page::Folders, _) => "Game folders".into(),
             (_, Page::Core(_), Some((sys, p))) => format!("{} · {sys}", core_name(p)),
             _ => "Lantern".into(),
         };
@@ -740,6 +808,7 @@ impl SettingsView {
             Page::Theme => "Pick a preset, or mix your own: every part changes on its own. The preview shows it as you go.",
             Page::Cores => "The core each system runs on, set in library.toml. Pick one for its options.",
             Page::Core(_) => "Saved to library.toml [core_options]; each takes effect from the next game you start.",
+            Page::Folders => "Where the library's games come from. Games stay where they are; nothing here deletes a file.",
             Page::Main => "Everything here works offline.",
         };
         gfx.text(sub, 20.0, false, m, 140.0, with_alpha(WHITE, 160), Align::Left);
@@ -861,6 +930,33 @@ fn cores_items(lib: &Library) -> Vec<Item> {
     v
 }
 
+/// The Game folders page: a row per folder, then Add.
+fn folder_items(folders: &[(crate::gamedirs::Folder, usize)]) -> Vec<Item> {
+    let mut v: Vec<Item> = folders
+        .iter()
+        .map(|(f, n)| {
+            let (there, n) = (f.path.is_dir(), *n);
+            let games = if n == 1 { "1 game".to_string() } else { format!("{n} games") };
+            let what = if f.hidden {
+                "Hidden: its games aren't in the library. A shows them again.".to_string()
+            } else if f.source == crate::gamedirs::Source::Added {
+                "A removes it from Lantern (the folder and its files stay).".to_string()
+            } else {
+                "A hides its games (nothing is deleted).".to_string()
+            };
+            let state = if !there { " SD card or drive not in; its games stay listed." } else { "" };
+            Item {
+                label: format!("{}   ·   {}{}", crate::addgame::tilde(&f.path), f.source.label(), if f.hidden { " · hidden" } else { "" }).into(),
+                value: None,
+                desc: format!("{games}.{state} {what}").into(),
+            }
+        })
+        .collect();
+    v.push(Item { label: "Add a folder…".into(), value: None, desc: "Pick a folder of games anywhere (another drive, a ROM collection). Lantern looks a few folders down and unpacks zipped games into its cache.".into() });
+    v.push(Item { label: "Back".into(), value: None, desc: "Back to Settings.".into() });
+    v
+}
+
 /// One core's page: a dropdown per option it offers.
 fn core_items(c: usize, lib: &Library) -> Vec<Item> {
     let Some((_, path)) = core_list(lib).get(c).cloned() else { return vec![Item { label: "Back".into(), value: None, desc: "".into() }] };
@@ -958,6 +1054,8 @@ fn update_label() -> &'static str {
 const GUIDE: &[(&str, &str)] = &[
     ("Getting started", ""),
     ("", "{X} or [N] Add Game: a ROM, fan game folder or zip. Lantern sets it up and keeps it in ~/Games/Lantern."),
+    ("", "Settings → Game folders…: EmuDeck's and RetroDECK's ROM folders (SD card too) are found by themselves; add any other folder there. Games stay where they are."),
+    ("", "Saves are shared with RetroArch both ways (Settings → Share saves with other emulators): newest wins, the other is backed up."),
     ("", "BIOS / firmware from your own consoles: Settings → Import console files…. 3DS games must be decrypted dumps (.3ds / .cci / .cxi)."),
     ("Library", ""),
     ("", "{A} or [Enter] game menu: Play, saves, route guide, gifts, artwork."),

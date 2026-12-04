@@ -130,9 +130,13 @@ Last updated: 2026-12-04
 | Feature | Status | Notes |
 |---|---|---|
 | Automatic setup on Add Game or drop-in | ✅ | Recognises the game and reports what's ready. 3DS .cia packages are refused: decrypted dumps only |
-| First launch writes library.toml | ✅ | Finds cores (RetroArch Flatpak / native / Steam, system) and ROM folders (incl. EmuDeck's) |
+| First launch writes library.toml | ✅ | Finds cores (RetroArch Flatpak / native / Steam, system) and Lantern's ROM folders |
+| Game folders (Settings → Game folders) | 🟡 | EmuDeck / RetroDECK folders found every start (home or SD card), folders added by hand, hide / remove; searched 3 levels down, skips media folders. Unit-tested (walk, memory); not yet run on the Deck |
+| Zipped games in game folders | 🟡 | A zip / 7z with one game is unpacked once into the data folder's `unpacked/`, again when the archive changes. Not yet run on the Deck |
+| SD card games while the card is out | 🟡 | Remembered in `found-games.toml`; library says "SD card not inserted", starting one says to put it in. Unit-tested; not yet run on the Deck |
 | Empty library screen | ✅ | How to add games, a clickable Add Game button, hints (Add Game, Saves, Quit). Screenshotted on a fresh install; N opens Add Game |
-| Continues saves from RetroArch, EmuDeck, DeSmuME, mGBA | ✅ | Copied; originals only read |
+| Shares saves with RetroArch (EmuDeck, RetroDECK, PokeDaisy) both ways | 🟡 | Main save ↔ RetroArch `.srm` / `.sav` by ROM or zip name; newest wins, the other backed up; at start, on every save, Bank scans, Drive sync. Unit-tested (sync, paths); not yet run on the Deck |
+| Continues saves from DeSmuME, mGBA (sharing off: RetroArch too) | ✅ | Copied; originals only read |
 | `lantern --setup`, `--doctor`; startup warning when a game can't start | ✅ | |
 | Shelves (official / hacks / fan games) | ✅ | |
 | Game menu: Play · Save ▸ · Misc. ▸ · Manage ▸ | ✅ | Misc.: Event gifts, Cute Charm, Bank, Route guide, Controls. Manage: Find artwork, Show file, Rename…, Remove… |

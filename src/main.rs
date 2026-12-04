@@ -42,6 +42,7 @@ mod settings;
 mod settings_ui;
 mod skin;
 mod firstrun;
+mod gamedirs;
 mod gdrive;
 mod lanternfolder;
 mod sysfiles;
@@ -480,6 +481,9 @@ struct Session {
     sram_last: Vec<u8>,
     /// Where the save came from, when it was brought over from another emulator.
     pub imported_from: Option<&'static str>,
+    /// The save another emulator keeps for this game (title, file), kept the same as
+    /// the Main save while playing it (profiles::sync_pair).
+    shared: Option<(String, PathBuf)>,
     sram_check: Instant,
     state_path: PathBuf,
     started: Instant,
@@ -544,6 +548,9 @@ impl Session {
             return Err(format!("{} core not installed yet", system_label(&game.system)));
         }
         let rom = expand(&game.path);
+        if gamedirs::offline(&rom) {
+            return Err(format!("{} is on an SD card or drive that isn't in: put it in and try again", game.title));
+        }
         if !rom.exists() {
             return Err(format!("Game file missing: {}", rom.display()));
         }
@@ -567,6 +574,14 @@ impl Session {
         let nuz_key = sram_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let mut sram_last = Vec::new();
         let mut imported_from = None;
+        // The Main save is shared with another emulator: start from whichever is newer.
+        let shared = (profile == profiles::MAIN).then(|| profiles::shared_save(game)).flatten();
+        if let Some(theirs) = &shared {
+            let had = sram_path.exists();
+            if profiles::sync_pair(&game.title, &sram_path, theirs) == Some(profiles::Synced::Pulled) && !had {
+                imported_from = Some(profiles::external_source(theirs));
+            }
+        }
         if let Some(sram) = core.sram() {
             // No Lantern save yet: bring over the newest save another emulator left for
             // the same ROM (RetroArch, DeSmuME, mGBA…). It's only read; Lantern keeps
@@ -649,6 +664,7 @@ impl Session {
             presence_game: game.title.clone(),
             presence_started: discord::now_unix(),
             nuz_key,
+            shared: shared.map(|p| (game.title.clone(), p)),
             nuz_view: None,
             hud: settings::get().route_hud,
             browse: None,
@@ -676,6 +692,9 @@ impl Session {
                 let data = sram.to_vec();
                 if config::write_atomic(&path, &data).is_ok() {
                     self.sram_last = data;
+                    if let Some((title, theirs)) = &self.shared {
+                        profiles::sync_pair(title, &path, theirs);
+                    }
                 }
             }
         }
@@ -2581,6 +2600,7 @@ impl App {
             Some(s) => format!("{s}  ·  {info}"),
             None => info,
         };
+        let info = if gamedirs::offline(&expand(&g.path)) { format!("SD card not inserted  ·  {info}") } else { info };
         gfx.text(&info, 24.0, false, MARGIN + bw + 60.0 + slide, bottom + 2.0, rgba(255, 255, 255, (ta as f32 * 0.8) as u8), Align::Left);
         let g = self.lib.games[self.sel].clone();
         if profiles::supported(&g) {
@@ -3487,6 +3507,10 @@ fn run() -> Result<(), String> {
             println!("{}\n   {}", g.title, auto::describe(g).join("\n   "));
             if profiles::supported(g) {
                 let own = profiles::sram_path(g, profiles::MAIN);
+                if let Some(p) = profiles::shared_save(g) {
+                    println!("   ✓ Save: shared with {} ({})", profiles::external_source(&p), p.display());
+                    continue;
+                }
                 match profiles::external_save(g) {
                     _ if own.exists() => println!("   ✓ Save: Lantern's own ({})", own.display()),
                     Some(p) => println!("   ✓ Save: continues from {} ({}) on first launch", profiles::external_source(&p), p.display()),
@@ -3621,6 +3645,10 @@ fn run() -> Result<(), String> {
     // Library files outside ~/Games/Lantern (Downloads, other programs' folders) are kept
     // in ~/Games/Lantern so nothing is lost when those are cleared.
     crate::bank::tidy_backups();
+    let pulled = profiles::sync_all(&app.lib);
+    if pulled > 0 {
+        eprintln!("lantern: {pulled} shared save{} brought in step", if pulled == 1 { "" } else { "s" });
+    }
     let kept = firstrun::adopt(&app.lib);
     if !kept.is_empty() {
         if let Ok(l) = Library::load() {
@@ -4449,6 +4477,7 @@ fn run() -> Result<(), String> {
                         settings_ui::Act::Close => next = Some(Mode::Library),
                         settings_ui::Act::Controls => next = Some(Mode::Controls(Box::new(controls_ui::ControlsView::new(app.lib.clone(), None)))),
                         settings_ui::Act::Import => next = Some(Mode::Add(Box::new(add_ui::AddView::import_system_files(app.lib.clone())))),
+                        settings_ui::Act::AddFolder => next = Some(Mode::Add(Box::new(add_ui::AddView::pick_game_folder(app.lib.clone())))),
                         settings_ui::Act::MoveFolder => {
                             app.folder_ask = true;
                             next = Some(Mode::Library);
@@ -4531,7 +4560,9 @@ fn run() -> Result<(), String> {
                         if let Some(t) = v.toast.take() {
                             app.toast(t);
                         }
-                        next = Some(if v.from_settings {
+                        next = Some(if v.to_folders {
+                            Mode::Settings(Box::new(settings_ui::SettingsView::folders(&app.lib)))
+                        } else if v.from_settings {
                             let mut sv = settings_ui::SettingsView::new();
                             sv.select_label("Import console files…", &app.lib);
                             Mode::Settings(Box::new(sv))
