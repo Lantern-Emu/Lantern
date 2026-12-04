@@ -75,6 +75,8 @@ jobs:
 
       - name: Fetch the emulator cores Lantern ships with
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           case "${{ runner.os }}" in
             Linux) p=linux/x86_64 ;;

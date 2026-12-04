@@ -11,6 +11,8 @@ import io
 import json
 import os
 import sys
+import time
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -27,8 +29,20 @@ UA = {"User-Agent": "Lantern-release-build (open-source emulator front end)"}
 
 
 def get(url):
-    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r:
-        return r.read()
+    headers = dict(UA)
+    # GitHub's API allows few anonymous calls per shared CI address; use the workflow's
+    # token when there is one.
+    token = os.environ.get("GITHUB_TOKEN")
+    if token and url.startswith("https://api.github.com/"):
+        headers["Authorization"] = f"Bearer {token}"
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code not in (403, 429, 500, 502, 503) or attempt == 3:
+                raise
+            time.sleep(15 * (attempt + 1))
 
 
 def main():
