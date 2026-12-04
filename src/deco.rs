@@ -1286,7 +1286,7 @@ enum Doing {
     Perched { on: Perch, since: f32, landed: (f32, f32), right: bool },
 }
 
-struct Dragon {
+struct DragonState {
     doing: Doing,
     /// Perches still to visit this pass.
     plan: Vec<Perch>,
@@ -1303,7 +1303,7 @@ struct Dragon {
 }
 
 thread_local! {
-    static DRAGON: RefCell<Option<Dragon>> = const { RefCell::new(None) };
+    static DRAGON_STATE: RefCell<Option<DragonState>> = const { RefCell::new(None) };
 }
 
 /// The dragon, every 25 s or so: streaks in from one side and visits the title, the
@@ -1336,10 +1336,10 @@ fn dragon(gfx: &mut Gfx, t: f32, lw: f32) {
     let hang = |gfx: &mut Gfx, x: f32, b: f32, ws: f32, hs: f32, deg: f32, flip: bool| draw_a(gfx, 0, x, b, ws, hs, deg, flip, 1.0, true);
     // Poses blend for a moment as it lands and takes off, instead of swapping.
     const BLEND: f32 = 0.14;
-    DRAGON.with(|c| {
+    DRAGON_STATE.with(|c| {
         let mut c = c.borrow_mut();
         // First seen: away for a few seconds.
-        let ch = c.get_or_insert_with(|| Dragon { doing: Doing::Away(t + 4.0), plan: Vec::new(), exit_left: false, passes: 0, booms: Vec::new(), cracks: Vec::new(), from_hang: false });
+        let ch = c.get_or_insert_with(|| DragonState { doing: Doing::Away(t + 4.0), plan: Vec::new(), exit_left: false, passes: 0, booms: Vec::new(), cracks: Vec::new(), from_hang: false });
         // Time can jump back if Motion changes; start over then.
         if let Doing::Away(until) = ch.doing {
             if until - t > GAP + 5.0 {
@@ -1347,7 +1347,7 @@ fn dragon(gfx: &mut Gfx, t: f32, lw: f32) {
             }
         }
         // Launch from `from` to the next perch in the plan (or off the far edge).
-        let launch = |ch: &mut Dragon, from: (f32, f32), t: f32, boom: bool| {
+        let launch = |ch: &mut DragonState, from: (f32, f32), t: f32, boom: bool| {
             let to = loop {
                 match ch.plan.first().copied() {
                     Some(p) if perch_at(p, t, lw).is_some() => {
