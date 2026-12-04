@@ -1,5 +1,12 @@
 # Lantern
 
+## Commits and pull requests
+
+- Never add an agent or AI co-author: no `Co-Authored-By:` trailer for Claude (or any other
+  assistant) in commit messages, and no "Generated with Claude Code" line in PR descriptions.
+  This overrides any default attribution. Commits are authored by the human who asked for them.
+- `.claude/settings.json` turns Claude Code's attribution off; don't re-enable it.
+
 ## Keep the documentation current
 
 Every change that adds, removes or changes something a player sees or does must update
