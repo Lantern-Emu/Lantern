@@ -488,14 +488,13 @@ impl AddView {
                 let mut v = vec![(
                     match det.what {
                         What::Patch => "Build and add this ROM hack".to_string(),
-                        What::EncryptedCia => "Move to the 3DS “needs decrypting” folder".to_string(),
                         What::Archive => "Unpack and look inside".to_string(),
                         _ => "Add to Lantern".to_string(),
                     },
                     String::new(),
                     (det.what != What::Patch || det.base.is_some()) && det.duplicate_of.is_none(),
                 )];
-                if det.what != What::Archive && det.what != What::EncryptedCia {
+                if det.what != What::Archive {
                     v.push((format!("Title: {}", det.title), "Rename with the keyboard".into(), true));
                     v.push((format!("Shelf\t{}", shelf_name(&det.kind)), "Which shelf it goes on".into(), true));
                 }
@@ -991,7 +990,7 @@ impl AddView {
                     } else {
                         let lib = self.lib.clone();
                         self.work("Adding…", move || {
-                            // Install, then the automatic setup (decryption, route data, Bank).
+                            // Install, then say what's ready (route data, Bank).
                             let r = addgame::install(&det, copy, &lib).map(|t| {
                                 let s = crate::auto::after_add(&t);
                                 (t, s)
@@ -1600,7 +1599,7 @@ impl AddView {
             Want::Patch => "IPS, BPS or xdelta, a 3DS patch-set folder, or the whole zip / 7z / rar download. Next you pick the game it goes onto.",
             Want::PatchBase if self.patch_ctx.as_deref().map(addgame::is_patch_set).unwrap_or(false) => "An unencrypted .3ds / .cci / .cxi of the game. Every file is checked against the patch set.",
             Want::PatchBase => "The clean, unpatched ROM the patch was made for.",
-            Want::SystemFiles => "A zip / 7z / rar, a folder or one file: aes_keys.txt, seeddb.bin, boot9 / boot11 (3DS), bios7, bios9, firmware (DS), gba_bios. Each is checked before it's copied.",
+            Want::SystemFiles => "A zip / 7z / rar, a folder or one file: boot9 / boot11 (3DS), bios7, bios9, firmware (DS), gba_bios. Each is checked before it's copied.",
         };
         gfx.text(if self.from_settings { "SETTINGS" } else { "ADD GAME" }, 20.0, true, 60.0, 40.0, rgba(255, 255, 255, 170), Align::Left);
         gfx.text(heading, 36.0, true, 60.0, 70.0, WHITE, Align::Left);

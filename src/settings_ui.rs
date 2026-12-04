@@ -207,7 +207,7 @@ impl SettingsView {
                 desc: "The panel beside the game: your place, party and its wild Pokémon. H or R3 toggles it while playing.".into(),
             },
             Item {
-                label: "Poké Bank pictures".into(),
+                label: "Bank pictures".into(),
                 value: Some(crate::spritefetch::status_line()),
                 desc: "A downloads PokéSprite's and PKHeX's box icons (about 3 MB, every Pokémon to #1025, forms, shiny, female, items), each checked by SHA-256. Without them, sprites come from your games.".into(),
             },
@@ -258,7 +258,7 @@ impl SettingsView {
             Item {
                 label: "Import console files…".into(),
                 value: None,
-                desc: "3DS keys, seeddb, DS / GBA BIOS, or a PokéSprite zip (its icons checked by SHA-256): pick a zip, 7z, rar, folder or file. Copied to System Files; replaced files kept as .old.".into(),
+                desc: "3DS boot ROMs, DS / GBA BIOS, or a PokéSprite zip (its icons checked by SHA-256): pick a zip, 7z, rar, folder or file. Copied to System Files; replaced files kept as .old.".into(),
             },
             Item {
                 label: "Lantern folder".into(),
@@ -306,7 +306,7 @@ impl SettingsView {
             Item {
                 label: "Menu buttons".into(),
                 value: Some(if s.menu_pictures { "Pictures".into() } else { "Words".into() }),
-                desc: "Pictures: a themed box and Pokédex in place of the words Poké Bank and Pokédex. Words: the names.".into(),
+                desc: "Pictures: a themed box and Dex in place of the words Bank and Dex. Words: the names.".into(),
             },
             Item { label: "Background".into(), value: Some(name(&b, &back)), desc: "What drifts across the background.".into() },
             Item { label: "Amount".into(), value: Some(name(&AMOUNTS, if s.fx_amount.is_empty() { "normal" } else { &s.fx_amount })), desc: "How much decoration there is.".into() },
@@ -684,7 +684,7 @@ impl SettingsView {
             Some("Import console files…") => Act::Import,
             Some("Lantern folder") if crate::lanternfolder::can_move() => Act::MoveFolder,
             Some("Lantern folder") => Act::None,
-            Some("Poké Bank pictures") => {
+            Some("Bank pictures") => {
                 if crate::spritefetch::progress().is_none() {
                     crate::spritefetch::start();
                     self.toast = Some("Downloading Pokémon icons…".into());
@@ -958,10 +958,10 @@ fn update_label() -> &'static str {
 const GUIDE: &[(&str, &str)] = &[
     ("Getting started", ""),
     ("", "{X} or [N] Add Game: a ROM, fan game folder or zip. Lantern sets it up and keeps it in ~/Games/Lantern."),
-    ("", "3DS keys and DS bios7.bin: Settings → Import console files…"),
+    ("", "BIOS / firmware from your own consoles: Settings → Import console files…. 3DS games must be decrypted dumps (.3ds / .cci / .cxi)."),
     ("Library", ""),
     ("", "{A} or [Enter] game menu: Play, saves, route guide, gifts, artwork."),
-    ("", "{Y} or [P] Poké Bank · {View} or [V] Saves · {Start} or [S] Settings · {LB} {RB} or [[] []] switch save."),
+    ("", "{Y} or [P] Bank · {View} or [V] Saves · {Start} or [S] Settings · {LB} {RB} or [[] []] switch save."),
     ("", "Game menu → Save → Start a new save… · Saves → Nickname… names a save."),
     ("", "Game menu → Misc. → Sync saves (Google Drive), or Settings → Google Drive saves: link a Drive account (a new one just for Lantern is best) with a code, then sync saves between devices."),
     ("", "Saves → Import saves…: zip / 7z / rar, folder or .sav .srm .dsv .dsz .sa1 .rxdata file."),
@@ -980,16 +980,16 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "Pause → Nuzlocke: tracks first encounters, catches, deaths and wipes in the side panel. Show the run lists team, graveyard and places."),
     ("", "In battle the panel shows the foe's types, weaknesses and how moves land both ways (Gen 3 FRLGE, Platinum, HGSS)."),
     ("", "Settings → Discord status puts your game on your profile (needs an app ID: docs/DISCORD.md)."),
-    ("Poké Bank", ""),
+    ("Bank", ""),
     ("", "{A} a Pokémon: copy, move or rename. {Start} or [S] filter · {View} or [V] list / tiles · {LB} or [F] search · {X} or [N] rescan · {Y} or [P] full rescan."),
     ("", "→ on a Pokémon: its moves; {A} or a click shows a move's info (▲ ▼ other moves, {B} closes)."),
     ("", "Saves are backed up before every read and write."),
-    ("Pokédex", ""),
+    ("Dex", ""),
     ("", "{RB} or [D] in the Bank. {View} or [V] filters · {LT} {RT} or [PageUp] [PageDown] pages · {X} details · {Y} shiny · {LB} {RB} game tabs."),
     ("", "Opened-out details stay open until {X} (Less) or {B}; the wheel or ▲ ▼ scrolls the page."),
     ("", "In details, Down to Found In: ◀ ▶ picks a game (sister games share a tab)."),
     ("", "Move list: {A} or a click shows a move's info: type, power, accuracy, PP, effect, the game's text."),
-    ("", "Main Pokédex: official facts; Games ticks what counts. A hack that changes species, types or stats (✕) has only its own Pokédex."),
+    ("", "Main Dex: official facts; Games ticks what counts. A hack that changes species, types or stats (✕) has only its own Dex."),
     ("Where things live", ""),
     ("", "~/Games/Lantern: games, patches, gifts, art, console files, imports."),
     ("", "~/.config/lantern: library, settings, controls, keys."),

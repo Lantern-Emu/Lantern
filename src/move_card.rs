@@ -1,5 +1,5 @@
 //! The move info card: a move's type, category, power, accuracy, PP, priority, what it
-//! does and the game's own description. Opened from the Pokédex's move list and the
+//! does and the game's own description. Opened from the Dex's move list and the
 //! Bank's Pokémon (A or a click on a move); B, A or a click outside closes it.
 //!
 //! Data: data/move_details.tsv (tools/gen_moves.py: PokeAPI's data, ripped from the

@@ -155,7 +155,7 @@ pub const PRESETS: [Preset; 12] = [
     pre("", "Classic", "", "none", "none", "pill", "none"),
 ];
 
-/// The type a theme looks most like (the Bank and Pokédex pictures follow it).
+/// The type a theme looks most like (the Bank and Dex pictures follow it).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Kind {
     Classic,
@@ -881,7 +881,7 @@ fn pixel(s: Shape, x: f32, y: f32, aa: f32, asp: f32) -> [f32; 4] {
     }
 }
 
-/// For the Bank and Pokédex pictures: a shape's (shade, coverage) at u, v in 0..1 of
+/// For the Bank and Dex pictures: a shape's (shade, coverage) at u, v in 0..1 of
 /// a w×h sprite.
 pub(crate) fn shade(s: Shape, u: f32, v: f32, w: f32, h: f32) -> (f32, f32) {
     let p = pixel(s, u * 2.0 - 1.0, v * 2.0 - 1.0, 2.0 / w.min(h).max(1.0), w / h.max(1.0));

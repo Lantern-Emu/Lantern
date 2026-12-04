@@ -22,12 +22,10 @@ mod osk;
 mod dexdata;
 mod dex_ui;
 mod move_card;
-mod ctr3ds;
 mod gfx;
 mod cutecharm;
 mod gifts;
 mod hunt;
-mod ndscrypt;
 mod nuzlocke;
 mod official;
 mod patch;
@@ -139,7 +137,7 @@ enum Nav {
     Accept,
     Back,
     Menu,
-    /// North face button (Y on Xbox pads) / P: opens the Poké Bank.
+    /// North face button (Y on Xbox pads) / P: opens the Bank.
     Alt,
     /// West face button (X on Xbox pads) / N: Add Game.
     Add,
@@ -548,11 +546,6 @@ impl Session {
         let rom = expand(&game.path);
         if !rom.exists() {
             return Err(format!("Game file missing: {}", rom.display()));
-        }
-        // Raw DS dumps with a still-encrypted secure area boot to a white screen:
-        // unscramble them (with the user's own BIOS) or say what's needed.
-        if game.system == "nds" && ndscrypt::fix_rom(&rom)? {
-            eprintln!("lantern: decrypted the secure area of {}", rom.display());
         }
         let data = config::data_dir();
         let (sys_dir, save_dir, state_dir) = (data.join("system"), data.join("saves"), data.join("states"));
@@ -2234,9 +2227,6 @@ struct App {
     quit_confirm: bool,
     /// Artwork changed while playing; reload when back in the library.
     art_dirty: bool,
-    /// Automatic setup running in the background (decrypting new games…).
-    auto_rx: Option<std::sync::mpsc::Receiver<auto::Msg>>,
-    auto_checked: Instant,
     /// Google Drive save sync running in the background.
     drive_rx: Option<std::sync::mpsc::Receiver<gdrive::Msg>>,
     /// The pop-up on the selected game (A / click): Play, Save, Misc, Manage.
@@ -2522,13 +2512,13 @@ impl App {
             gfx.pill(x, 52.0, bw + 36.0, 34.0, settings::with_alpha(settings::theme().accent, 230));
             gfx.text(&badge, 17.0, true, x + 18.0, 57.0, WHITE, Align::Left);
         }
-        // Beside the clock: the Poké Bank and Settings.
+        // Beside the clock: the Bank and Settings.
         {
             let (cw, _) = gfx.measure(&clock, 24.0, true);
             let badge_w = update::badge().map(|b| gfx.measure(&b, 17.0, true).0 + 64.0).unwrap_or(0.0);
             let xb = controls::by_letter(&self.lib.button_layout, controls::pad_family());
             let right = lw - MARGIN - cw - 44.0 - badge_w;
-            let items = [("Y", "Poké Bank", None), ("Start", "Settings", None)];
+            let items = [("Y", "Bank", None), ("Start", "Settings", None)];
             let w: f32 = items.iter().map(|(b, l, _)| button_chip_width(gfx, b, l, 20.0, xb)).sum::<f32>() + 28.0 * (items.len() - 1) as f32;
             gfx.pill(right - w - 18.0, 42.0, w + 36.0, 46.0, rgba(0, 0, 0, 130));
             button_row_right(gfx, &items, right, 50.0, 20.0, xb);
@@ -3102,88 +3092,6 @@ fn main() {
     }
 }
 
-fn encrypted_dir() -> PathBuf {
-    config::games_dir().join("ROMs/3DS/encrypted (needs decrypting)")
-}
-
-/// "0004000000055D00 Pokemon X (CTR-P-EKJA) (v0.2.0) (W).legit" -> "Pokémon X"
-fn title_from_cia_name(stem: &str) -> String {
-    let s = stem.trim();
-    let s = match s.split_once(' ') {
-        Some((tid, rest)) if tid.len() == 16 && tid.chars().all(|c| c.is_ascii_hexdigit()) => rest,
-        _ => s,
-    };
-    let s = s.split(" (").next().unwrap_or(s).trim();
-    s.replacen("Pokemon", "Pokémon", 1)
-}
-
-/// `lantern --decrypt [FILES]` / `--decrypt-inspect [FILES]`.
-fn decrypt_cmd(files: &[String], inspect_only: bool) -> Result<(), String> {
-    let mut list: Vec<PathBuf> = files.iter().filter(|a| !a.starts_with("--")).map(PathBuf::from).collect();
-    if list.is_empty() {
-        let dir = encrypted_dir();
-        list = std::fs::read_dir(&dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().map(|x| x.eq_ignore_ascii_case("cia")).unwrap_or(false))
-            .collect();
-        list.sort();
-    }
-    if inspect_only {
-        for p in &list {
-            let name = p.file_name().unwrap_or_default().to_string_lossy();
-            match ctr3ds::Cia::open(p) {
-                Ok(c) => println!("{name}\n    {}", ctr3ds::describe(&c)),
-                Err(e) => println!("{name}\n    can't read: {e}"),
-            }
-        }
-        return Ok(());
-    }
-    let keys = ctr3ds::Keys::load()?;
-    let out_dir = config::games_dir().join("ROMs/3DS");
-    let (mut ok, mut failed) = (0, 0);
-    // Games before their updates, so updates land after the base title exists.
-    list.sort_by_key(|p| ctr3ds::Cia::open(p).map(|c| c.kind() != "game").unwrap_or(true));
-    for p in &list {
-        println!("{}", p.file_name().unwrap_or_default().to_string_lossy());
-        match ctr3ds::process(p, &out_dir, &keys) {
-            Ok((msg, game)) => {
-                ok += 1;
-                println!("  ✓ {msg}");
-                if let Some(cxi) = game {
-                    let stem = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-                    let title = title_from_cia_name(&stem);
-                    if title.contains("Bank") {
-                        println!("  (not added to the library: Pokémon Bank only works online with Nintendo's servers)");
-                    } else {
-                        add_to_library(&title, "3ds", &cxi)?;
-                        println!("  added “{title}” to the library");
-                    }
-                }
-            }
-            Err(e) => {
-                failed += 1;
-                println!("  ✗ {e}");
-            }
-        }
-    }
-    println!("\n{ok} done, {failed} failed. Encrypted originals were left untouched.");
-    Ok(())
-}
-
-/// Appends a game to library.toml unless an entry already points at that file.
-fn add_to_library(title: &str, system: &str, path: &Path) -> Result<(), String> {
-    let p = Library::path();
-    let text = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
-    let shown = path.to_string_lossy().replacen(&config::home().to_string_lossy().into_owned(), "~", 1);
-    if text.contains(&format!("path = {shown:?}")) || text.contains(&format!("path = {:?}", path.to_string_lossy())) {
-        return Ok(());
-    }
-    let entry = format!("\n[[game]]\ntitle = {title:?}\nkind = \"official\"\nsystem = {system:?}\npath = {shown:?}\n");
-    config::write_atomic(&p, (text + &entry).as_bytes()).map_err(|e| e.to_string())
-}
-
 /// `lantern --doctor`: checks every game, core, patch and save, and says what's wrong.
 fn doctor(lib: &Library) -> Result<(), String> {
     let mut problems = 0;
@@ -3450,28 +3358,22 @@ fn run() -> Result<(), String> {
     }
     let mut lib = Library::load()?;
     let args: Vec<String> = std::env::args().collect();
-    const FLAGS: [&str; 32] = [
+    const FLAGS: [&str; 28] = [
         "--detect", "--scan-art",
         "--windowed", "--fetch-art", "--bank", "--bank-sprites", "--tidy", "--import-pokesprite", "--get-sprites", "--bank-dump", "--analyze-save", "--import", "--rom", "--bank-selftest", "--bank-crosstest", "--pc-unhook", "--setup", "--gifts", "--send-gift", "--patch", "--build", "--doctor",
-        "--decrypt", "--decrypt-inspect", "--decrypt-help", "--decrypt-selftest", "--import-console-files", "--help", "-h", "--version",
+        "--import-console-files", "--help", "-h", "--version",
         "--move-to-lantern-folder", "--keep-folders",
     ];
     if let Some(bad) = args.iter().skip(1).find(|a| a.starts_with('-') && !FLAGS.contains(&a.as_str())) {
         return Err(format!("unknown option {bad}. Options: {}", FLAGS.join(" ")));
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("lantern [--windowed]\n\nTools:\n  --doctor            check games, patches, cores, saves\n  --build             build ROM hacks from clean ROM + patch\n  --fetch-art         fill in missing artwork\n  --bank              list every Pokémon in every save\n  --analyze-save FILE work out any Pokémon save on its own (add --import to copy its Pokémon into the bank, --rom FILE for a hack's ROM)\n  --decrypt [FILES]   decrypt 3DS CIAs with your console's keys\n  --decrypt-inspect   show what each CIA is (no keys needed)\n  --decrypt-help      how to get the key files from your 3DS\n  --decrypt-selftest  check the decryptor with made-up keys\n  --import-console-files FILE  import 3DS keys / DS BIOS / firmware from a zip, 7z, rar, folder or file (like Settings → Import console files)\n  --move-to-lantern-folder  move an older install's files from ~/Games into ~/Games/Lantern\n  --keep-folders      keep an older install's files where they are (don't ask again)");
+        println!("lantern [--windowed]\n\nTools:\n  --doctor            check games, patches, cores, saves\n  --build             build ROM hacks from clean ROM + patch\n  --fetch-art         fill in missing artwork\n  --bank              list every Pokémon in every save\n  --analyze-save FILE work out any Pokémon save on its own (add --import to copy its Pokémon into the bank, --rom FILE for a hack's ROM)\n  --import-console-files FILE  import BIOS / firmware files from a zip, 7z, rar, folder or file (like Settings → Import console files)\n  --move-to-lantern-folder  move an older install's files from ~/Games into ~/Games/Lantern\n  --keep-folders      keep an older install's files where they are (don't ask again)");
         return Ok(());
     }
     if let Some(i) = args.iter().position(|a| a == "--import-console-files") {
         let src = args.get(i + 1).ok_or("--import-console-files needs a zip, 7z, rar, folder or file")?;
         println!("{}", sysfiles::import(Path::new(src))?);
-        return Ok(());
-    }
-    if let Some(i) = args.iter().position(|a| a == "--decrypt-selftest") {
-        let dir = args.get(i + 1).map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("lantern-ctr-selftest"));
-        ctr3ds::selftest(&dir)?;
-        println!("3DS decryption self-test passed (title key, CIA layer across chunks, exheader, ExeFS .code/icon, RomFS, hashes)");
         return Ok(());
     }
     if let Some(i) = args.iter().position(|a| a == "--detect") {
@@ -3499,13 +3401,6 @@ fn run() -> Result<(), String> {
             println!("  {} · {}×{} {} · suggested {}", c.label, c.w, c.h, c.ext, c.role);
         }
         return Ok(());
-    }
-    if args.iter().any(|a| a == "--decrypt-help") {
-        print!("{}", ctr3ds::HELP);
-        return Ok(());
-    }
-    if let Some(i) = args.iter().position(|a| a == "--decrypt" || a == "--decrypt-inspect") {
-        return decrypt_cmd(&args[i + 1..], args[i] == "--decrypt-inspect");
     }
     if args.iter().any(|a| a == "--doctor") {
         return doctor(&lib);
@@ -3599,8 +3494,6 @@ fn run() -> Result<(), String> {
                 }
             }
         }
-        let waiting = auto::pending(&lib);
-        println!("\nWaiting for automatic setup: {}", if waiting.is_empty() { "nothing".to_string() } else { waiting.iter().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect::<Vec<_>>().join(", ") });
         return Ok(());
     }
     if args.iter().any(|a| a == "--pc-unhook") {
@@ -3719,9 +3612,7 @@ fn run() -> Result<(), String> {
         folder_ask: lanternfolder::should_ask(),
         quit_confirm: false,
         art_dirty: false,
-        auto_rx: None,
         drive_rx: None,
-        auto_checked: Instant::now() - Duration::from_secs(120), // check right away
         game_menu: None,
         sel_card: (0.0, 0.0, 0.0, 0.0),
         osk: osk::Osk::default(),
@@ -3796,7 +3687,7 @@ fn run() -> Result<(), String> {
                 for _ in 0..n { view.nav(false, true, false, false, false); }
                 if std::env::var("LANTERN_SHOT_BANK_CONFIRM").is_ok() { view.accept(); }
             }
-            // LANTERN_SHOT_BANK_DEX=1: the Pokédex.
+            // LANTERN_SHOT_BANK_DEX=1: the Dex.
             if std::env::var_os("LANTERN_SHOT_BANK_DEX").is_some() {
                 view.open_dex();
             }
@@ -4653,7 +4544,7 @@ fn run() -> Result<(), String> {
                     if view.typing && view.text_event(&ev) {
                         continue;
                     }
-                    // Pokédex: RB / D opens it; inside, the D-pad moves, A shows that
+                    // Dex: RB / D opens it; inside, the D-pad moves, A shows that
                     // species in the Bank, B / RB / D closes it.
                     let dex_key = matches!(&ev, Event::KeyDown { keycode: Some(Keycode::D), repeat: false, .. }) || nav == Some(Nav::NextSave);
                     if let Some(d) = view.dex.as_mut() {
@@ -4894,7 +4785,7 @@ fn run() -> Result<(), String> {
             Mode::Library => "drawing the library",
             Mode::Playing(_) => "running the game",
             Mode::External { .. } => "running a PC game",
-            Mode::Bank(ref v) if v.dex.is_some() => "drawing the Pokédex",
+            Mode::Bank(ref v) if v.dex.is_some() => "drawing the Dex",
             Mode::Bank(_) => "drawing the Bank",
             Mode::Add(_) => "drawing Add game",
             Mode::Settings(_) => "drawing Settings",
@@ -5080,36 +4971,6 @@ fn run() -> Result<(), String> {
                 s.draw(&mut app.gfx, &title);
             }
             Mode::External { .. } => {}
-        }
-        // Automatic setup: new games waiting to be decrypted / unscrambled are handled in
-        // the background (checked at startup and then every minute on the library screen).
-        if app.auto_rx.is_none() && matches!(mode, Mode::Library) && app.auto_checked.elapsed() > Duration::from_secs(60) {
-            app.auto_checked = Instant::now();
-            let jobs = auto::pending(&app.lib);
-            if !jobs.is_empty() {
-                app.auto_rx = Some(auto::start(jobs));
-            }
-        }
-        if let Some(rx) = app.auto_rx.take() {
-            let mut keep = true;
-            while let Ok(m) = rx.try_recv() {
-                match m {
-                    auto::Msg::Progress(t) => app.toast(t),
-                    auto::Msg::Done { changed, summary } => {
-                        keep = false;
-                        if changed {
-                            let t = app.lib.games.get(app.sel).map(|g| g.title.clone());
-                            app.reload(t.as_deref());
-                        }
-                        if !summary.is_empty() {
-                            app.notice = Some(format!("Lantern set up your new game files:\n{}", summary.join("\n")));
-                        }
-                    }
-                }
-            }
-            if keep {
-                app.auto_rx = Some(rx);
-            }
         }
         if let Some(rx) = app.drive_rx.take() {
             let mut keep = true;

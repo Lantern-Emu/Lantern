@@ -1,4 +1,4 @@
-//! Poké Bank screen: games on the left, their Pokémon in the middle, details on the right.
+//! Bank screen: games on the left, their Pokémon in the middle, details on the right.
 
 use crate::bank::ops::{self, Op, Plan};
 use crate::bank::{GameReport, Kind, Mon};
@@ -172,7 +172,7 @@ fn groups() -> Vec<Group> {
         Group { name: "Nature", items: { let mut n = crate::official::NATURES; n.sort(); n }.iter().map(|n| (n.to_string(), format!("nature:{}", n.to_lowercase()))).collect() },
         g("Other", vec![("Shiny only", "shiny"), ("Hide eggs", "no-eggs")]),
         // Not a filter: how the Pokémon are laid out.
-        g("View", vec![("Tiles, like the Pokédex", "tiles")]),
+        g("View", vec![("Tiles, like the Dex", "tiles")]),
     ]
 }
 
@@ -232,9 +232,9 @@ pub struct BankView {
     sprite_tex: std::collections::HashMap<(std::path::PathBuf, u32), Option<(crate::gfx::Tex, f32, f32)>>,
     /// Item icons, by (file, size).
     item_tex: std::collections::HashMap<(std::path::PathBuf, u32), Option<crate::gfx::Tex>>,
-    /// The Pokédex screen, while it's open.
+    /// The Dex screen, while it's open.
     pub dex: Option<Box<crate::dex_ui::DexView>>,
-    /// Saves being read again in the background while the Pokédex is open, and when
+    /// Saves being read again in the background while the Dex is open, and when
     /// that last finished.
     dex_scan: Option<std::sync::mpsc::Receiver<Vec<GameReport>>>,
     dex_scan_at: std::time::Instant,
@@ -890,7 +890,7 @@ impl BankView {
 
     /// Handles A. Returns true when it was used.
     /// Answers the icon question: download now (A) or not (B). Asked once either way;
-    /// Settings → Poké Bank pictures downloads them later.
+    /// Settings → Bank pictures downloads them later.
     fn answer_icons(&mut self, yes: bool) {
         self.ask_icons = false;
         let mut s = crate::settings::get();
@@ -901,7 +901,7 @@ impl BankView {
             crate::spritefetch::start();
             "Downloading Pokémon icons… they appear as they arrive".into()
         } else {
-            "Settings → Poké Bank pictures downloads them any time".into()
+            "Settings → Bank pictures downloads them any time".into()
         });
     }
 
@@ -1218,7 +1218,7 @@ impl BankView {
             return;
         }
         let m = 100.0;
-        gfx.text("POKÉ BANK", 20.0, true, m, 50.0, rgba(255, 255, 255, 170), Align::Left);
+        gfx.text("BANK", 20.0, true, m, 50.0, rgba(255, 255, 255, 170), Align::Left);
         let all: usize = self.reports.iter().map(|r| r.mons.len()).sum();
         let total: usize = (0..self.reports.len()).map(|ri| self.count(ri)).sum();
         let readable = self.reports.iter().filter(|r| !r.mons.is_empty()).count();
@@ -1236,11 +1236,11 @@ impl BankView {
             WHITE,
             Align::Left,
         );
-        // Top right: rescans and the Pokédex.
+        // Top right: rescans and the Dex.
         use sdl2::keyboard::Keycode;
         crate::button_row_right(
             gfx,
-            &[("X", "Rescan", None), ("Y", "Force rescan", None), ("RB", "Pokédex", Some(Hit::Key(Keycode::D)))],
+            &[("X", "Rescan", None), ("Y", "Force rescan", None), ("RB", "Dex", Some(Hit::Key(Keycode::D)))],
             lw - m,
             58.0,
             20.0,
@@ -1991,12 +1991,12 @@ impl BankView {
     }
 }
 
-// ---- Pokédex (src/dex_ui.rs) ------------------------------------------------------
+// ---- Dex (src/dex_ui.rs) ------------------------------------------------------
 
 impl BankView {
-    /// Opens the Pokédex (RB / D), on the species the Bank has selected.
+    /// Opens the Dex (RB / D), on the species the Bank has selected.
     pub fn open_dex(&mut self) {
-        let _s = crate::diag::step("opening the Pokédex");
+        let _s = crate::diag::step("opening the Dex");
         if self.menu.is_some() || self.confirm.is_some() || self.filter_sel.is_some() || self.typing {
             return;
         }
@@ -2004,8 +2004,8 @@ impl BankView {
         self.dex = Some(Box::new(crate::dex_ui::DexView::new(&self.reports, &self.lib, cur)));
     }
 
-    /// While the Pokédex is open: reads changed saves again every few seconds in the
-    /// background, and hands anything new to the Bank and the Pokédex.
+    /// While the Dex is open: reads changed saves again every few seconds in the
+    /// background, and hands anything new to the Bank and the Dex.
     fn dex_refresh(&mut self) {
         if let Some(rx) = &self.dex_scan {
             match rx.try_recv() {
@@ -2071,7 +2071,7 @@ impl BankView {
         self.head = None;
     }
 
-    /// Leaves the Pokédex for the Bank, searching for this species.
+    /// Leaves the Dex for the Bank, searching for this species.
     pub fn show_species(&mut self, name: String) {
         self.dex = None;
         self.query = name;

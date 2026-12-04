@@ -126,7 +126,7 @@ impl GameMenu {
                 if crate::cutecharm::supported(g) {
                     v.push(("Cute Charm shinies…".into(), Key::CuteCharm));
                 }
-                v.push(("Poké Bank".into(), Key::Bank));
+                v.push(("Bank".into(), Key::Bank));
                 v.push(("Route guide".into(), Key::Route));
                 v.push(("Controls for this game".into(), Key::Controls));
                 if profiles::supported(g) {

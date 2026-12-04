@@ -1,4 +1,4 @@
-//! Pokémon sprites for the Poké Bank, read from the player's own games when the Bank
+//! Pokémon sprites for the Bank, read from the player's own games when the Bank
 //! scans: GBA ROMs (FireRed and hacks built on it), Gen 4 DS ROMs (Diamond / Pearl /
 //! Platinum / HeartGold / SoulSilver and hacks), Gen 5 DS ROMs (Black / White / Black 2 /
 //! White 2 and hacks), and Pokémon Essentials fan games (their
@@ -177,8 +177,8 @@ pub fn find(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
     remembered(lib, title, w, false)
 }
 
-/// The same for the main Pokédex: the downloaded icon, else a sprite from `title` or
-/// another game only when the main Pokédex may draw on it (official games and those
+/// The same for the main Dex: the downloaded icon, else a sprite from `title` or
+/// another game only when the main Dex may draw on it (official games and those
 /// that agree with the official facts; see dexdata::agrees). None otherwise.
 pub fn find_official(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
     remembered(lib, title, w, true)
@@ -432,7 +432,7 @@ pub fn gen8_icon(national: Option<u16>, name: &str, form: u8, shiny: bool) -> Op
 /// A species' megas and regional forms that PokéSprite has pictures of: (label, usual
 /// picture, shiny picture), e.g. ("Mega X", …), ("Alolan", …), ("Galarian Zen", …).
 pub fn variants(national: u16) -> Vec<(String, PathBuf, Option<PathBuf>)> {
-    // Asked for every frame the Pokédex shows a species: kept for a moment.
+    // Asked for every frame the Dex shows a species: kept for a moment.
     type Kept = Option<(u16, std::time::Instant, Vec<(String, PathBuf, Option<PathBuf>)>)>;
     static KEPT: Mutex<Kept> = Mutex::new(None);
     if let Some((n, at, v)) = KEPT.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -573,7 +573,7 @@ pub fn is_pokesprite(zip: &Path) -> bool {
 /// usual, shiny and female) and item icons. Only files whose SHA-256 is on Lantern's list
 /// (data/sprite_manifest.tsv) are kept, saved where the download would put them, so
 /// nothing in the zip decides where a file goes and a changed file is never used.
-/// PKHeX's icons for #906 on aren't in the zip: Settings → Poké Bank pictures fetches them.
+/// PKHeX's icons for #906 on aren't in the zip: Settings → Bank pictures fetches them.
 pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
     let f = std::fs::File::open(zip).map_err(|e| format!("couldn't open {}: {e}", zip.display()))?;
     let mut z = zip::ZipArchive::new(f).map_err(|e| format!("not a zip file: {e}"))?;
@@ -614,7 +614,7 @@ pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
         msg += &format!("; {changed} skipped (not the files Lantern expects)");
     }
     if missing > 0 {
-        msg += &format!("; {missing} more (#906 on, from PKHeX) come with Settings → Poké Bank pictures");
+        msg += &format!("; {missing} more (#906 on, from PKHeX) come with Settings → Bank pictures");
     }
     Ok(msg)
 }
@@ -622,7 +622,7 @@ pub fn import_pokesprite(zip: &Path) -> Result<String, String> {
 /// Other games to borrow a species' sprite from, best first: official DS, official GBA,
 /// then the rest.
 /// Other games to borrow a species' sprite from, best first; with `official_only`, only
-/// those the main Pokédex may draw on.
+/// those the main Dex may draw on.
 fn fallbacks(lib: &Library, title: &str, official_only: bool) -> Vec<String> {
     let mut v: Vec<(u8, String)> = lib
         .games
@@ -647,13 +647,13 @@ fn fallbacks(lib: &Library, title: &str, official_only: bool) -> Vec<String> {
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// For the Pokédex: decodes, in the background, a sprite of every real species (from
+/// For the Dex: decodes, in the background, a sprite of every real species (from
 /// the best of the player's games that has it), after any run already going.
 pub fn warm_dex(lib: &Library) {
     let lib = lib.clone();
     std::thread::spawn(move || {
         // Which games agree with the official facts (and so may lend sprites) is known
-        // once their Pokédexes are read.
+        // once their Dexes are read.
         while RUNNING.load(Ordering::SeqCst) || crate::dexdata::reading() {
             std::thread::sleep(std::time::Duration::from_millis(300));
         }
@@ -671,7 +671,7 @@ pub fn warm_dex(lib: &Library) {
 }
 
 /// Decodes these sprites in the background once any run already going has finished
-/// (for a ROM hack's or fan game's own Pokédex).
+/// (for a ROM hack's or fan game's own Dex).
 pub fn warm_queue(lib: &Library, wants: Vec<(String, Want)>) {
     let lib = lib.clone();
     std::thread::spawn(move || {
@@ -704,7 +704,7 @@ pub fn warm_wants(lib: &Library, wants: Vec<(String, Want)>) -> Option<std::thre
 }
 
 /// warm_wants; with `official_only`, borrowed copies come only from games the main
-/// Pokédex may draw on.
+/// Dex may draw on.
 fn warm_from(lib: &Library, wants: Vec<(String, Want)>, official_only: bool) -> Option<std::thread::JoinHandle<()>> {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return None;

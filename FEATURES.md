@@ -12,8 +12,6 @@ Last updated: 2026-12-04
 | Built-in 3DS emulation (Azahar) | ✅ | Ultra Sun, Alpha Sapphire, X, Sun boot; Lantern rebuilds its window after a 3DS game so menus stay intact |
 | Emulator cores in release builds (mGBA, Gambatte, melonDS, Azahar) | ✅ | `tools/fetch_cores.py` gets libretro's nightlies with licenses and a NOTICE; Lantern looks there first, then RetroArch / system. In the v0.1.0 AppImage (checked), .dmg and installer |
 | DS screens side by side or stacked; swap (L3 / F3) | ✅ | |
-| Raw DS dumps unscrambled with your `bios7.bin` | ✅ | Platinum, Black 2; originals kept as `.secure-area.bak` |
-| 3DS games decrypted with your `aes_keys.txt` (and `seeddb.bin` for Sun) | ✅ | X (+ update 1.5), Sun (+ update 1.2) |
 | Pause menu: save / load state, reset, set as artwork | ✅ | |
 | Pause menu tidy-up | 🟠 | Header and menu in one panel, save name under the title, rows spaced to fit; description beside it. Screenshotted in Platinum (Lantern and HUD styles). Speed dropdown, one Route guide row, DS Screens (Side by side / Stacked / Swap); "Controls for this game" still to do |
 | Fast-forward (2×, 3×, 4×, 8×, Max; hold Tab) | ✅ | |
@@ -35,13 +33,13 @@ Last updated: 2026-12-04
 | Mouse: clicks only, wheel scrolls the list under the pointer, right-click = back | ✅ | Lists: first click selects, second opens |
 | Keyboard: Page Up / Down, Home / End in lists | ✅ | |
 | On-screen keyboard for every text box | ✅ | Opens under the box, themed, clickable. Pad: D-pad move, A type, B delete, X space, Y / LB / RB Shift, Start done. Never in games |
-| Long dropdowns in columns | ✅ | 6+ entries fill columns of ~5, within the screen. Up / Down walk all; Left / Right jump a column (Settings, Controls, Add Game, Pokédex, pause menu, the library game menu; there Right opens / Left goes back only in a single column) |
+| Long dropdowns in columns | ✅ | 6+ entries fill columns of ~5, within the screen. Up / Down walk all; Left / Right jump a column (Settings, Controls, Add Game, Dex, pause menu, the library game menu; there Right opens / Left goes back only in a single column) |
 
 ## Button hints
 
 | Feature | Status | Notes |
 |---|---|---|
-| Hints beside what they do; Title Case labels | ✅ | Bottom bar keeps the main actions; the rest sit on screen by what they act on (Bank search LB, Filter Menu, List / Tiles View, Rescan / Pokédex top right; Pokédex chips, page dots, tabs; Library's Bank and Settings by the clock). All clickable |
+| Hints beside what they do; Title Case labels | ✅ | Bottom bar keeps the main actions; the rest sit on screen by what they act on (Bank search LB, Filter Menu, List / Tiles View, Rescan / Dex top right; Dex chips, page dots, tabs; Library's Bank and Settings by the clock). All clickable |
 | Pad's own names and colours | ✅ | Xbox green A / red B / blue X / yellow Y; PlayStation ✕ ○ □ △; Nintendo red A / yellow B / blue X / green Y; Steam Deck grey with L1 / R1 / STEAM |
 | Shaped like the controls | 🟡 | Face buttons round, bumpers bars, triggers rounded on top, Menu / View / + / − / Share / Home / Guide as icons, arrows as a d-pad, keys as keycaps. Themed chip shapes still wrap them. With a pad in, the Esc hint shows the Guide button (PS, Home, or L3 + R3 on a Deck). Settings → Guide draws the same way. Not checked on every pad family |
 | Follow the last device used | ✅ | Hints show keys after a key press, pad buttons after a button or a firm stick push (pad connected); the mouse never switches them. Settings → Guide and the on-screen keyboard always show pad buttons. Screenshot-checked with LANTERN_TEST_PAD + LANTERN_TEST_INPUT |
@@ -70,7 +68,7 @@ Last updated: 2026-12-04
 | Discord status (Settings → Discord status: Off / Game only / Game, place and battles / Everything) | 🟡 | Local Discord app only (socket incl. Flatpak / Snap / Canary / Vesktop; Windows pipe). Game, time, place, battles, deaths, team size, lead's sprite, team on hover; ≤ 1 update / 5 s, retries every 20 s. Tested against a pretend Discord; not yet on a real profile; Windows untested. Not for PC fan games or the library |
 | `lantern --probe` (developer) | ✅ | Headless run from a state or save with scripted buttons; writes screenshots, RAM and what the readers see |
 
-## Poké Bank
+## Bank
 
 | Feature | Status | Notes |
 |---|---|---|
@@ -99,21 +97,21 @@ Last updated: 2026-12-04
 | List / tiles (View / V); draggable scroll bar | ✅ | |
 | Fakemon check: names matched against #1–#1025 | ✅ | Unofficial names get #??? |
 | Forms (Alolan, Rotom, Giratina, Unown…) | ✅ | Gen 4–7, with form types and icons |
-| Sprites and item icons ([SPRITES.md](SPRITES.md)) | 🟡 | Read from your GBA, Gen 4 / 5 DS and Essentials games, cached offline; 3DS borrows (the main Pokédex only from official / agreeing games, else blank). Or downloaded box icons, used for everything at one scale: PokéSprite's (#1–905, forms, shiny, female; 1074 items) and PKHeX's (#906–1025, scaled to PokéSprite's size, used only when neither PokéSprite nor any of your games has the Pokémon; checked: Pokémon Z's gen 9 shows its own battlers). Gen 5 hacks' added species read from the ROM (Boundless Black 2: all 120 species PokéSprite lacks, #906–1025, checked against a contact sheet; the main Pokédex now shows them), 3984 files each checked by SHA-256; the Bank offers the missing ones after a PokéSprite zip import (download, repair of a changed file and zip import tested on a Steam Deck). Essentials battlers follow the game's own PBS numbering (Pokémon Z, Axon past #905 checked against their files). Forms and gender picked like PKHeX (form table unit-tested: Vivillon, Gen 6 / 7 Pikachu, Gen 4 Arceus, totems, Minior). Not yet: Unbound's Gible slot, 3DS box icons |
+| Sprites and item icons ([SPRITES.md](SPRITES.md)) | 🟡 | Read from your GBA, Gen 4 / 5 DS and Essentials games, cached offline; 3DS borrows (the main Dex only from official / agreeing games, else blank). Or downloaded box icons, used for everything at one scale: PokéSprite's (#1–905, forms, shiny, female; 1074 items) and PKHeX's (#906–1025, scaled to PokéSprite's size, used only when neither PokéSprite nor any of your games has the Pokémon; checked: Pokémon Z's gen 9 shows its own battlers). Gen 5 hacks' added species read from the ROM (Boundless Black 2: all 120 species PokéSprite lacks, #906–1025, checked against a contact sheet; the main Dex now shows them), 3984 files each checked by SHA-256; the Bank offers the missing ones after a PokéSprite zip import (download, repair of a changed file and zip import tested on a Steam Deck). Essentials battlers follow the game's own PBS numbering (Pokémon Z, Axon past #905 checked against their files). Forms and gender picked like PKHeX (form table unit-tested: Vivillon, Gen 6 / 7 Pikachu, Gen 4 Arceus, totems, Minior). Not yet: Unbound's Gible slot, 3DS box icons |
 | Japanese / Korean text | ✅ | Full Gen 4 character table; system CJK font |
 
-## Pokédex (RB / D in the Bank)
+## Dex (RB / D in the Bank)
 
 | Feature | Status | Notes |
 |---|---|---|
 | All 1025 species, coloured in when one is in a save | ✅ | Number, types, generation, gender, growth, which saves hold it. A on a caught one shows them in the Bank |
-| Chips: Search, Pokédex, Games, Type, Generation, Gender, Caught, ✦ Shiny, Clear | ✅ | View / V jumps to them. Megas and regional forms with PokéSprite pictures |
+| Chips: Search, Dex, Games, Type, Generation, Gender, Caught, ✦ Shiny, Clear | ✅ | View / V jumps to them. Megas and regional forms with PokéSprite pictures |
 | Details (X): base stats, type matchups, entries from your games, your saves, where Gen 3–7 games have it | ✅ | ◀▶ previous / next; LB / RB game tabs; collapsible level-up moves (A on one: its info card). LT / RT turn pages |
 | Found In: a tab per game, sister games paired | ✅ | FireRed / LeafGreen, HeartGold / SoulSilver… share a tab (one list if they agree, else one per game); third versions, hacks and fan games get their own. One row of tabs that slides to keep the picked one in view; it sits joined on a box listing its places in two columns (the page scrolls if long). Details: Down to it, ◀▶ games; or click. Tested on Ditto (11 tabs) and Gloom |
 | Opened-out details: a page of its own | ✅ | Clicks on it don't close it (only Less / X / B); wheel and ▲▼ scroll it, following the focus; the whole move list and Found In box shown. Checked by screenshot (Charizard, Pikachu) |
-| Move info card (Pokédex moves, Bank Pokémon's moves) | ✅ | A or click. `data/move_details.tsv` (tools/gen_moves.py, PokeAPI's game-ripped data): stats per Gen 3 / 4 / 5 / today (Tackle 35 → 50 → 40 unit-tested), class by type in Gen 3, the game's own text; the game's ROM numbers win ("Numbers read from HeartGold"). Bank: → onto moves, ▲▼, A. Checked by screenshot |
+| Move info card (Dex moves, Bank Pokémon's moves) | ✅ | A or click. `data/move_details.tsv` (tools/gen_moves.py, PokeAPI's game-ripped data): stats per Gen 3 / 4 / 5 / today (Tackle 35 → 50 → 40 unit-tested), class by type in Gen 3, the game's own text; the game's ROM numbers win ("Numbers read from HeartGold"). Bank: → onto moves, ▲▼, A. Checked by screenshot |
 | Data read from your games | ✅ | Names, stats, types, learnsets, moves, entries and places from GBA, DS and Essentials games (incl. Lazarus, monomyth), cached in `~/.local/share/lantern/dex/`. Not: 3DS, Essentials without PBS, Heartfelt Gold's learnsets |
-| A Pokédex per hack / fan game; hacks in the main one | ✅ | Main one counts ticked games (official by default); hacks / fan games with species of their own or changed types / stats (vs. Gen 3–9 official data) are ✕, own Pokédex only. Checked on 17 cached games: all official ones and Boundless Black 2 agree. Essentials: add-on pokemon_*.txt read, metrics files skipped (Chaos Origins: 9 own species, was 43 with repeats) |
+| A Dex per hack / fan game; hacks in the main one | ✅ | Main one counts ticked games (official by default); hacks / fan games with species of their own or changed types / stats (vs. Gen 3–9 official data) are ✕, own Dex only. Checked on 17 cached games: all official ones and Boundless Black 2 agree. Essentials: add-on pokemon_*.txt read, metrics files skipped (Chaos Origins: 9 own species, was 43 with repeats) |
 
 ## Event gifts
 
@@ -131,13 +129,13 @@ Last updated: 2026-12-04
 
 | Feature | Status | Notes |
 |---|---|---|
-| Automatic setup on Add Game or drop-in | ✅ | Recognises the game, decrypts 3DS packages (updates / DLC too), unscrambles DS dumps, reports what's ready. Waiting files picked up at startup and every minute |
+| Automatic setup on Add Game or drop-in | ✅ | Recognises the game and reports what's ready. 3DS .cia packages are refused: decrypted dumps only |
 | First launch writes library.toml | ✅ | Finds cores (RetroArch Flatpak / native / Steam, system) and ROM folders (incl. EmuDeck's) |
 | Empty library screen | ✅ | How to add games, a clickable Add Game button, hints (Add Game, Saves, Quit). Screenshotted on a fresh install; N opens Add Game |
 | Continues saves from RetroArch, EmuDeck, DeSmuME, mGBA | ✅ | Copied; originals only read |
 | `lantern --setup`, `--doctor`; startup warning when a game can't start | ✅ | |
 | Shelves (official / hacks / fan games) | ✅ | |
-| Game menu: Play · Save ▸ · Misc. ▸ · Manage ▸ | ✅ | Misc.: Event gifts, Cute Charm, Poké Bank, Route guide, Controls. Manage: Find artwork, Show file, Rename…, Remove… |
+| Game menu: Play · Save ▸ · Misc. ▸ · Manage ▸ | ✅ | Misc.: Event gifts, Cute Charm, Bank, Route guide, Controls. Manage: Find artwork, Show file, Rename…, Remove… |
 | Rename a game | ✅ | Play time, profiles, controls and art follow; duplicates refused |
 | Remove a game, asked twice | ✅ | Library only, or file to the Trash; saves never deleted; ends on "No, keep it" |
 | Add Game: auto-detect, file explorer, several at once | ✅ | Places sidebar, columns, Show / Sort; tick files, "Add N ticked" |
@@ -148,11 +146,11 @@ Last updated: 2026-12-04
 | Poké Ball default covers | ✅ | ~220 title words pick a ball (Blue → Great, Black → Luxury…); else by title hash |
 | Themes (Settings → Theme…) | ✅ | Presets Grass, Fire, Water, Electric, Ice, Ghost, Steel, Fairy, Dragon (with a perching, flying Garchomp, both built-in outlines so every computer shows the same one), or Custom: selection, title, chips, palette, pictures, background, amount, motion. Drawn in code; also over the pause menu. Retro palette |
 | Interface styles (Settings → Theme… → Interface style) | 🟡 | Lantern, Pixel art, RGB split, Sci-fi HUD, Cyberpunk, Organic, Glass, each with its palette (Arcade, Chroma, HUD, Neon, Grove, Glass); panels, selection, headings, background, scanlines. Type themes' selection edges go round the style's own highlight; both are drawn last, unclipped, over bars and neighbouring pictures (under dialogs). Glass: whatever is behind each shape is blurred (most under big panes, less under controls and the selection) under a thin tint, soft corners, light rims; the picked game card gets a rim, menus no drop shadow; selection is clear glass (bright rim, light text). Screenshotted on library, route guide, Bank, Settings, pause menu; not yet on every screen |
-| Sprites decoded a few per frame | ✅ | Pokédex, Bank and route guide decode at most ~6 ms of sprites per 16 ms; fast Pokédex scrolling went from ~215 ms frames to ~20 ms (debug build, `LANTERN_DEBUG`) |
+| Sprites decoded a few per frame | ✅ | Dex, Bank and route guide decode at most ~6 ms of sprites per 16 ms; fast Dex scrolling went from ~215 ms frames to ~20 ms (debug build, `LANTERN_DEBUG`) |
 | Scales to window size | 🟡 | Layout ≥1500 logical px wide: narrower windows scale down and centre vertically, backgrounds full-bleed. Checked at 900×700 (`LANTERN_VIEW`); in-game panel untested |
 | Settings with dropdowns; Import console files… | ✅ | Finds keys / BIOS / firmware by name, checks contents, copies to Lantern and ~/Games/Lantern/System Files; replaced files kept as `.old-<date>`; keys never shown |
 | Settings → Emulator cores… (per-core options) | ✅ | Options read from each core without running it (or from its last game, in `core-options/`); dropdowns write `[core_options]`, default removes the line; Reset to defaults. PokéDaisy cores add a HUD Shown / Hidden row (their `settings.ini` `hud=`), tested writing it. Screenshotted on mGBA-based, melonDS-based and Azahar cores; a change saved and restored |
-| Settings → Guide | ✅ | Controls per screen (library, playing, Bank, Pokédex), drawn like the hints; Nuzlocke, Discord, shiny hunt; where files live |
+| Settings → Guide | ✅ | Controls per screen (library, playing, Bank, Dex), drawn like the hints; Nuzlocke, Discord, shiny hunt; where files live |
 | Save export / import (zip / 7z / rar, folder, file; .sav .srm .dsv .dsz .gz .sa1 .rxdata) | ✅ | 7z / rar unpacked to a scratch folder, read, removed. gzip unpacked and DeSmuME footer cut whatever the name; ROM code in the name picks the game ("SS IPGE" → SoulSilver). Unit-tested; a real 512 KB SoulSilver .dsz checked |
 | Everything kept in ~/Games/Lantern (`lantern --tidy`) | ✅ | Moved from Downloads, copied from elsewhere |
 | Lantern folder move for older installs | ✅ | Asked once (A move, B keep, Esc later); also Settings and `--move-to-lantern-folder` / `--keep-folders`. Renames only, backs up library / art tomls, updates Steam shortcuts. Tested on 176,796 files (276 GB), none lost |
@@ -207,11 +205,9 @@ Last updated: 2026-12-04
 
 Kept in `~/Games/Lantern/System Files/` (with a README and SHA1SUMS) for any emulator;
 Lantern uses its own copies in `~/.config/lantern/`. Add more with Settings → Import
-console files…. The Gen 7 save-signing key is built in (from PKHeX).
+console files…. The Gen 7 save-signing key is built in (from PKHeX). Lantern doesn't decrypt games or remove copy protection.
 
 | File | Used for |
 |---|---|
-| `ds/bios7.bin` | Unscrambling raw DS dumps |
-| `ds/bios9.bin` | Kept; not needed yet |
-| `3ds/aes_keys.txt` | Decrypting 3DS games and updates |
-| `3ds/seeddb.bin` | Seed-encrypted 3DS games (Sun) |
+| `ds/bios7.bin` | Kept for the DS core |
+| `ds/bios9.bin` | Kept for the DS core |

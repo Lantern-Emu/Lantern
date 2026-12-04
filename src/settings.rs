@@ -15,27 +15,27 @@ pub struct Settings {
     /// The route guide panel beside the game (H / right-stick click toggles it).
     #[serde(default = "d_true")]
     pub route_hud: bool,
-    /// Poké Bank game-list sections the player has closed ("Official games", …).
+    /// Bank game-list sections the player has closed ("Official games", …).
     #[serde(default)]
     pub bank_closed: Vec<String>,
-    /// Poké Bank filter: "official", "hack", "fan", "bank" (sources; none = all), "shiny", "no-eggs".
+    /// Bank filter: "official", "hack", "fan", "bank" (sources; none = all), "shiny", "no-eggs".
     #[serde(default)]
     pub bank_filter: Vec<String>,
-    /// Which dropdowns of the Poké Bank filter panel are open.
+    /// Which dropdowns of the Bank filter panel are open.
     #[serde(default)]
     pub bank_filter_open: Vec<String>,
-    /// The Poké Bank has asked once whether to download Pokémon icons.
+    /// The Bank has asked once whether to download Pokémon icons.
     #[serde(default)]
     pub icons_asked: bool,
     /// The icon list (spritefetch's fingerprint) the Bank last offered to fetch missing
     /// icons for, so it asks again only when the list changes.
     #[serde(default)]
     pub icons_rest_asked: String,
-    /// ROM hacks and fan games whose Pokédex data (entries, saves, places) the main
-    /// Pokédex includes, by title. Each one also has its own Pokédex.
+    /// ROM hacks and fan games whose Dex data (entries, saves, places) the main
+    /// Dex includes, by title. Each one also has its own Dex.
     #[serde(default)]
     pub dex_include: Vec<String>,
-    /// Official games left out of the main Pokédex, by title (official games count
+    /// Official games left out of the main Dex, by title (official games count
     /// unless listed here, so newly added ones count by themselves).
     #[serde(default)]
     pub dex_exclude: Vec<String>,
@@ -48,7 +48,7 @@ pub struct Settings {
     /// The theme drawn over the palette (deco.rs): "classic", "grass", "fire"…
     #[serde(default = "d_style")]
     pub style: String,
-    /// The Poké Bank and Pokédex buttons as pictures (a box, a Pokédex) drawn for the
+    /// The Bank and Dex buttons as pictures (a box, a Dex) drawn for the
     /// theme and palette, instead of words.
     #[serde(default = "d_true")]
     pub menu_pictures: bool,

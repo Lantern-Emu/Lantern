@@ -1,11 +1,11 @@
-//! The Poké Bank's Pokédex.
+//! The Bank's Dex.
 //!
-//! Two kinds: the main Pokédex (every real species, with the official facts: names,
+//! Two kinds: the main Dex (every real species, with the official facts: names,
 //! types, stats; data and saves from the games ticked in its Games list, the official
 //! ones unless changed), and one per ROM hack / fan game with that game's own species,
 //! entries, stats, moves and places. A hack or fan game that contradicts the official
 //! facts (species of its own, changed types or stats; see dexdata::disagreement) has
-//! only its own Pokédex and can't be ticked into the main one. Everything shown comes
+//! only its own Dex and can't be ticked into the main one. Everything shown comes
 //! from the games themselves (see dexdata.rs); new games and changed saves are picked up
 //! while it's open.
 //!
@@ -13,7 +13,7 @@
 //! above the grid filter it (View / V jumps to them). The grid shows a page at a time;
 //! the triggers (PageUp / PageDown) turn it. The details beside the grid open out with X:
 //! the usual and shiny sprite (Y turns them), megas and regional forms, one coloured tab
-//! per game for its Pokédex entry and moves (LB / RB), and a collapsible move list.
+//! per game for its Dex entry and moves (LB / RB), and a collapsible move list.
 //! Opened out it's a page of its own: clicks on it don't close it (only the Less button,
 //! X or B), the wheel and the D-pad scroll it, and A or a click on a move opens its info
 //! card (move_card.rs).
@@ -100,7 +100,7 @@ pub enum Act {
     Show(String),
 }
 
-/// Inputs the Pokédex understands (from the controller, keyboard or mouse).
+/// Inputs the Dex understands (from the controller, keyboard or mouse).
 #[derive(Clone, Copy, PartialEq)]
 pub enum In {
     Up,
@@ -128,9 +128,9 @@ pub enum In {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Chip {
     Search,
-    /// Main Pokédex or a ROM hack's / fan game's own.
+    /// Main Dex or a ROM hack's / fan game's own.
     Dex,
-    /// The main Pokédex's games (ticks).
+    /// The main Dex's games (ticks).
     Games,
     Type,
     Gen,
@@ -145,7 +145,7 @@ impl Chip {
     fn label(self) -> &'static str {
         match self {
             Chip::Search => "Search",
-            Chip::Dex => "Pokédex",
+            Chip::Dex => "Dex",
             Chip::Games => "Games",
             Chip::Type => "Type",
             Chip::Gen => "Generation",
@@ -165,7 +165,7 @@ enum Focus {
     Detail(u8),
 }
 
-/// One save's Pokémon, as the Pokédex needs them.
+/// One save's Pokémon, as the Dex needs them.
 #[derive(PartialEq)]
 struct Save {
     title: String,
@@ -179,9 +179,9 @@ pub struct DexView {
     saves: Vec<Save>,
     games: Vec<Arc<GameDex>>,
     games_checked: Instant,
-    /// None: the main Pokédex; Some(title): that game's own.
+    /// None: the main Dex; Some(title): that game's own.
     which: Option<String>,
-    /// The main Pokédex's games: hacks, fan games (and "Lantern Bank") ticked in, and
+    /// The main Dex's games: hacks, fan games (and "Lantern Bank") ticked in, and
     /// official games ticked out.
     include: Vec<String>,
     exclude: Vec<String>,
@@ -235,7 +235,7 @@ pub struct DexView {
 
 impl DexView {
     pub fn new(reports: &[GameReport], lib: &Library, start: Option<u16>) -> Self {
-        let _s = crate::diag::step("building the Pokédex");
+        let _s = crate::diag::step("building the Dex");
         let saves = saves_of(reports);
         crate::sprites::warm_dex(lib);
         dexdata::warm(lib);
@@ -302,13 +302,13 @@ impl DexView {
         self.games.iter().find(|g| g.title == title)
     }
 
-    /// ROM hacks and fan games that have a Pokédex of their own.
+    /// ROM hacks and fan games that have a Dex of their own.
     fn hack_games(&self) -> Vec<&Arc<GameDex>> {
         self.games.iter().filter(|g| g.kind != "official").collect()
     }
 
     /// The Games list: official games, Lantern Bank's storage, the hacks and fan games
-    /// that agree with the official facts, then those that don't (own Pokédex only).
+    /// that agree with the official facts, then those that don't (own Dex only).
     fn game_choices(&self) -> Vec<String> {
         let titles = || self.lib.games.iter().map(|g| g.title.clone());
         let mut v: Vec<String> = titles().filter(|t| self.is_official(t)).collect();
@@ -320,7 +320,7 @@ impl DexView {
         v
     }
 
-    /// Why this game can't count in the main Pokédex: where it contradicts the official
+    /// Why this game can't count in the main Dex: where it contradicts the official
     /// facts, or that its data can't be checked. None for official games and the Bank.
     fn conflict(&self, title: &str) -> Option<String> {
         if title == "Lantern Bank" || self.is_official(title) {
@@ -329,16 +329,16 @@ impl DexView {
         match self.game(title) {
             Some(g) => g.differs.clone(),
             None if dexdata::reading() => Some("still being read".into()),
-            None => Some("Lantern can't read its Pokédex to check it".into()),
+            None => Some("Lantern can't read its Dex to check it".into()),
         }
     }
 
-    /// The library's shelf decides (each game's Pokédex data copies it).
+    /// The library's shelf decides (each game's Dex data copies it).
     fn is_official(&self, title: &str) -> bool {
         self.lib.games.iter().find(|g| g.title == title).is_some_and(|g| crate::game_kind(g) == "official")
     }
 
-    /// Does the main Pokédex count this game? Official games unless ticked out; Lantern
+    /// Does the main Dex count this game? Official games unless ticked out; Lantern
     /// Bank and hacks or fan games that agree with the official facts only when ticked
     /// in; ones that contradict them never.
     fn counted(&self, title: &str) -> bool {
@@ -349,7 +349,7 @@ impl DexView {
         }
     }
 
-    /// The games this Pokédex draws on: the ticked ones, or the one.
+    /// The games this Dex draws on: the ticked ones, or the one.
     fn sources(&self) -> Vec<&Arc<GameDex>> {
         match &self.which {
             Some(t) => self.game(t).into_iter().collect(),
@@ -357,7 +357,7 @@ impl DexView {
         }
     }
 
-    /// Does this save count for this Pokédex?
+    /// Does this save count for this Dex?
     fn save_counts(&self, s: &Save) -> bool {
         match &self.which {
             Some(t) => &s.title == t,
@@ -365,7 +365,7 @@ impl DexView {
         }
     }
 
-    /// The species key a save's Pokémon counts as in this Pokédex.
+    /// The species key a save's Pokémon counts as in this Dex.
     fn key_of(&self, national: Option<u16>, name: &str) -> Option<u32> {
         match &self.which {
             None => national.filter(|n| (1..=DEX_MAX).contains(n)).map(|n| n as u32),
@@ -382,7 +382,7 @@ impl DexView {
 
     /// Works out what's caught and the species list again (another dex, new data).
     fn rebuild(&mut self) {
-        let _s = crate::diag::step("rebuilding the Pokédex list");
+        let _s = crate::diag::step("rebuilding the Dex list");
         let mut owned: HashMap<u32, Vec<(usize, usize, usize)>> = HashMap::new();
         for (si, s) in self.saves.iter().enumerate() {
             if !self.save_counts(s) {
@@ -416,7 +416,7 @@ impl DexView {
         self.refilter();
     }
 
-    /// Every species of this Pokédex, in order.
+    /// Every species of this Dex, in order.
     fn all_keys(&self) -> Vec<u32> {
         match &self.which {
             None => (1..=DEX_MAX as u32).collect(),
@@ -490,14 +490,14 @@ impl DexView {
             Chip::Gender => GENDERS.iter().map(|s| s.to_string()).collect(),
             Chip::Gen => std::iter::once("Any".to_string()).chain((1..=9).map(|g| format!("Generation {g}"))).collect(),
             Chip::Caught => vec!["Any".into(), "Caught".into(), "Not caught".into()],
-            Chip::Dex => std::iter::once("Main Pokédex (official)".to_string())
-                .chain(self.hack_games().iter().map(|g| format!("{} Pokédex{}", g.title, if g.differs.is_some() { "  (own facts)" } else { "" })))
+            Chip::Dex => std::iter::once("Main Dex (official)".to_string())
+                .chain(self.hack_games().iter().map(|g| format!("{} Dex{}", g.title, if g.differs.is_some() { "  (own facts)" } else { "" })))
                 .collect(),
             Chip::Games => self
                 .game_choices()
                 .iter()
                 .map(|t| match self.conflict(t) {
-                    Some(_) => format!("✕  {t} (own Pokédex only)"),
+                    Some(_) => format!("✕  {t} (own Dex only)"),
                     None => format!("{}  {}", if self.counted(t) { "✓" } else { "  " }, t),
                 })
                 .collect(),
@@ -762,7 +762,7 @@ impl DexView {
             Chip::Games => {
                 // Ticks stay open so several can be changed.
                 let opts = self.game_choices();
-                if let Some(why) = opts.get(k).and_then(|t| self.conflict(t).map(|w| (t, w))).map(|(t, w)| format!("{t}: {w}, so it has only its own Pokédex")) {
+                if let Some(why) = opts.get(k).and_then(|t| self.conflict(t).map(|w| (t, w))).map(|(t, w)| format!("{t}: {w}, so it has only its own Dex")) {
                     self.toast = Some(why);
                 } else if let Some(t) = opts.get(k) {
                     let on = self.counted(t);
@@ -819,7 +819,7 @@ impl DexView {
                 let mut p = Popup::new(ci, self.options(c), cur);
                 p.w = 300.0;
                 match c {
-                    Chip::Games => p.title = Some("Counted in the Main Pokédex (A to Tick or Untick)".into()),
+                    Chip::Games => p.title = Some("Counted in the Main Dex (A to Tick or Untick)".into()),
                     Chip::Type => p.colors = std::iter::once(None).chain(TYPE_COLORS.iter().map(|&(r, g, b)| Some(lift(rgba(r, g, b, 255))))).collect(),
                     _ => {}
                 }
@@ -995,10 +995,10 @@ impl DexView {
         let caught = self.owned.len();
         let total = self.all_keys().len();
         let title = match &self.which {
-            Some(t) => format!("POKÉ BANK · {} POKÉDEX", t.to_uppercase()),
+            Some(t) => format!("BANK · {} DEX", t.to_uppercase()),
             None => {
                 let n = self.game_choices().iter().filter(|t| self.counted(t)).count();
-                format!("POKÉ BANK · POKÉDEX · {n} GAME{} COUNTED", if n == 1 { "" } else { "S" })
+                format!("BANK · DEX · {n} GAME{} COUNTED", if n == 1 { "" } else { "S" })
             }
         };
         gfx.text(&title, 20.0, true, m, 50.0, rgba(255, 255, 255, 170), Align::Left);
@@ -1018,7 +1018,7 @@ impl DexView {
                 Chip::Search | Chip::Clear | Chip::Shiny => c.label().to_string(),
                 Chip::Dex => match &self.which {
                     Some(t) => format!("{t} ▾"),
-                    None => "Main Pokédex ▾".into(),
+                    None => "Main Dex ▾".into(),
                 },
                 Chip::Games => {
                     let all = self.game_choices();
@@ -1403,9 +1403,9 @@ impl DexView {
         let mut ry = if full { y_right } else { yy };
         let rx = x2;
 
-        // One coloured tab per game: its Pokédex entry (and its moves below).
+        // One coloured tab per game: its Dex entry (and its moves below).
         let tabs = self.tabs(k);
-        section(gfx, "POKÉDEX ENTRY", rx, ry);
+        section(gfx, "DEX ENTRY", rx, ry);
         if tabs.len() > 1 {
             let t = self.tab.min(tabs.len() - 1);
             let (prev, next) = ((t + tabs.len() - 1) % tabs.len(), (t + 1) % tabs.len());
@@ -1543,7 +1543,7 @@ impl DexView {
         }
         ly += 8.0;
 
-        // Where it's found: the official games (main Pokédex) and each source game's own
+        // Where it's found: the official games (main Dex) and each source game's own
         // places (hacks, fan games).
         let mut found: Vec<(String, Vec<String>)> = Vec::new();
         if self.which.is_none() && k < FAKEMON {
@@ -1754,7 +1754,7 @@ fn ink_on(c: Color) -> Color {
     }
 }
 
-/// The saves' Pokémon as the Pokédex counts them (eggs left out).
+/// The saves' Pokémon as the Dex counts them (eggs left out).
 fn saves_of(reports: &[GameReport]) -> Vec<Save> {
     reports
         .iter()
