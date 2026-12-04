@@ -1075,6 +1075,9 @@ fn sprite(gfx: &mut Gfx, s: Shape, cx: f32, cy: f32, w: f32, h: f32, deg: f32, c
             m.retain(|k, _| !k.0.is_chip());
         }
         let key = (s, pw, ph);
+        if m.get(&key).is_some_and(|t| !t.live()) {
+            m.clear();
+        }
         match m.get_mut(&key) {
             Some(t) => {
                 t.set_blend_mode(if add { BlendMode::Add } else { BlendMode::Blend });
@@ -1166,6 +1169,9 @@ fn silhouette_at(gfx: &mut Gfx, which: usize, cx: f32, bottom: f32, size: f32, w
     collect(gfx);
     SILHOUETTES.with(|m| {
         let mut m = m.borrow_mut();
+        if matches!(&m[which], Some(Some(t)) if !t.live()) {
+            m[which] = None;
+        }
         if m[which].is_none() {
             request(Job::Silhouette(which), true);
             return false;

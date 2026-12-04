@@ -268,7 +268,7 @@ fn icon(gfx: &mut Gfx, species: u16, x: f32, y: f32, size: f32) -> bool {
     }
     ICONS.with(|m| {
         let mut m = m.borrow_mut();
-        if m.len() > 300 {
+        if m.len() > 300 || matches!(m.get(&(species, size as u32)), Some(Some((t, _, _))) if !t.live()) {
             m.clear();
         }
         if !m.contains_key(&(species, size as u32)) && !crate::bank_ui::decode_allowed() {

@@ -30,6 +30,8 @@ pub struct Gfx {
     pub field: Option<(f32, f32, f32, f32)>,
     pub canvas: Canvas<Window>,
     pub tc: TextureCreator<WindowContext>,
+    /// This renderer's number (see `RENDERER`).
+    renderer: u32,
     regular: fontdue::Font,
     bold: fontdue::Font,
     /// Used per character when the main font lacks a glyph (♂ ♀ ★ ✓ …).
@@ -119,19 +121,25 @@ fn load_font(bytes: &'static [u8]) -> Result<fontdue::Font, String> {
     fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).map_err(|e| e.to_string())
 }
 
-/// Is the renderer still there? Its textures go with it, so after that a `Tex` must not
-/// free its own again.
-static RENDERER_ALIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// Which renderer is alive (0: none). Its textures go with it, so a `Tex` from an
+/// earlier one (the window is rebuilt after a 3DS game) must neither be drawn nor freed.
+static RENDERER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static RENDERERS_MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// A texture that frees itself when dropped. Lantern builds SDL with `unsafe_textures`,
 /// where a plain `Texture` is never freed: every sprite, card and text texture a screen
 /// dropped stayed in video memory until new ones could no longer be made (and text, made
 /// on demand, stopped showing).
-pub struct Tex(std::mem::ManuallyDrop<Texture>);
+pub struct Tex(std::mem::ManuallyDrop<Texture>, u32);
 
 impl Tex {
     pub fn new(t: Texture) -> Tex {
-        Tex(std::mem::ManuallyDrop::new(t))
+        Tex(std::mem::ManuallyDrop::new(t), RENDERER.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    /// Made by the renderer in use (caches drop the rest and build them again).
+    pub fn live(&self) -> bool {
+        self.1 == RENDERER.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -152,8 +160,8 @@ impl Drop for Tex {
     fn drop(&mut self) {
         // SAFETY: the texture is taken once, here, and never used again.
         let t = unsafe { std::mem::ManuallyDrop::take(&mut self.0) };
-        if RENDERER_ALIVE.load(std::sync::atomic::Ordering::SeqCst) {
-            // SAFETY: the renderer that made it is still alive (single renderer).
+        if self.live() {
+            // SAFETY: the renderer that made it is still alive.
             unsafe { t.destroy() };
         }
     }
@@ -169,13 +177,16 @@ pub fn texture_from_rgba(tc: &TextureCreator<WindowContext>, img: &RgbaImage) ->
 impl Drop for Gfx {
     fn drop(&mut self) {
         // Runs before the fields go: the canvas (and with it every texture) goes then.
-        RENDERER_ALIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+        // A newer renderer may already be the live one.
+        let _ = RENDERER.compare_exchange(self.renderer, 0, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
 impl Gfx {
     pub fn new(canvas: Canvas<Window>) -> Result<Gfx, String> {
         sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "1");
+        let renderer = RENDERERS_MADE.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        RENDERER.store(renderer, std::sync::atomic::Ordering::SeqCst);
         let tc = canvas.texture_creator();
         let regular = load_font(FONT_REGULAR)?;
         let bold = load_font(FONT_BOLD)?;
@@ -199,7 +210,7 @@ impl Gfx {
             image::Rgba([255, 255, 255, ((1.0 - d).powi(2) * 255.0) as u8])
         });
         let glow = texture_from_rgba(&tc, &glow_img).ok_or("texture")?;
-        let mut g = Gfx { hits: Vec::new(), field: None, canvas, tc, regular, bold, fallback, cjk: None, text: HashMap::new(), ink: HashMap::new(), grad_v, grad_h, circle, s: 1.0, oy: 0.0, view: (1920, 1080), text_skin: crate::skin::current(), glow, rings: HashMap::new(), frame: None, blur: Vec::new(), blurs: 0 };
+        let mut g = Gfx { hits: Vec::new(), field: None, canvas, tc, regular, bold, fallback, cjk: None, text: HashMap::new(), ink: HashMap::new(), grad_v, grad_h, circle, s: 1.0, oy: 0.0, view: (1920, 1080), text_skin: crate::skin::current(), glow, rings: HashMap::new(), frame: None, blur: Vec::new(), blurs: 0, renderer };
         g.update_scale();
         Ok(g)
     }

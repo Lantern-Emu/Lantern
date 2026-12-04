@@ -45,7 +45,7 @@ pub fn draw(gfx: &mut Gfx, icon: Icon, x: f32, y: f32, size: f32) {
     let r = gfx.r(x, y, size, size);
     CACHE.with(|m| {
         let mut m = m.borrow_mut();
-        if m.len() > 40 {
+        if m.len() > 40 || m.get(&key).is_some_and(|t| !t.live()) {
             m.clear();
         }
         if !m.contains_key(&key) {
