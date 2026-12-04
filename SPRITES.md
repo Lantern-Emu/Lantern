@@ -1,6 +1,6 @@
 # Pokémon pictures
 
-The Dragon theme's Garchomp is the one exception: two plain white outlines (standing, flying) built
+The Dragon theme's dragon is the one exception: two plain white outlines (standing, flying) built
 into Lantern (`assets/dragon-*.png`), so it looks the same on every computer.
 
 The Bank (list, tiles, details), the Dex and the gift screen show each Pokémon

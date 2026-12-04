@@ -2152,7 +2152,7 @@ pub fn button_row_right(gfx: &mut Gfx, items: &[(&str, &str, Option<Hit>)], righ
 }
 
 fn hints(gfx: &mut Gfx, items: &[(&str, &str)], xbox: bool) {
-    // The theme's foreground (Garchomp's flight) goes on top of the screen, under the hints.
+    // The theme's foreground (the dragon's flight) goes on top of the screen, under the hints.
     deco::overlay(gfx);
     let mut x = gfx.lw() - MARGIN;
     let y = 1000.0;

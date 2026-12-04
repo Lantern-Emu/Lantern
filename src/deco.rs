@@ -947,7 +947,7 @@ fn strength() -> f32 {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Job {
     Sprite(Shape, u32, u32),
-    /// Garchomp: 0 standing, 1 flying.
+    /// The dragon: 0 standing, 1 flying.
     Silhouette(usize),
 }
 
@@ -1092,9 +1092,9 @@ fn sprite(gfx: &mut Gfx, s: Shape, cx: f32, cy: f32, w: f32, h: f32, deg: f32, c
 }
 
 thread_local! {
-    /// Garchomp's silhouettes: standing (from a picture of it), flying (drawn here).
+    /// The dragon's silhouettes: standing (from a picture of it), flying (drawn here).
     static SILHOUETTES: RefCell<[Option<Option<crate::gfx::Tex>>; 2]> = const { RefCell::new([None, None]) };
-    /// Places Garchomp can perch, as last drawn: the selection, the title, the chips.
+    /// Places the dragon can perch, as last drawn: the selection, the title, the chips.
     static LAST_SEL: RefCell<Option<(f32, f32, f32, f32, f32)>> = const { RefCell::new(None) };
     static LAST_TITLE: RefCell<Option<(f32, f32, f32, f32)>> = const { RefCell::new(None) };
     static CHIPS_NOW: RefCell<Vec<(f32, f32, f32, f32)>> = const { RefCell::new(Vec::new()) };
@@ -1103,11 +1103,11 @@ thread_local! {
     static CARDS: RefCell<HashMap<usize, (f32, f32, f32, f32, f32)>> = RefCell::new(HashMap::new());
 }
 
-/// Garchomp standing: its outline only (a white mask, no colours), built in so it looks
+/// The dragon standing: its outline only (a white mask, no colours), built in so it looks
 /// the same on every computer whatever games each has scanned.
 static STANDING_PNG: &[u8] = include_bytes!("../assets/dragon-standing.png");
 
-/// Garchomp's silhouette: the built-in outline enlarged, smoothed and filled white, so
+/// The dragon's silhouette: the built-in outline enlarged, smoothed and filled white, so
 /// it can be tinted.
 fn silhouette_img() -> Option<RgbaImage> {
     let icon = image::load_from_memory(STANDING_PNG).ok()?.to_rgba8();
@@ -1144,7 +1144,7 @@ fn silhouette_img() -> Option<RgbaImage> {
     }))
 }
 
-/// Garchomp in flight, side on, facing left and climbing a little: a white mask on
+/// The dragon in flight, side on, facing left and climbing a little: a white mask on
 /// transparent, cut from the silhouette the player chose (assets/dragon-flying.png).
 static FLYING_PNG: &[u8] = include_bytes!("../assets/dragon-flying.png");
 
@@ -1187,7 +1187,7 @@ fn silhouette_at(gfx: &mut Gfx, which: usize, cx: f32, bottom: f32, size: f32, w
     })
 }
 
-/// The library tells where each game card is drawn, so Garchomp can ride one.
+/// The library tells where each game card is drawn, so the dragon can ride one.
 pub fn card(i: usize, x: f32, y: f32, w: f32, h: f32) {
     let t = now();
     CARDS.with(|c| {
@@ -1217,11 +1217,11 @@ fn selected_card(t: f32) -> Option<usize> {
     })
 }
 
-/// Garchomp's standing height and its length in flight (the same Garchomp, side on).
+/// The dragon's standing height and its length in flight (the same dragon, side on).
 const TALL: f32 = 84.0;
 const LONG: f32 = 124.0;
 
-/// Somewhere Garchomp can perch.
+/// Somewhere the dragon can perch.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Perch {
     /// On the selected game's title flourish.
@@ -1254,17 +1254,17 @@ fn perch_at(p: Perch, t: f32, lw: f32) -> Option<(f32, f32)> {
     }
 }
 
-/// A button hint for Garchomp to fly to: random, or LANTERN_TEST_CHOMP_CHIP=n (a
+/// A button hint for the dragon to fly to: random, or LANTERN_TEST_DRAGON_CHIP=n (a
 /// test hook).
 fn pick_chip(seed: u32) -> Perch {
-    if let Some(n) = std::env::var("LANTERN_TEST_CHOMP_CHIP").ok().and_then(|v| v.parse().ok()) {
+    if let Some(n) = std::env::var("LANTERN_TEST_DRAGON_CHIP").ok().and_then(|v| v.parse().ok()) {
         return Perch::Chip(n);
     }
     let chips = CHIPS_LAST.with(|c| c.borrow().len()).max(1);
     Perch::Chip((rnd(seed, 93) * chips as f32) as usize)
 }
 
-/// A button hint too near the top of the screen to stand on: Garchomp hangs from it
+/// A button hint too near the top of the screen to stand on: the dragon hangs from it
 /// instead. Its (x, y, w, h) if so.
 fn hang_from(p: Perch) -> Option<(f32, f32, f32, f32)> {
     let Perch::Chip(n) = p else { return None };
@@ -1274,7 +1274,7 @@ fn hang_from(p: Perch) -> Option<(f32, f32, f32, f32)> {
     })
 }
 
-/// What Garchomp is doing.
+/// What the dragon is doing.
 #[derive(Clone, Copy)]
 enum Doing {
     /// Away until this time.
@@ -1286,7 +1286,7 @@ enum Doing {
     Perched { on: Perch, since: f32, landed: (f32, f32), right: bool },
 }
 
-struct Chomp {
+struct Dragon {
     doing: Doing,
     /// Perches still to visit this pass.
     plan: Vec<Perch>,
@@ -1303,10 +1303,10 @@ struct Chomp {
 }
 
 thread_local! {
-    static CHOMP: RefCell<Option<Chomp>> = const { RefCell::new(None) };
+    static DRAGON: RefCell<Option<Dragon>> = const { RefCell::new(None) };
 }
 
-/// Garchomp, every 25 s or so: streaks in from one side and visits the title, the
+/// The dragon, every 25 s or so: streaks in from one side and visits the title, the
 /// selected game and a button hint in turn. On each it lands with a dip, breathes,
 /// turns to face the next, crouches and launches in a fast arc with speed streaks, a
 /// dust cloud and a sonic boom; then it flies off the far side. It remembers where it
@@ -1314,7 +1314,7 @@ thread_local! {
 /// the title changes) it hops straight to where that perch is now, and it steers
 /// toward a perch that moves while it's flying there. Standing and flying are drawn at
 /// the same scale.
-fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
+fn dragon(gfx: &mut Gfx, t: f32, lw: f32) {
     const HOP: f32 = 0.55; // seconds in the air between perches
     const EDGE: f32 = 0.85; // flying in or out
     const STAY: f32 = 3.6; // seconds on a perch
@@ -1336,10 +1336,10 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
     let hang = |gfx: &mut Gfx, x: f32, b: f32, ws: f32, hs: f32, deg: f32, flip: bool| draw_a(gfx, 0, x, b, ws, hs, deg, flip, 1.0, true);
     // Poses blend for a moment as it lands and takes off, instead of swapping.
     const BLEND: f32 = 0.14;
-    CHOMP.with(|c| {
+    DRAGON.with(|c| {
         let mut c = c.borrow_mut();
         // First seen: away for a few seconds.
-        let ch = c.get_or_insert_with(|| Chomp { doing: Doing::Away(t + 4.0), plan: Vec::new(), exit_left: false, passes: 0, booms: Vec::new(), cracks: Vec::new(), from_hang: false });
+        let ch = c.get_or_insert_with(|| Dragon { doing: Doing::Away(t + 4.0), plan: Vec::new(), exit_left: false, passes: 0, booms: Vec::new(), cracks: Vec::new(), from_hang: false });
         // Time can jump back if Motion changes; start over then.
         if let Doing::Away(until) = ch.doing {
             if until - t > GAP + 5.0 {
@@ -1347,7 +1347,7 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
             }
         }
         // Launch from `from` to the next perch in the plan (or off the far edge).
-        let launch = |ch: &mut Chomp, from: (f32, f32), t: f32, boom: bool| {
+        let launch = |ch: &mut Dragon, from: (f32, f32), t: f32, boom: bool| {
             let to = loop {
                 match ch.plan.first().copied() {
                     Some(p) if perch_at(p, t, lw).is_some() => {
@@ -1451,7 +1451,7 @@ fn garchomp(gfx: &mut Gfx, t: f32, lw: f32) {
             }
         }
         ch.booms.retain(|b| t - b.2 < 0.8);
-        // Draw: the take-off effects, then Garchomp.
+        // Draw: the take-off effects, then the dragon.
         for &(fx, fy, at) in &ch.booms {
             let since = t - at;
             let e = since / 0.8;
@@ -1997,7 +1997,7 @@ fn edge(gfx: &mut Gfx, e: Edge, path: &[P], closed: bool, g: f32, bounds: (f32, 
         }
         Edge::Scales => {
             // Two staggered rows of dragon scales, pointing outward, a shimmer passing
-            // along them; Garchomp perched on the corner once they're all in.
+            // along them; the dragon perched on the corner once they're all in.
             let every = 5usize;
             let shimmer = (t * 0.3) % 1.0;
             for row in 0..2 {
@@ -2262,7 +2262,7 @@ fn meteor(gfx: &mut Gfx, t: f32, k: u32, lw: f32) {
     }
 }
 
-/// Drawn in front of a screen's content, just before its button hints: Garchomp's
+/// Drawn in front of a screen's content, just before its button hints: the dragon's
 /// flight, for the Dragon background.
 pub fn overlay(gfx: &mut Gfx) {
     flush_edges(gfx);
@@ -2274,7 +2274,7 @@ pub fn overlay(gfx: &mut Gfx) {
     }
     if look().back == Back::Dragon {
         let lw = gfx.lw();
-        garchomp(gfx, now(), lw);
+        dragon(gfx, now(), lw);
     }
 }
 
@@ -2375,11 +2375,11 @@ pub fn ambient(gfx: &mut Gfx) {
                 }
             }
             Back::Dragon => {
-                // Draco Meteor: now and then a flaming rock streaks down the sky.
+                // Meteors: now and then a flaming rock streaks down the sky.
                 if i < 3 {
                     meteor(gfx, t, i, lw);
                 }
-                // Violet embers drifting up; once, Garchomp gliding across far off.
+                // Violet embers drifting up; once, the dragon gliding across far off.
                 let life = (t * (0.04 + depth * 0.05) + a) % 1.0;
                 let x = c * lw + (t * 1.1 + i as f32).sin() * 30.0;
                 let y = lh - life * (lh + 60.0);
