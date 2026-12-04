@@ -239,7 +239,7 @@ and the website's Download buttons work.
 
 | Thing | Where | Who has it |
 |---|---|---|
-| Lantern code | github.com/magicdongson/lantern (public) | magicdongson; Chris as collaborator |
+| Lantern code | github.com/magicdongson/lantern (public) | magicdongson (owner), simaanc (collaborator) |
 | Website code | github.com/magicdongson/magicdongson.github.io (public) | magicdongson |
 | Google Cloud project `luminous-span-516723-d7` | console.cloud.google.com | the account that created it (the dev's) |
 | Saves account | `lanternsaves@gmail.com`: test account, support + developer contact on the consent screen | the dev |
