@@ -15,6 +15,14 @@
   <img alt="Windows" src="https://img.shields.io/badge/Windows-in%20progress-7088BA">
 </p>
 
+<p align="center">
+  <a href="https://magicdongson.github.io/lantern/"><b>Website</b></a> ·
+  <a href="https://github.com/magicdongson/lantern/releases/latest"><b>Download</b></a> ·
+  <a href="#setup-guide"><b>Setup guide</b></a> ·
+  <a href="docs/SYNC.md"><b>Save sync</b></a> ·
+  <a href="https://magicdongson.github.io/lantern/privacy/"><b>Privacy</b></a>
+</p>
+
 ---
 
 Lantern is a native app (Rust + SDL2) that runs your games through libretro cores:
@@ -336,6 +344,7 @@ newer release, installed only if signed with Lantern's release key
 | [docs/DISCORD.md](docs/DISCORD.md) | showing your game on Discord |
 | [docs/SYNC.md](docs/SYNC.md) | Google Drive save sync between devices |
 | [RELEASING.md](RELEASING.md) | building and signing releases |
+| [magicdongson.github.io/lantern](https://magicdongson.github.io/lantern/) | the website and privacy policy (source: [magicdongson.github.io](https://github.com/magicdongson/magicdongson.github.io)) |
 | [docs/HANDOFF.md](docs/HANDOFF.md) | Drive sync, macOS, website, accounts and release setup: what was done and why |
 
 ## Project layout

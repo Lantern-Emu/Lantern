@@ -11,6 +11,8 @@ the docs in the same commit:
 - `SPRITES.md`: anything about where Pokémon / item pictures come from or PokéSprite import.
 - `docs/NUZLOCKE.md`, `docs/DISCORD.md`: their features.
 - GitHub repo description / topics (`gh repo edit`) when the headline features change.
+- The website (`magicdongson/magicdongson.github.io`, `lantern/index.html`) when headline features change;
+  its privacy policy (`lantern/privacy/`) whenever Lantern sends anything new anywhere.
 
 Check button and key names against the code (`nav_from_event` in `src/main.rs`, each
 screen's hints) rather than older docs.
