@@ -13,7 +13,7 @@ Start with [At a glance](#at-a-glance), then jump to the part you need.
 | Google Cloud project | Published (production), non-sensitive scope only | [Google Cloud](#google-cloud-project) |
 | macOS | Code fixes in; built only by CI; never run on a Mac | [macOS](#macos) |
 | README setup guide | 11 collapsible sections | [README](#readme-setup-guide) |
-| Website + privacy policy | Live at magicdongson.github.io/lantern; set as the repo's homepage and linked from the README | [Website](#website) |
+| Website + privacy policy | Live at lantern-emu.github.io (moved from magicdongson.github.io/lantern); set as the repo's homepage and linked from the README | [Website](#website) |
 | Lantern repo | Made public | [GitHub](#github-repo-settings) |
 | Update signing | Key generated; secrets set in GitHub | [Releases](#releases-and-update-signing) |
 | First release (v0.1.0) | **Published** 2026-12-04 on the third build: AppImage, .dmg, Windows installer | [Releases](#releases-and-update-signing) |
@@ -140,12 +140,12 @@ repo (only in GitHub variables and local `gdrive.toml`) so it can be rotated wit
 | App name | Lantern |
 | Support / developer email | `lanternsaves@gmail.com` (the dedicated saves account) |
 | Logo | **None on purpose**: uploading one forces Google's verification review |
-| Home page | https://magicdongson.github.io/lantern/ |
-| Privacy policy | https://magicdongson.github.io/lantern/privacy/ |
-| Authorized domain | `magicdongson.github.io` |
+| Home page | https://lantern-emu.github.io/ |
+| Privacy policy | https://lantern-emu.github.io/privacy/ |
+| Authorized domain | `lantern-emu.github.io` (**to do in Google Cloud**: the consent screen still lists magicdongson.github.io until changed) |
 
 **If Google asks to verify the domain:** Search Console → HTML file method → add the file it gives to the root of the
-`magicdongson.github.io` repo and push.
+`lantern-emu.github.io` repo and push.
 
 **Rotating the client secret:** Credentials → the client → add a new secret, then update the GitHub variable
 `LANTERN_GDRIVE_CLIENT_SECRET` and local `gdrive.toml` files, release, then delete the old secret.
@@ -180,9 +180,9 @@ points there too.
 
 | | |
 |---|---|
-| Repo | `magicdongson/magicdongson.github.io` (public; separate from Lantern) |
-| Local copy | `~/Projects/magicdongson.github.io` on the dev machine |
-| URLs | `/` redirects to `/lantern/`; `/lantern/` home page; `/lantern/privacy/` privacy policy |
+| Repo | `Lantern-Emu/lantern-emu.github.io` (public; separate from Lantern) |
+| Old site | `magicdongson/magicdongson.github.io` `/lantern/`: should redirect to lantern-emu.github.io |
+| URLs | `/` home page; `/privacy/` privacy policy |
 | Hosting | GitHub Pages, built from `main`, live a minute after each push |
 | Linked from | the Lantern repo's homepage field, the README's top links and Guides table, and Google's consent screen |
 | Editing | clone the repo, edit `lantern/index.html` (one self-contained page: CSS inline, fonts from Google Fonts), push |
@@ -257,7 +257,7 @@ build can still be retried with
 | Thing | Where | Who has it |
 |---|---|---|
 | Lantern code | github.com/Lantern-Emu/Lantern (public) | magicdongson (owner), simaanc (collaborator) |
-| Website code | github.com/magicdongson/magicdongson.github.io (public) | magicdongson |
+| Website code | github.com/Lantern-Emu/lantern-emu.github.io (public) | Lantern-Emu |
 | Google Cloud project `luminous-span-516723-d7` | console.cloud.google.com | the account that created it (the dev's) |
 | Saves account | `lanternsaves@gmail.com`: test account, support + developer contact on the consent screen | the dev |
 | OAuth client secret | GitHub variable + `~/.config/lantern/gdrive.toml` on the dev machine | never in git |
