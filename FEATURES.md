@@ -16,6 +16,7 @@ Last updated: 2026-12-04
 | Pause menu tidy-up | 🟠 | Header and menu in one panel, save name under the title, rows spaced to fit; description beside it. Screenshotted in Platinum (Lantern and HUD styles). Speed dropdown, one Route guide row, DS Screens (Side by side / Stacked / Swap); "Controls for this game" still to do |
 | Fast-forward (2×, 3×, 4×, 8×, Max; hold Tab) | ✅ | |
 | Shiny hunt: 2, 4, 6 or 9 copies at once (Pause → Shiny hunt) | 🟡 | Each copy runs its own core on its own thread, getting your buttons 7 frames after the one before so resets land on different RNG. Copies start from a snapshot with the core's settings (PokéDaisy HUD off stays off), never write your save, play no sound; "Keep game N" carries one into the real game. DS shows top screens (toggle). Not for 3DS. Tested: 9 HeartGold copies, keeping game 3; no real hunt yet |
+| Shiny alert: a shiny wild Pokémon in your game or any shiny-hunt copy opens the pause menu with a notice naming the game, and turns fast-forward off | 🟡 | Uses the battle reader (FireRed, LeafGreen, Emerald and every official DS and 3DS game), once per Pokémon; each copy reads its own battles on its thread, given your party. Tested: notice drawn at 1280×800 on Unbound; a FireRed copy read its wild battle; wild battles read in Black, Black 2, Y, Alpha Sapphire, Sun and Ultra Sun; not yet triggered by a real shiny |
 | Save profiles (several saves per game, ★ favorite) | ✅ | |
 | Start a new save (game menu → Save ▸ → ＋ Start a new save…) and save nicknames (Saves → Nickname…) | 🟡 | A new save starts the game fresh in its own profile and asks you to name it; nicknames live in profiles.toml and replace the profile name on screen. Not yet played through |
 | Long messages shown until dismissed; option descriptions with shiny-hunting notes | ✅ | |
@@ -52,7 +53,7 @@ Last updated: 2026-12-04
 | Wild Pokémon for every official game, FireRed → Ultra Sun | ✅ | Built in, offline (PokeAPI); grass, water, fishing, gifts. Place-less "?" entries left out |
 | Live place + party: FireRed, HeartGold, Black | ✅ | |
 | Live: Platinum, Black 2, LeafGreen, Emerald, Ruby / Sapphire, SoulSilver, White (2) | 🟡 | Platinum addresses are for a later revision than your copy |
-| 3DS games | 🟠 | Lists work; pick the place in the pause menu |
+| 3DS games | 🟡 | Lists work; pick the place in the pause menu. The party (level, HP) is read live through Azahar's own memory functions; where you are isn't yet. Checked in Y, Alpha Sapphire, Sun and Ultra Sun; X, Omega Ruby, Moon and Ultra Moon share their pair's layout |
 | Hacks from their own files: Blaze Black, Heartfelt Gold | ✅ | Hack-specific names included |
 | Unbound | 🟠 | All 165 areas read; place names need you in the game world (untested) |
 | Route guide from the library | ✅ | Official games, Black- and FireRed-based hacks; HGSS hacks need the in-game guide. Places panel with counts; detail panel with icons, levels, rate bars, notes; two columns when wide. Screenshotted in every style and at 900×700 |
@@ -63,8 +64,8 @@ Last updated: 2026-12-04
 
 | Feature | Status | Notes |
 |---|---|---|
-| Nuzlocke tracking (Pause → Nuzlocke), per save profile | 🟡 | First encounter per place, catches, deaths (place, level, foe), wipes; dupes (evolution families) and shiny clauses. Unit-tested, tried on FireRed and Platinum; no full run yet. Ruby / Sapphire and Gen 5 count every new Pokémon as caught where you stand |
-| Battle panel: foe's types, HP, weaknesses, how moves land both ways, trainer's team, Nuzlocke verdict | 🟡 | Checked in battle on FireRed and Platinum (`lantern --probe`); LeafGreen shares FireRed's addresses; Emerald from the decomp, unchecked; HGSS uses Platinum's method, not seen in battle. Generation-correct type chart. Not yet: Gen 5, Ruby / Sapphire, GBA hacks, 3DS, level caps |
+| Nuzlocke tracking (Pause → Nuzlocke), per save profile | 🟡 | First encounter per place, catches, deaths (place, level, foe), wipes; dupes (evolution families) and shiny clauses. Unit-tested, tried on FireRed and Platinum; no full run yet. Ruby / Sapphire count every new Pokémon as caught where you stand; 3DS uses the place picked in Pause → Route guide |
+| Battle panel: foe's types, HP, weaknesses, how moves land both ways, trainer's team, Nuzlocke verdict | 🟡 | Checked in battle on FireRed and Platinum (`lantern --probe`); LeafGreen shares FireRed's addresses; Emerald from the decomp, unchecked; HGSS uses Platinum's method, not seen in battle; Black and Black 2 wild battles checked with `--probe` (parties only, no battlers); Diamond / Pearl use the same scan, unchecked; 3DS wild battles checked in Y, Alpha Sapphire, Sun and Ultra Sun (one foe, level from experience, no HP). Generation-correct type chart. Not yet: Ruby / Sapphire, GBA hacks, trainer battles on Gen 5 / 3DS, level caps |
 | Discord status (Settings → Discord status: Off / Game only / Game, place and battles / Everything) | 🟡 | Local Discord app only (socket incl. Flatpak / Snap / Canary / Vesktop; Windows pipe). Game, time, place, battles, deaths, team size, lead's sprite, team on hover; ≤ 1 update / 5 s, retries every 20 s. Tested against a pretend Discord; not yet on a real profile; Windows untested. Not for PC fan games or the library |
 | `lantern --probe` (developer) | ✅ | Headless run from a state or save with scripted buttons; writes screenshots, RAM and what the readers see |
 

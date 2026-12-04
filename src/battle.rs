@@ -51,15 +51,30 @@ pub struct Battle {
     pub foe: Option<Fighter>,
 }
 
+impl Battle {
+    /// The wild Pokémon you met (the first of the other side), when it's a wild battle.
+    pub fn wild_mon(&self) -> Option<&PartyMon> {
+        self.foes.first().filter(|_| self.wild)
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Kind {
     /// gMain (inBattle is bit 1 of +0x439), gEnemyParty, gBattleTypeFlags, gBattleMons.
     Gen3 { main: u32, enemy: u32, flags: u32, mons: u32 },
-    /// The battle overlay's number; the loaded-overlay table once found.
-    Gen4 { battle_overlay: u32 },
+    /// The battle overlay's number (none known for Diamond / Pearl: the battle's party
+    /// list alone says a battle is on).
+    Gen4 { battle_overlay: Option<u32> },
+    /// Black / White and Black 2 / White 2: the battle's party list, only there in battle.
+    Gen5,
+    /// 3DS: the wild or trainer Pokémon facing you, stored data only (no HP). Its heap
+    /// block (0x30 bytes before) is marked in use ("DU") during the battle and free ("FR")
+    /// after, while the data itself can stay.
+    Ctr { foe: u32 },
     None,
 }
 
+#[derive(Clone)]
 pub struct Reader {
     kind: Kind,
     pub gen: u8,
@@ -73,12 +88,18 @@ const HEAP: std::ops::Range<u32> = 0x0220_0000..0x0240_0000;
 
 impl Reader {
     pub fn new(game: &Game, version: Option<&'static str>) -> Reader {
-        let base = version.or_else(|| crate::routes::base_version(game).filter(|_| game.system == "nds"));
+        let base = version.or_else(|| crate::routes::base_version(game).filter(|_| matches!(game.system.as_str(), "nds" | "3ds")));
         let kind = match (version, base) {
             (Some("firered" | "leafgreen"), _) => Kind::Gen3 { main: 0x0300_30F0, enemy: 0x0202_402C, flags: 0x0202_2B4C, mons: 0x0202_3BE4 },
             (Some("emerald"), _) => Kind::Gen3 { main: 0x0300_22C0, enemy: 0x0202_4744, flags: 0x0202_2FEC, mons: 0x0202_4084 },
-            (_, Some("platinum")) => Kind::Gen4 { battle_overlay: 16 },
-            (_, Some("heartgold" | "soulsilver")) => Kind::Gen4 { battle_overlay: 12 },
+            (_, Some("platinum")) => Kind::Gen4 { battle_overlay: Some(16) },
+            (_, Some("heartgold" | "soulsilver")) => Kind::Gen4 { battle_overlay: Some(12) },
+            (_, Some("diamond" | "pearl")) => Kind::Gen4 { battle_overlay: None },
+            (_, Some("black" | "white" | "black-2" | "white-2")) => Kind::Gen5,
+            (_, Some("x" | "y")) => Kind::Ctr { foe: 0x0880_5614 },
+            (_, Some("omega-ruby" | "alpha-sapphire")) => Kind::Ctr { foe: 0x0880_5638 },
+            (_, Some("sun" | "moon")) => Kind::Ctr { foe: 0x3002_F7B8 },
+            (_, Some("ultra-sun" | "ultra-moon")) => Kind::Ctr { foe: 0x3002_F9A0 },
             _ => Kind::None,
         };
         let gen = match base.and_then(crate::official::game) {
@@ -130,21 +151,32 @@ impl Reader {
                 Some(Battle { wild: f & (1 << 3) == 0, foes, mine, foe })
             }
             Kind::Gen4 { battle_overlay } => {
-                let table = self.overlay_table(core)?;
-                let mut t = [0u8; 64];
-                if !core.read_mem(table, &mut t) {
+                if let Some(id) = battle_overlay {
+                    let table = self.overlay_table(core)?;
+                    let mut t = [0u8; 64];
+                    if !core.read_mem(table, &mut t) {
+                        return None;
+                    }
+                    if !t.chunks_exact(8).any(|p| u32le(p, 0) == id && u32le(p, 4) == 1) {
+                        self.battlers = None;
+                        return None;
+                    }
+                }
+                let heap = read_heap(core)?;
+                self.read_gen4(&heap, party, 236)
+            }
+            Kind::Gen5 => {
+                let heap = read_heap(core)?;
+                self.read_gen4(&heap, party, 220)
+            }
+            Kind::Ctr { foe } => {
+                let mut b = [0u8; 0x30 + 0xE8];
+                if !core.read_mem(foe - 0x30, &mut b) || b[..2] != *b"DU" {
                     return None;
                 }
-                let on = t.chunks_exact(8).any(|p| u32le(p, 0) == battle_overlay && u32le(p, 4) == 1);
-                if !on {
-                    self.battlers = None;
-                    return None;
-                }
-                let mut heap = vec![0u8; (HEAP.end - HEAP.start) as usize];
-                if !core.read_mem(HEAP.start, &mut heap) {
-                    return None;
-                }
-                self.read_gen4(&heap, party)
+                let m = crate::routes::decode_pk67(&b[0x30..], 1025)?;
+                let foes = vec![m];
+                Some(Battle { wild: wild_by_ot(&foes, party), foes, mine: None, foe: None })
             }
             Kind::None => None,
         }
@@ -168,20 +200,21 @@ impl Reader {
         self.overlays
     }
 
-    fn read_gen4(&mut self, heap: &[u8], party: &[PartyMon]) -> Option<Battle> {
+    /// Gen 4 and 5 (`size`: a party Pokémon's bytes, 236 / 220).
+    fn read_gen4(&mut self, heap: &[u8], party: &[PartyMon], size: usize) -> Option<Battle> {
         let mine: HashSet<u32> = party.iter().map(|m| m.pid).collect();
         let addr = |o: usize| HEAP.start + o as u32;
         // Parties on the heap, by address.
         let mut parties = std::collections::HashMap::new();
-        for o in (0..heap.len().saturating_sub(8 + 236)).step_by(4) {
+        for o in (0..heap.len().saturating_sub(8 + size)).step_by(4) {
             if u32le(heap, o) != 6 {
                 continue;
             }
             let n = u32le(heap, o + 4) as usize;
-            if n == 0 || n > 6 || o + 8 + n * 236 > heap.len() {
+            if n == 0 || n > 6 || o + 8 + n * size > heap.len() {
                 continue;
             }
-            let mons: Vec<PartyMon> = (0..n).filter_map(|k| crate::routes::decode_pk45(&heap[o + 8 + k * 236..o + 8 + (k + 1) * 236], 2047)).collect();
+            let mons: Vec<PartyMon> = (0..n).filter_map(|k| crate::routes::decode_pk45(&heap[o + 8 + k * size..o + 8 + (k + 1) * size], 2047)).collect();
             if mons.len() == n {
                 parties.insert(addr(o), mons);
             }
@@ -208,9 +241,14 @@ impl Reader {
             }
         }
         let (foes, kind) = best?;
-        // Battle type: bit 0 is "trainer battle".
-        let wild = kind.map(|k| k & 1 == 0).unwrap_or(true);
-        let (mine_f, foe_f) = self.battlers(heap, party, &foes);
+        let wild = if size == 236 {
+            // Battle type: bit 0 is "trainer battle".
+            kind.map(|k| k & 1 == 0).unwrap_or(true)
+        } else {
+            wild_by_ot(&foes, party)
+        };
+        // Gen 5's battlers aren't laid out like Gen 4's; the parties alone are read.
+        let (mine_f, foe_f) = if size == 236 { self.battlers(heap, party, &foes) } else { (None, None) };
         Some(Battle { wild, foes, mine: mine_f, foe: foe_f })
     }
 
@@ -256,6 +294,17 @@ impl Reader {
         }
         (None, None)
     }
+}
+
+/// The heap where Gen 4 / 5 keep the battle (main RAM's upper half).
+fn read_heap(core: &mut Core) -> Option<Vec<u8>> {
+    let mut heap = vec![0u8; (HEAP.end - HEAP.start) as usize];
+    core.read_mem(HEAP.start, &mut heap).then_some(heap)
+}
+
+/// A wild Pokémon carries the player's trainer IDs; a trainer's carry the trainer's.
+fn wild_by_ot(foes: &[PartyMon], party: &[PartyMon]) -> bool {
+    foes.first().is_some_and(|f| party.iter().any(|m| m.ot == f.ot))
 }
 
 fn moves_bytes(m: &[u16; 4]) -> [u8; 8] {

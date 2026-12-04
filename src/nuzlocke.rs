@@ -224,11 +224,9 @@ impl Tracker {
                 if let Some(s) = out_front {
                     self.last_foe = Some((s, !b.wild, Instant::now()));
                 }
-                if b.wild {
-                    if let Some(f) = b.foes.first() {
-                        if self.wild.as_ref().map(|w| w.1.pid) != Some(f.pid) {
-                            self.wild = Some((place.map(str::to_string), f.clone()));
-                        }
+                if let Some(f) = b.wild_mon() {
+                    if self.wild.as_ref().map(|w| w.1.pid) != Some(f.pid) {
+                        self.wild = Some((place.map(str::to_string), f.clone()));
                     }
                 }
             }
@@ -322,7 +320,7 @@ mod tests {
     use super::*;
 
     fn pm(species: u16, pid: u32, hp: u16) -> PartyMon {
-        PartyMon { species, level: 5, hp, max_hp: 20, shiny: false, egg: false, pid, moves: [0; 4] }
+        PartyMon { species, level: 5, hp, max_hp: 20, shiny: false, egg: false, pid, moves: [0; 4], ot: 0 }
     }
 
     fn wild(foe: PartyMon) -> Battle {

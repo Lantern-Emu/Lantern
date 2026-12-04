@@ -12,8 +12,12 @@
 //! Copies start from a snapshot of the game, never write its save (each has its own
 //! scratch save folder), and play no sound. "Keep copy k" moves that copy's game and
 //! save memory into the real game, which saves as usual.
+//!
+//! Each copy also reads its own battles, so a shiny in any game can pause the hunt.
 
+use crate::battle;
 use crate::retro;
+use crate::routes::PartyMon;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -40,6 +44,8 @@ pub struct Source {
     pub rom: PathBuf,
     pub sys_dir: PathBuf,
     pub overrides: HashMap<String, String>,
+    /// Reads the game's battles (each copy gets its own).
+    pub battles: battle::Reader,
 }
 
 /// A copy's latest picture: tightly packed RGB565 or XRGB8888.
@@ -55,11 +61,14 @@ enum Job {
     Reset,
     LoadState(Arc<Vec<u8>>),
     Snapshot,
+    /// The player's party, which tells their side of a battle from the other.
+    Party(Vec<PartyMon>),
 }
 
 enum Reply {
     Ready(Result<(), String>),
-    Frame(Option<Frame>),
+    /// The latest picture, and a shiny wild Pokémon met since the last one.
+    Frame(Option<Frame>, Option<PartyMon>),
     Snapshot { state: Option<Vec<u8>>, sram: Option<Vec<u8>> },
 }
 
@@ -72,6 +81,8 @@ struct Twin {
     lag: usize,
     pub frame: Option<Frame>,
     pub fresh: bool,
+    /// A shiny wild Pokémon this copy met, not yet taken.
+    shiny: Option<PartyMon>,
 }
 
 pub struct Hunt {
@@ -81,6 +92,8 @@ pub struct Hunt {
     base: usize,
     /// Frames the game has run since the hunt started.
     frames: usize,
+    /// The party last handed to the copies (personality values).
+    party: Vec<u32>,
 }
 
 impl Hunt {
@@ -103,9 +116,9 @@ impl Hunt {
                 .name(format!("hunt-{k}"))
                 .spawn(move || worker(k, lib, save_dir, src, state, sram, jrx, rtx))
                 .map_err(|e| format!("could not start copy {}: {e}", k + 1))?;
-            copies.push(Twin { tx: Some(jtx), rx: rrx, thread: Some(thread), busy: false, lag: k * LAG, frame: None, fresh: false });
+            copies.push(Twin { tx: Some(jtx), rx: rrx, thread: Some(thread), busy: false, lag: k * LAG, frame: None, fresh: false, shiny: None });
         }
-        let hunt = Hunt { copies, history: VecDeque::new(), base: 0, frames: 0 };
+        let hunt = Hunt { copies, history: VecDeque::new(), base: 0, frames: 0, party: Vec::new() };
         for (i, c) in hunt.copies.iter().enumerate() {
             match c.rx.recv() {
                 Ok(Reply::Ready(Ok(()))) => {}
@@ -168,11 +181,12 @@ impl Hunt {
                 continue;
             }
             c.busy = false;
-            if let Ok(Reply::Frame(f)) = c.rx.recv() {
+            if let Ok(Reply::Frame(f, shiny)) = c.rx.recv() {
                 if f.is_some() {
                     c.frame = f;
                     c.fresh = true;
                 }
+                c.shiny = shiny.or(c.shiny.take());
             }
         }
     }
@@ -193,6 +207,23 @@ impl Hunt {
                 let _ = tx.send(job());
             }
         }
+    }
+
+    /// Hands the copies the player's party when it changed (copies share the save, so
+    /// theirs is the same).
+    pub fn set_party(&mut self, party: &[PartyMon]) {
+        let pids: Vec<u32> = party.iter().map(|m| m.pid).collect();
+        if pids != self.party {
+            self.party = pids;
+            let p = party.to_vec();
+            self.send_all(|| Job::Party(p.clone()));
+        }
+    }
+
+    /// Shiny wild Pokémon the copies met: each one's game number (2 = the first copy)
+    /// and the Pokémon.
+    pub fn take_shinies(&mut self) -> Vec<(usize, PartyMon)> {
+        self.copies.iter_mut().enumerate().filter_map(|(i, c)| c.shiny.take().map(|m| (i + 2, m))).collect()
     }
 
     /// Soft-resets every copy (the game is reset by the caller).
@@ -264,6 +295,10 @@ fn worker(
         return;
     }
     let _ = out.send(Reply::Ready(Ok(())));
+    let mut battles = src.battles.clone();
+    let mut party: Vec<PartyMon> = Vec::new();
+    let mut checked = std::time::Instant::now();
+    let mut wild_seen = None;
     while let Ok(job) = jobs.recv() {
         match job {
             Job::Run(inputs) => {
@@ -286,10 +321,23 @@ fn worker(
                     })
                 })
                 .flatten();
-                if out.send(Reply::Frame(frame)).is_err() {
+                // A few times a second, like the game's own battle reading.
+                let mut shiny = None;
+                if checked.elapsed() >= std::time::Duration::from_millis(400) {
+                    checked = std::time::Instant::now();
+                    let b = battles.read(&mut core, &party);
+                    if let Some(m) = b.as_ref().and_then(|b| b.wild_mon()) {
+                        if wild_seen != Some(m.pid) {
+                            wild_seen = Some(m.pid);
+                            shiny = m.shiny.then(|| m.clone());
+                        }
+                    }
+                }
+                if out.send(Reply::Frame(frame, shiny)).is_err() {
                     break;
                 }
             }
+            Job::Party(p) => party = p,
             Job::Reset => core.reset(),
             Job::LoadState(st) => {
                 core.load_state(&st);

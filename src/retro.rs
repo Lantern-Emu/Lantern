@@ -595,11 +595,62 @@ pub struct Core {
     pub av: AvInfo,
     pub name: String,
     pub hw: Option<HwRequest>,
+    /// Azahar (3DS): its own memory functions, since it exposes no memory to libretro.
+    azahar: Option<Azahar>,
     _rom: Vec<u8>,
     _path: CString,
     /// Never unloaded: multithreaded cores (Azahar) crash if their code is unmapped
     /// while their worker threads wind down. Reopening returns the same handle.
     _lib: std::mem::ManuallyDrop<Library>,
+}
+
+/// Azahar's exported C++ functions for reading the running game's memory. The core is
+/// loaded into Lantern's process, so these are called directly (Itanium ABI: `this` first).
+#[derive(Clone, Copy)]
+struct Azahar {
+    system: *mut c_void,
+    kernel_running: unsafe extern "C" fn(*mut c_void) -> bool,
+    memory: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    get_pointer: unsafe extern "C" fn(*const c_void, u32) -> *const u8,
+}
+
+impl Azahar {
+    unsafe fn find(lib: &Library) -> Option<Azahar> {
+        let system: *mut c_void = *lib.get::<*mut c_void>(b"_ZN4Core6System10s_instanceE\0").ok()?;
+        Some(Azahar {
+            system,
+            kernel_running: *lib.get(b"_ZN4Core6System13KernelRunningEv\0").ok()?,
+            memory: *lib.get(b"_ZN4Core6System6MemoryEv\0").ok()?,
+            get_pointer: *lib.get(b"_ZNK6Memory12MemorySystem10GetPointerEj\0").ok()?,
+        })
+    }
+
+    /// Reads the game's memory at virtual address `addr`, page by page (pages aren't
+    /// contiguous on the host).
+    fn read(&self, addr: u32, buf: &mut [u8]) -> bool {
+        const PAGE: usize = 0x1000;
+        unsafe {
+            if !(self.kernel_running)(self.system) {
+                return false;
+            }
+            let mem = (self.memory)(self.system);
+            if mem.is_null() {
+                return false;
+            }
+            let mut done = 0;
+            while done < buf.len() {
+                let a = addr.wrapping_add(done as u32);
+                let n = (PAGE - a as usize % PAGE).min(buf.len() - done);
+                let p = (self.get_pointer)(mem, a);
+                if p.is_null() {
+                    return false;
+                }
+                std::ptr::copy_nonoverlapping(p, buf[done..].as_mut_ptr(), n);
+                done += n;
+            }
+            true
+        }
+    }
 }
 
 macro_rules! sym {
@@ -721,6 +772,7 @@ impl Core {
                 av,
                 name,
                 hw: with_host(|h| h.hw).flatten(),
+                azahar: Azahar::find(&lib),
                 _rom: rom_data,
                 _path: path,
                 _lib: std::mem::ManuallyDrop::new(lib),
@@ -768,6 +820,9 @@ impl Core {
     /// Reads `buf.len()` bytes of the console's memory at bus address `addr`, from the
     /// core's memory maps, or from its main RAM (placed at 0x02000000 on GBA and DS).
     pub fn read_mem(&mut self, addr: u32, buf: &mut [u8]) -> bool {
+        if let Some(a) = &self.azahar {
+            return a.read(addr, buf);
+        }
         let addr = addr as usize;
         let n = buf.len();
         let maps = with_host(|h| h.mem_maps.clone()).unwrap_or_default();

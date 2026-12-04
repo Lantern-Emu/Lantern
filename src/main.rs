@@ -500,6 +500,10 @@ struct Session {
     battle_reader: battle::Reader,
     battle: Option<battle::Battle>,
     battle_check: Instant,
+    /// The wild Pokémon last checked for shininess (its personality value).
+    wild_seen: Option<u32>,
+    /// Why the pause menu opened by itself: a shiny appeared.
+    shiny_alert: Option<String>,
     /// The Nuzlocke run for this game and save profile (nuzlocke.rs).
     nuz: Option<nuzlocke::Tracker>,
     /// Its key: the save file's name.
@@ -597,6 +601,7 @@ impl Session {
             rom: rom.clone(),
             sys_dir: sys_dir.clone(),
             overrides: lib.core_options.clone(),
+            battles: battle::Reader::new(game, routes::version_for(game)),
         });
         Ok(Session {
             hunt: None,
@@ -633,6 +638,8 @@ impl Session {
             battle_reader: battle::Reader::new(game, routes::version_for(game)),
             battle: None,
             battle_check: Instant::now(),
+            wild_seen: None,
+            shiny_alert: None,
             nuz: nuzlocke::Tracker::load(&nuz_key),
             presence: {
                 let level = settings::get().discord_presence;
@@ -1111,6 +1118,16 @@ impl Session {
                     gfx.text(l, 19.0, false, bx + 28.0, y0 + 6.0 + k as f32 * 27.0, rgba(255, 255, 255, 210), Align::Left);
                 }
             }
+            if let Some(msg) = &self.shiny_alert {
+                let gold = rgba(250, 190, 40, 255);
+                let bx = MARGIN - 56.0 + 640.0 + 40.0;
+                let w = 720.0f32.min(lw - bx - MARGIN).max(360.0);
+                rounded_rect(gfx, bx - 3.0, py - 3.0, w + 6.0, 126.0, 19.0, gold);
+                rounded_rect(gfx, bx, py, w, 120.0, 16.0, settings::with_alpha(th.panel, 250));
+                gfx.text("★ SHINY", 18.0, true, bx + 28.0, py + 20.0, gold, Align::Left);
+                let msg = fit_text(gfx, msg, 30.0, true, w - 56.0);
+                gfx.text(&msg, 30.0, true, bx + 28.0, py + 52.0, WHITE, Align::Left);
+            }
             if let Some(p) = &self.menu_popup {
                 p.draw(gfx);
                 hints(gfx, &[("A", "Choose"), ("B", "Close")], self.xbox);
@@ -1184,7 +1201,7 @@ impl Session {
         if !self.guide.locs().is_empty() || self.guide.has_panel() {
             v.push("Route guide");
         }
-        if self.guide.live || self.nuz.is_some() {
+        if self.guide.live || self.guide.reads_party() || self.nuz.is_some() {
             v.push("Nuzlocke");
         }
         v.push("Set as artwork");
@@ -1314,6 +1331,7 @@ impl Session {
     fn close_menu(&mut self) {
         self.menu_popup = None;
         self.menu = None;
+        self.shiny_alert = None;
         self.audio.resume();
         // Buttons still held from the menu aren't new presses in the game.
         self.mapper.resync();
@@ -1326,10 +1344,53 @@ impl Session {
         }
         self.battle_check = Instant::now();
         self.battle = self.battle_reader.read(&mut self.core, &self.guide.party);
+        self.check_shiny();
         self.update_presence();
+        let place = self.run_place();
         let Some(n) = &mut self.nuz else { return Vec::new() };
         let guide = &self.guide;
-        n.update(guide.place.as_deref(), &guide.party, self.battle.as_ref(), self.battle_reader.supported(), &|s| guide.species_label(s))
+        n.update(place.as_deref(), &guide.party, self.battle.as_ref(), self.battle_reader.supported(), &|s| guide.species_label(s))
+    }
+
+    /// Where the Nuzlocke run counts you as being: the place read from the game, or in
+    /// games Lantern can't follow (3DS), the one picked in Pause → Route guide.
+    fn run_place(&self) -> Option<String> {
+        let guide = &self.guide;
+        if guide.live {
+            return guide.place.clone();
+        }
+        self.pinned.and_then(|i| guide.locs().get(i)).map(|l| l.name.to_string())
+    }
+
+    /// A new shiny wild Pokémon, in this game or any shiny-hunt copy, pauses the game so
+    /// it isn't missed while fast-forwarding. Fast-forward goes back to normal speed.
+    fn check_shiny(&mut self) {
+        let mut found = Vec::new();
+        if let Some(m) = self.battle.as_ref().and_then(|b| b.wild_mon()) {
+            if self.wild_seen != Some(m.pid) {
+                self.wild_seen = Some(m.pid);
+                if m.shiny {
+                    found.push((1, m.species));
+                }
+            }
+        }
+        if let Some(h) = &mut self.hunt {
+            h.set_party(&self.guide.party);
+            found.extend(h.take_shinies().into_iter().map(|(game, m)| (game, m.species)));
+        }
+        let Some(&(game, species)) = found.first() else { return };
+        let name = self.guide.species_label(species);
+        self.shiny_alert = Some(match (&self.hunt, found.len()) {
+            (None, _) => format!("A shiny {name} appeared!"),
+            (Some(_), 1) => format!("A shiny {name} appeared in game {game}!"),
+            (Some(_), _) => {
+                let games: Vec<String> = found.iter().map(|(g, _)| g.to_string()).collect();
+                format!("Shinies appeared in games {}!", games.join(", "))
+            }
+        });
+        self.ff = None;
+        self.menu = Some(0);
+        self.audio.pause();
     }
 
     /// Hands the Discord status the latest reading (every couple of seconds; the
@@ -1556,7 +1617,7 @@ impl Session {
         y += tsize + 14.0;
         // Nuzlocke: what this place means for the run.
         if let (false, Some(n)) = (full, &self.nuz) {
-            let (txt, c) = nuz_place_line(&n.run, self.guide.place.as_deref(), &|s| self.guide.species_label(s));
+            let (txt, c) = nuz_place_line(&n.run, self.run_place().as_deref(), &|s| self.guide.species_label(s));
             let txt = fit_text(gfx, &txt, 17.0, true, iw);
             gfx.text(&txt, 17.0, true, x0, y - 4.0, c, Align::Left);
             y += 28.0;
@@ -1666,7 +1727,7 @@ impl Session {
                 if let (true, Some(n)) = (b.wild, &self.nuz) {
                     if n.run.active() {
                         use nuzlocke::CatchRule as C;
-                        let (t, c) = match n.run.catch_rule(self.guide.place.as_deref(), m) {
+                        let (t, c) = match n.run.catch_rule(self.run_place().as_deref(), m) {
                             C::Allowed => ("Nuzlocke: first encounter here, catch it!".to_string(), good),
                             C::Shiny => ("Nuzlocke: shiny! Catch it (shiny clause)".to_string(), rgba(255, 215, 90, 255)),
                             C::Dupe => ("Nuzlocke: you already have its family, so this one doesn't count (dupes clause)".to_string(), meh),
@@ -2026,12 +2087,12 @@ fn describe_option(item: &str, era: &str) -> String {
         "Resume" => "Back to the game.".into(),
         "Save state" => "Takes a snapshot of this exact moment, separate from the game's own save (one snapshot per save profile; making a new one replaces the old). Handy before a tough battle or a shiny attempt.".into(),
         "Load state" => format!("Jumps back to the snapshot you saved with Save state. For shiny hunting: Save state right before talking to the Pokémon, and Load state if it isn't shiny.{}", rng_note),
-        "Speed" => "Runs the game faster: 2×, 3×, 4×, 8× or Max (as fast as this computer can), until you set it back to Normal. Sound is muted meanwhile. Holding Tab fast-forwards at the speed set in Settings.".into(),
+        "Speed" => "Runs the game faster: 2×, 3×, 4×, 8× or Max (as fast as this computer can), until you set it back to Normal. Sound is muted meanwhile. Holding Tab fast-forwards at the speed set in Settings. A shiny wild Pokémon (in any shiny-hunt game too) pauses the game and sets the speed back to Normal (FireRed, LeafGreen, Emerald and every official DS and 3DS game).".into(),
         "Set as artwork" => "Saves what's on screen right now as this game's cover and background in the library. Works offline; title screens make great covers.".into(),
-        "Nuzlocke" => "Tracks a Nuzlocke run as you play: the first Pokémon you meet in each place is the only one you may catch, and a Pokémon that faints is gone for good. Lantern files your catches under their places, marks places whose encounter you've used, records who fainted, where and to what, and ends the run if your whole party faints. Dupes clause: a first encounter with a family you already caught doesn't count. Shiny clause: shinies can always be caught. The panel beside the game shows the run, and in battles (FireRed, LeafGreen, Emerald, Platinum, HeartGold, SoulSilver) whether you may catch what's in front of you. Kept per save profile.".into(),
+        "Nuzlocke" => "Tracks a Nuzlocke run as you play: the first Pokémon you meet in each place is the only one you may catch, and a Pokémon that faints is gone for good. Lantern files your catches under their places, marks places whose encounter you've used, records who fainted, where and to what, and ends the run if your whole party faints. Dupes clause: a first encounter with a family you already caught doesn't count. Shiny clause: shinies can always be caught. The panel beside the game shows the run, and in battles (FireRed, LeafGreen, Emerald and every official DS and 3DS game) whether you may catch what's in front of you. On 3DS, Lantern can't tell where you are: pick the place in Pause → Route guide. Kept per save profile.".into(),
         "Route guide" => "Every wild Pokémon in every place in this game: grass, caves, surfing, fishing, gifts and one-time encounters, with levels and how often each appears; it opens on where you are. The panel beside the game shows where you are, your party and what can appear there, and follows you as you walk in most GBA and DS games (and hacks built on them). Panel shortcut: H, or click the right stick (left stick on a Steam Deck). Works offline.".into(),
         "Screens" => "DS only: the two screens side by side (biggest on a wide monitor) or stacked like the console, and which one comes first. Swap shortcut: F3, or click the left stick.".into(),
-        "Shiny hunt" => format!("Runs 2, 4, 6 or 9 copies of this game side by side, all following your buttons, so each soft reset checks several Pokémon at once. Each copy gets your input a few frames later than the one before, so it lands on a different random number and a different Pokémon. Best for soft-reset hunts (starters, legendaries, gifts): save in-game in front of the Pokémon, start the hunt, and Reset until one game shows a shiny. Then pick Keep game N here to carry that game into this one; save in-game to keep it. Only game 1 plays sound and writes your save. Copies can drift apart while walking around. Needs a fast computer for many DS games.{}", rng_note),
+        "Shiny hunt" => format!("Runs 2, 4, 6 or 9 copies of this game side by side, all following your buttons, so each soft reset checks several Pokémon at once. Each copy gets your input a few frames later than the one before, so it lands on a different random number and a different Pokémon. Best for soft-reset hunts (starters, legendaries, gifts): save in-game in front of the Pokémon, start the hunt, and Reset until one game shows a shiny. Then pick Keep game N here to carry that game into this one; save in-game to keep it. A shiny wild Pokémon in any game pauses the hunt and says which game (FireRed, LeafGreen, Emerald and every official DS game). Only game 1 plays sound and writes your save. Copies can drift apart while walking around. Needs a fast computer for many DS games.{}", rng_note),
         "Reset" => format!("Restarts the game like turning the console off and on. Anything since your last in-game save is lost; your in-game save is kept. This is the classic soft reset for shiny hunting: save in-game right before the encounter, check it, Reset if it isn't shiny.{}", rng_note),
         "Quit to library" => "Leaves the game. Your in-game save is kept and written to disk; progress since your last in-game save is lost unless you made a Save state.".into(),
         _ => String::new(),

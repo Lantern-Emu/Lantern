@@ -97,8 +97,10 @@ used, under a header with the start date, catches, deaths and clauses.
 | Ruby, Sapphire | ✓ | | |
 | Platinum | ✓ | ✓ | ✓ (checked) |
 | HeartGold, SoulSilver and HGSS hacks | ✓ | ✓ | ✓ (method checked on Platinum) |
-| Black, White, Black 2, White 2 and hacks | ✓ | | |
-| GBA hacks (Unbound…), 3DS, PC fan games | | | |
+| Diamond, Pearl | | ✓ (unchecked) | ✓ (unchecked) |
+| Black, White, Black 2, White 2 and hacks | ✓ | ✓ | ✓ (no battlers: party HP only) |
+| X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon | ✓ (place picked in Pause → Route guide) | ✓ | ✓ (no foe HP) |
+| GBA hacks (Unbound…), PC fan games | | | |
 
 Without battle reading, every new Pokémon counts as caught where you stand (gifts too),
 failed encounters go unnoticed, and deaths have no killer.
@@ -177,6 +179,27 @@ loaded, the heap (`0x02200000`–`0x02400000`) is scanned for:
 - battlers, 0xC0 each, yours first (species +0, moves +0xC, stat stages +0x18, types
   +0x24/25, level +0x34, HP +0x4C, max HP +0x50), found by a party Pokémon's species and
   moves.
+
+**Diamond / Pearl** use the same heap scan without the overlay check (their battle
+overlay isn't known yet).
+
+**Gen 5** (Black / White, Black 2 / White 2) keeps the same party lists on the heap, with
+220-byte Pokémon, and only during a battle, so no overlay check is needed. Wild or
+trainer comes from the foe's trainer IDs (a wild Pokémon carries yours).
+
+**3DS** games are read through Azahar's own exported functions
+(`Core::System::s_instance`, `System::Memory()`, `MemorySystem::GetPointer`), since it
+gives libretro no memory. Addresses are the game's virtual addresses:
+
+| | X / Y | Omega Ruby / Alpha Sapphire | Sun / Moon | Ultra Sun / Ultra Moon |
+|---|---|---|---|---|
+| First party Pokémon | `0x08CE1CF8` | `0x08CF727C` | `0x34195E10` | `0x33F7FA44` |
+| The Pokémon you're facing | `0x08805614` | `0x08805638` | `0x3002F7B8` | `0x3002F9A0` |
+
+Party Pokémon are 0x1E4 apart: 232 bytes of stored data, with level / HP 0x158 bytes in
+(both encrypted with the encryption constant, as in a PK6 / PK7). The foe is stored data
+only; its heap block header 0x30 bytes before reads `DU` during the battle and `FR`
+after, which decides whether a battle is on.
 
 Gen 3 / 4 types have "???" at 9; Lantern shifts them into its own order.
 

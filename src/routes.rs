@@ -380,6 +380,9 @@ pub struct PartyMon {
     pub pid: u32,
     /// Move ids (0 = empty slot).
     pub moves: [u16; 4],
+    /// Trainer ID and secret ID (SID in the high half). A wild Pokémon in battle has
+    /// the player's, a trainer's Pokémon its trainer's.
+    pub ot: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -392,6 +395,8 @@ enum Reader {
     Gen5 { game_system: u32, save_control: u32 },
     /// A GBA hack: SaveBlock1 pointer (map group / number at +4 / +5) and gMapHeader.
     Gen3Hack { sb1_ptr: u32, map_header: u32 },
+    /// 3DS (Gen 6 / 7): the first party Pokémon (see `read_ctr_party`).
+    Ctr { party: u32, max: u16 },
     None,
 }
 
@@ -432,7 +437,7 @@ impl Tracker {
         // follow where you are and your party (GBA hacks like Unbound redo both).
         let base_any = base_version(game);
         let hack = version.is_none() && base_any.is_some();
-        let base = base_any.filter(|_| version.is_some() || game.system == "nds");
+        let base = base_any.filter(|_| version.is_some() || matches!(game.system.as_str(), "nds" | "3ds"));
         let (mut reader, places) = match base {
             Some("firered" | "leafgreen") => (Reader::Gen3 { map_header: 0x02036DFC, party: 0x02024284, count: 0x02024029 }, table(GEN3_MAPSEC)),
             Some("emerald") => (Reader::Gen3 { map_header: 0x02037318, party: 0x020244EC, count: 0x020244E9 }, table(GEN3_MAPSEC)),
@@ -447,6 +452,10 @@ impl Tracker {
             Some("white") => (Reader::Gen5 { game_system: 0x02146268, save_control: 0x020A72B8 }, table(PLACES_BW)),
             Some("black-2") => (Reader::Gen5 { game_system: 0x021410F4, save_control: 0x0209A338 }, table(PLACES_B2)),
             Some("white-2") => (Reader::Gen5 { game_system: 0x02141134, save_control: 0x0209A378 }, table(PLACES_B2)),
+            Some("x" | "y") => (Reader::Ctr { party: 0x08CE_1CF8, max: 721 }, HashMap::new()),
+            Some("omega-ruby" | "alpha-sapphire") => (Reader::Ctr { party: 0x08CF_727C, max: 721 }, HashMap::new()),
+            Some("sun" | "moon") => (Reader::Ctr { party: 0x3419_5E10, max: 807 }, HashMap::new()),
+            Some("ultra-sun" | "ultra-moon") => (Reader::Ctr { party: 0x33F7_FA44, max: 807 }, HashMap::new()),
             _ => (Reader::None, HashMap::new()),
         };
         // Hacks: read their wild Pokémon from the ROM, off the main thread.
@@ -479,7 +488,8 @@ impl Tracker {
             rom_locs: None,
             rom_data: None,
             version,
-            live: !matches!(reader, Reader::None),
+            // 3DS: the party is read, but not where you are.
+            live: !matches!(reader, Reader::None | Reader::Ctr { .. }),
             reader,
             places,
             place: None,
@@ -488,6 +498,11 @@ impl Tracker {
             last: Instant::now() - Duration::from_secs(5),
             last_try_groups: Instant::now(),
         }
+    }
+
+    /// Whether Lantern reads the party in this game (for the Nuzlocke run).
+    pub fn reads_party(&self) -> bool {
+        !matches!(self.reader, Reader::None | Reader::Gen3Hack { .. })
     }
 
     /// Whether there's anything to show beside the game.
@@ -585,7 +600,7 @@ impl Tracker {
 
     /// Re-reads the game's memory (at most a few times a second).
     pub fn poll(&mut self, core: &mut Core) {
-        if !(self.live || self.rom_pending) || self.last.elapsed() < Duration::from_millis(400) {
+        if !(self.live || self.rom_pending || self.reads_party()) || self.last.elapsed() < Duration::from_millis(400) {
             return;
         }
         self.last = Instant::now();
@@ -624,6 +639,7 @@ impl Tracker {
                 let party = img.map(|img| read_nds_party(core, img + 0x18E00, 220, max)).unwrap_or_default();
                 (zone.and_then(|z| self.places.get(&(z as u32)).map(|s| s.to_string())), party)
             }
+            Reader::Ctr { party, max } => (None, read_ctr_party(core, party, self.max_species(max))),
             Reader::None => (None, Vec::new()),
         };
         // Keep the last good party while the game is mid-update (it decrypts in place).
@@ -639,6 +655,54 @@ impl Tracker {
             }
         }
     }
+}
+
+/// 3DS party: six Pokémon objects 0x1E4 bytes apart, each its stored data (232 bytes,
+/// encrypted) with its level and HP 0x158 bytes in (encrypted the same way). The same
+/// in X / Y, Omega Ruby / Alpha Sapphire, Sun / Moon and Ultra Sun / Ultra Moon.
+fn read_ctr_party(core: &mut Core, first: u32, max: u16) -> Vec<PartyMon> {
+    let mut out = Vec::new();
+    for k in 0..6 {
+        let at = first + k * 0x1E4;
+        let mut b = [0u8; 0x104];
+        if !core.read_mem(at, &mut b[..0xE8]) || !core.read_mem(at + 0x158, &mut b[0xE8..]) {
+            break;
+        }
+        match decode_pk67(&b, max).filter(|m| (1..=100).contains(&m.level) && m.hp <= m.max_hp) {
+            Some(m) => out.push(m),
+            None => break,
+        }
+    }
+    out
+}
+
+/// One Pokémon in the 3DS games' format (PK6 / PK7): a party one (260 bytes) with its
+/// stats, or a stored one (232 bytes), whose level comes from its experience and whose HP
+/// isn't known (`hp` 1, `max_hp` 0).
+pub(crate) fn decode_pk67(b: &[u8], max_species: u16) -> Option<PartyMon> {
+    if b.len() < 0xE8 {
+        return None;
+    }
+    let u = crate::bank::gen67::plain(b)?;
+    let w16 = |o: usize| u16::from_le_bytes([u[o], u[o + 1]]);
+    let w32 = |o: usize| u32::from_le_bytes([u[o], u[o + 1], u[o + 2], u[o + 3]]);
+    let species = w16(0x08);
+    if species == 0 || species > max_species {
+        return None;
+    }
+    let (pid, ot) = (w32(0x18), w32(0x0C));
+    let (level, hp, max_hp) = if u.len() >= 0x104 { (u[0xEC], w16(0xF0), w16(0xF2)) } else { (dex().level(species, w32(0x10)), 1, 0) };
+    Some(PartyMon {
+        species,
+        level,
+        hp,
+        max_hp,
+        shiny: ((ot & 0xFFFF) ^ (ot >> 16) ^ (pid & 0xFFFF) ^ (pid >> 16)) < 16,
+        egg: (w32(0x74) >> 30) & 1 == 1,
+        pid,
+        moves: [0x5A, 0x5C, 0x5E, 0x60].map(w16),
+        ot,
+    })
 }
 
 pub(crate) fn read_gen3_party(core: &mut Core, party: u32, count: u32) -> Vec<PartyMon> {
@@ -671,6 +735,7 @@ pub(crate) fn read_gen3_party_n(core: &mut Core, party: u32, n: u8) -> Vec<Party
                 egg: m.egg,
                 pid: u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
                 moves: gen3_moves(b),
+                ot: u32::from_le_bytes([b[4], b[5], b[6], b[7]]),
             })
         })
         .collect()
@@ -742,6 +807,7 @@ pub(crate) fn decode_pk45(b: &[u8], max_species: u16) -> Option<PartyMon> {
         egg: (ivw >> 30) & 1 == 1,
         pid,
         moves,
+        ot: otid,
     })
 }
 

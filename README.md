@@ -40,6 +40,7 @@ move them between games from FireRed to Ultra Sun.
 - Google Drive save sync (game menu → Misc., or Settings → Google Drive saves): carry saves between computers and a Steam Deck ([docs/SYNC.md](docs/SYNC.md)).
 - Saves → Import saves… takes a zip / 7z / rar, folder or file: .sav, .srm, DeSmuME .dsv / gzipped .dsz, .sa1, .rxdata; or a save from Google Drive (synced ones, or any file by its share link).
 - Shiny hunt: 2–9 copies of a GBA or DS game side by side, each a few frames apart; keep the one that hits.
+- A shiny wild Pokémon, in your game or any shiny-hunt copy, pauses the game with a notice saying which game and turns fast-forward off (FireRed, LeafGreen, Emerald and every official DS and 3DS game).
 
 **🗺️ Route guide**
 - Every wild Pokémon in every official game, FireRed to Ultra Sun, offline; browsable from the library with icons, levels and encounter-rate bars, in two columns on wide screens.
@@ -47,7 +48,7 @@ move them between games from FireRed to Ultra Sun.
 
 **⚔️ Nuzlocke, battles, Discord** ([Nuzlocke guide](docs/NUZLOCKE.md), [Discord guide](docs/DISCORD.md))
 - Pause → Nuzlocke tracks first encounters, catches, deaths (where, to what) and wipes, with dupes and shiny clauses.
-- In battle the panel shows the foe's types and weaknesses, how moves land both ways, and whether your Nuzlocke lets you catch it (Gen 3 FRLGE, Platinum, HGSS).
+- In battle the panel shows the foe's types and weaknesses, how moves land both ways, and whether your Nuzlocke lets you catch it (FireRed, LeafGreen, Emerald and every official DS and 3DS game; no HP bar on 3DS).
 - Optional Discord status with your game, place, battles and team (off by default; local Discord app only).
 
 **📦 Bank and Dex**
