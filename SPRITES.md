@@ -1,7 +1,7 @@
 # Pokémon pictures
 
 The Dragon theme's Garchomp is the one exception: two plain white outlines (standing, flying) built
-into Lantern (`assets/garchomp-*.png`), so it looks the same on every computer.
+into Lantern (`assets/dragon-*.png`), so it looks the same on every computer.
 
 The Bank (list, tiles, details), the Dex and the gift screen show each Pokémon
 the same way, at one scale. Lantern ships no Pokémon images: every picture comes from

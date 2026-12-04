@@ -1105,7 +1105,7 @@ thread_local! {
 
 /// Garchomp standing: its outline only (a white mask, no colours), built in so it looks
 /// the same on every computer whatever games each has scanned.
-static STANDING_PNG: &[u8] = include_bytes!("../assets/garchomp-standing.png");
+static STANDING_PNG: &[u8] = include_bytes!("../assets/dragon-standing.png");
 
 /// Garchomp's silhouette: the built-in outline enlarged, smoothed and filled white, so
 /// it can be tinted.
@@ -1145,8 +1145,8 @@ fn silhouette_img() -> Option<RgbaImage> {
 }
 
 /// Garchomp in flight, side on, facing left and climbing a little: a white mask on
-/// transparent, cut from the silhouette the player chose (assets/garchomp-flying.png).
-static FLYING_PNG: &[u8] = include_bytes!("../assets/garchomp-flying.png");
+/// transparent, cut from the silhouette the player chose (assets/dragon-flying.png).
+static FLYING_PNG: &[u8] = include_bytes!("../assets/dragon-flying.png");
 
 fn flying_img() -> Option<RgbaImage> {
     image::load_from_memory(FLYING_PNG).ok().map(|i| i.to_rgba8())
