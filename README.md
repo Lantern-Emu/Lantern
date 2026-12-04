@@ -232,7 +232,7 @@ Play on a PC, carry on on a Steam Deck or Mac. Full details: [docs/SYNC.md](docs
 4. On every other device, do the same with the **same account**: saves already on Drive come down.
 5. From then on: **Sync this game's saves now** (or **Sync every game's saves**, or Settings → **Sync all games now**) before you stop playing, and again on the device you pick up.
 
-Newest wins per save file; a local save is backed up before it's replaced. Saves go in a **Lantern Saves** folder on Drive. Building Lantern yourself? You need your own Google API client first ([docs/SYNC.md](docs/SYNC.md#the-google-api-client-once-by-whoever-builds-lantern)).
+Newest wins per save file; a local save is backed up before it's replaced. Saves go in **Lantern Saves** on Drive, a folder per game. Building Lantern yourself? You need your own Google API client first ([docs/SYNC.md](docs/SYNC.md#the-google-api-client-once-by-whoever-builds-lantern)).
 </details>
 
 <details>

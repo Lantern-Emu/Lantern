@@ -112,7 +112,7 @@ repo (only in GitHub variables and local `gdrive.toml`) so it can be rotated wit
 |---|---|
 | `<config>/gdrive.toml` (`~/.config/lantern`, `%APPDATA%\lantern`, `~/Library/Application Support/lantern`) | optional client, refresh token, linked address. Mode 600 on Linux / macOS |
 | `<data>/bank/backups/<game>/` | local saves replaced by a download |
-| Drive: `Lantern Saves/<rom>.srm`, `<rom>@<profile>.srm` | the synced saves, `appProperties.title` = game title |
+| Drive: `Lantern Saves/<game title>/<rom>.srm`, `<rom>@<profile>.srm` | the synced saves, `appProperties.title` = game title. Matching searches every folder (ROM name, then title); new files go in the title's folder (`Tree::game_folder`); files loose in the top folder (v0.1.2 and older) are moved into it (`move_file`) |
 
 ### Tested so far
 

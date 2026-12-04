@@ -186,7 +186,7 @@ Last updated: 2026-12-04
 
 | Feature | Status | Notes |
 |---|---|---|
-| Google Drive sync of battery saves (game menu → Misc. → Sync saves, or Settings → Google Drive saves) | 🟡 | Device-code sign-in (works in Game Mode) with a tap / click button that opens google.com/device and copies the code, `drive.file` scope, newest file wins, local copy backed up before it's replaced. Menu, Settings row and dropdown, and the no-client message screenshotted; not yet run against Drive (needs a Google API client) |
+| Google Drive sync of battery saves (game menu → Misc. → Sync saves, or Settings → Google Drive saves) | 🟡 | Device-code sign-in (works in Game Mode) with a tap / click button that opens google.com/device and copies the code, `drive.file` scope, newest file wins, local copy backed up before it's replaced. Saves in a folder per game; older loose saves moved in. Two-device round trip run against real Drive (temp devices: main + profile save, times kept, loose-save move); not yet on a Steam Deck or Mac |
 
 ## macOS
 
