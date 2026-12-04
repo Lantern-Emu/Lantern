@@ -12,7 +12,9 @@ use sdl2::event::Event;
 use sdl2::keyboard::Keycode;
 use sdl2::pixels::Color;
 use std::path::{Path, PathBuf};
+use crate::unpack::{self, Progress};
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
@@ -74,6 +76,8 @@ enum Job {
     Saved(Result<(), String>, String),
     /// Several files added at once: (summary, last title added)
     Batch((String, Option<String>)),
+    /// Ticked files sized up before adding: the files, their folder, a warning if slow.
+    BatchCheck(Vec<PathBuf>, PathBuf, Option<String>),
     /// Library games a patch could go onto.
     PatchGames(PathBuf, Vec<(String, PathBuf, Option<bool>)>),
     /// A game file picked for a patch, and whether the patch was made for it.
@@ -87,16 +91,23 @@ enum Job {
 }
 
 /// Adds several files one after another with the automatic setup, and sums it up.
-fn add_many(files: Vec<PathBuf>, lib: &Library) -> (String, Option<String>) {
+/// A cancel stops before the next file (the one being unpacked is cleaned up).
+fn add_many(files: Vec<PathBuf>, lib: &Library, p: &Progress) -> (String, Option<String>) {
     let mut lines = Vec::new();
     let mut last = None;
     let mut lib = lib.clone();
-    for f in files {
+    let n = files.len();
+    for (i, f) in files.into_iter().enumerate() {
         let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if p.cancelled() {
+            lines.push(format!("Stopped: {} not added.", if n - i == 1 { "1 file".to_string() } else { format!("{} files", n - i) }));
+            break;
+        }
+        p.set_note(format!("{} of {n}: {name}", i + 1));
         let mut det = addgame::detect(&f, &lib);
         if let Ok(d) = &det {
             if d.what == What::Archive {
-                det = addgame::unpack(d).and_then(|p| addgame::detect(&p, &lib));
+                det = addgame::unpack(d, p).and_then(|p| addgame::detect(&p, &lib));
             }
         }
         let r = det.and_then(|d| {
@@ -116,6 +127,7 @@ fn add_many(files: Vec<PathBuf>, lib: &Library) -> (String, Option<String>) {
                     lib = l;
                 }
             }
+            Err(e) if e == unpack::CANCELLED => {}
             Err(e) => lines.push(format!("✗ {name}: {e}")),
         }
     }
@@ -212,7 +224,10 @@ enum Page {
     Home,
     /// use_here: this folder is itself a PC game
     Browse { dir: PathBuf, entries: Vec<Entry>, use_here: bool },
-    Working { label: String, rx: Receiver<Job>, since: Instant },
+    /// `progress`: work that can be cancelled and watched (unpacking).
+    Working { label: String, rx: Receiver<Job>, since: Instant, progress: Option<Arc<Progress>> },
+    /// Ticked files that take a while to add: go ahead? (`dir`: the folder to go back to)
+    BatchAsk { files: Vec<PathBuf>, dir: PathBuf, text: String },
     Confirm { det: Detected, copy: bool },
     /// Several patches came in one archive: which one?
     PatchPick { patches: Vec<PathBuf> },
@@ -273,6 +288,8 @@ pub struct AddView {
     pub close_now: bool,
     /// Opened on one task from the library's game menu: back at Home means done.
     pub direct: bool,
+    /// Unpack progress as last measured: (folder, when it was first seen, bytes, when measured).
+    meter: Option<(PathBuf, Instant, u64, Instant)>,
 }
 
 impl AddView {
@@ -295,6 +312,7 @@ impl AddView {
             popup: None,
             previews: Vec::new(),
             preview_key: (usize::MAX, Vec::new()),
+            meter: None,
             glass: None,
             typing: false,
             toast: None,
@@ -354,7 +372,45 @@ impl AddView {
         std::thread::spawn(move || {
             let _ = tx.send(f());
         });
-        self.go(Page::Working { label: label.into(), rx, since: Instant::now() });
+        self.go(Page::Working { label: label.into(), rx, since: Instant::now(), progress: None });
+    }
+
+    /// Like `work`, for work that can be cancelled and shows its progress.
+    fn work_stoppable(&mut self, label: &str, f: impl FnOnce(&Progress) -> Job + Send + 'static) {
+        let (tx, rx) = channel();
+        let progress = Arc::new(Progress::default());
+        let p = progress.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(f(&p));
+        });
+        self.go(Page::Working { label: label.into(), rx, since: Instant::now(), progress: Some(progress) });
+    }
+
+    /// Cancels the work on screen; it says when it has stopped.
+    fn cancel_work(&mut self) {
+        if let Page::Working { progress: Some(p), .. } = &self.page {
+            p.cancel();
+        }
+    }
+
+    /// Adds the ticked files, warning first when that takes a while.
+    fn add_ticked(&mut self, files: Vec<PathBuf>, dir: PathBuf, checked: bool) {
+        let lib = self.lib.clone();
+        if !checked {
+            self.work("Checking the files…", move || {
+                let (mut bytes, mut secs) = (0, 0.0);
+                for f in &files {
+                    let copy = !f.starts_with(home().join("Downloads"));
+                    let (b, t) = unpack::estimate(f, copy);
+                    bytes += b;
+                    secs += t;
+                }
+                let w = unpack::warning(bytes, secs).map(|w| format!("⚠ {} files · {w}. Games already added stay if you cancel.", files.len()));
+                Job::BatchCheck(files, dir, w)
+            });
+            return;
+        }
+        self.work_stoppable("Adding your games…", move |p| Job::Batch(add_many(files, &lib, p)));
     }
 
     fn start_browse(&mut self, want: Want, dir: PathBuf) {
@@ -484,6 +540,7 @@ impl AddView {
                 v
             }
             Page::Working { .. } => vec![],
+            Page::BatchAsk { .. } => vec![("Add them".into(), String::new(), true), ("Cancel".into(), String::new(), true)],
             Page::Confirm { det, copy } => {
                 let mut v = vec![(
                     match det.what {
@@ -788,6 +845,9 @@ impl AddView {
 
     pub fn nav(&mut self, up: bool, down: bool, left: bool, right: bool, back: bool) -> Act {
         if matches!(self.page, Page::Working { .. }) {
+            if back {
+                self.cancel_work();
+            }
             return Act::None;
         }
         if let Some(p) = &mut self.popup {
@@ -934,8 +994,7 @@ impl AddView {
                 let batch = (!self.marked.is_empty() && self.want == Want::Games) as usize;
                 if batch == 1 && sel == 0 {
                     let files = std::mem::take(&mut self.marked);
-                    let lib = self.lib.clone();
-                    self.work("Adding your games…", move || Job::Batch(add_many(files, &lib)));
+                    self.add_ticked(files, dir, false);
                     return Act::None;
                 }
                 let base = self.browse_base_for(use_here);
@@ -994,7 +1053,7 @@ impl AddView {
                     Want::Games => self.detect(p),
                     Want::Patch if addgame::ARCHIVE_EXTS.contains(&ext_of(&p).as_str()) => {
                         self.want = Want::Games;
-                        self.work("Unpacking the patch download…", move || Job::PatchArchive(addgame::unpack_patches(&p)));
+                        self.work_stoppable("Unpacking the patch download…", move |pr| Job::PatchArchive(addgame::unpack_patches(&p, pr)));
                     }
                     Want::Patch => {
                         self.want = Want::Games;
@@ -1014,7 +1073,7 @@ impl AddView {
             Page::Confirm { mut det, copy } => {
                 if sel == 0 {
                     if det.what == What::Archive {
-                        self.work("Unpacking…", move || Job::Unpacked(addgame::unpack(&det)));
+                        self.work_stoppable("Unpacking…", move |p| Job::Unpacked(addgame::unpack(&det, p)));
                     } else {
                         let lib = self.lib.clone();
                         self.work("Adding…", move || {
@@ -1175,6 +1234,15 @@ impl AddView {
                 None => self.go(Page::Home),
             },
             p @ Page::Working { .. } => self.page = p,
+            Page::BatchAsk { files, dir, .. } => {
+                if sel == 0 {
+                    self.add_ticked(files, dir, true);
+                } else {
+                    self.start_browse(Want::Games, dir);
+                    self.marked = files;
+                    self.sel = 1;
+                }
+            }
         }
         Act::None
     }
@@ -1260,6 +1328,9 @@ impl AddView {
             }
             Job::Detected(Err(e)) => self.go(Page::Msg { text: e, then_art: None }),
             Job::Unpacked(Ok(p)) => self.detect(p),
+            Job::Unpacked(Err(e)) | Job::PatchArchive(Err(e)) if e == unpack::CANCELLED => {
+                self.go(Page::Msg { text: "Cancelled: nothing was added, and the unpacked files were removed.".into(), then_art: None })
+            }
             Job::Unpacked(Err(e)) => self.go(Page::Msg { text: e, then_art: None }),
             Job::Installed(Ok((title, setup)), _) => {
                 self.reload = Some(title.clone());
@@ -1326,6 +1397,8 @@ impl AddView {
                 self.go(Page::Home);
             }
             Job::Saved(Err(e), _) => self.go(Page::Msg { text: e, then_art: None }),
+            Job::BatchCheck(files, dir, Some(text)) => self.go(Page::BatchAsk { files, dir, text }),
+            Job::BatchCheck(files, dir, None) => self.add_ticked(files, dir, true),
             Job::Batch((text, last)) => {
                 if let Some(t) = &last {
                     self.reload = Some(t.clone());
@@ -1357,7 +1430,9 @@ impl AddView {
         let (heading, desc): (String, String) = match &self.page {
             Page::Home => ("What Would You Like to Do?".into(), "Everything here works offline.".into()),
             Page::Browse { .. } => (String::new(), String::new()),
+            Page::Working { progress: Some(p), .. } if p.cancelled() => ("Stopping…".into(), String::new()),
             Page::Working { label, .. } => (label.clone(), String::new()),
+            Page::BatchAsk { text, .. } => ("This Will Take a While".into(), text.clone()),
             Page::Confirm { det, .. } => (det.title.clone(), det.summary.clone()),
             Page::PatchPick { patches } => (
                 "Which Patch?".into(),
@@ -1425,9 +1500,12 @@ impl AddView {
             crate::button_chip(gfx, "Start", "Done", m + tw + 16.0, dy, 16.0, xbox, Some(Hit::Key(Keycode::Return)));
             dy += 30.0;
         }
-        if let Page::Working { since, .. } = &self.page {
+        if let Page::Working { since, progress, .. } = &self.page {
             let dots = ".".repeat(1 + (since.elapsed().as_millis() / 400 % 3) as usize);
             gfx.text(&format!("Please wait{dots}"), 26.0, false, m, 240.0, rgba(255, 255, 255, 180), Align::Left);
+            if let Some(p) = progress.clone() {
+                self.draw_progress(gfx, &p, m, 300.0, xbox);
+            }
             return;
         }
 
@@ -1808,6 +1886,69 @@ impl AddView {
             crate::hints(gfx, &[("A", "Open"), ("X", "Tick"), ("Y", "Tick all"), ("B", "Up a folder")], xbox);
         } else {
             crate::hints(gfx, &[("A", "Open"), ("B", "Up a folder")], xbox);
+        }
+    }
+}
+
+impl AddView {
+    /// A batch's file, the unpack's progress bar (in the interface style) with size and
+    /// time left, and the Cancel button.
+    fn draw_progress(&mut self, gfx: &mut Gfx, p: &Progress, x: f32, mut y: f32, xbox: bool) {
+        let w = (gfx.lw() - 2.0 * x).min(1100.0);
+        let note = p.note.lock().unwrap().clone();
+        if !note.is_empty() {
+            let t = fit_right(gfx, &note, 22.0, false, w);
+            gfx.text(&t, 22.0, false, x, y, rgba(255, 255, 255, 200), Align::Left);
+            y += 44.0;
+        }
+        let dest = p.dest.lock().unwrap().clone();
+        let total = p.total.load(std::sync::atomic::Ordering::Relaxed);
+        match dest {
+            Some(d) => {
+                // Measure the unpacked folder a couple of times a second.
+                let now = Instant::now();
+                match &mut self.meter {
+                    Some((md, _, bytes, at)) if *md == d => {
+                        if at.elapsed().as_millis() >= 500 {
+                            *bytes = unpack::dir_size(&d);
+                            *at = now;
+                        }
+                    }
+                    _ => self.meter = Some((d.clone(), now, 0, now)),
+                }
+            }
+            None => self.meter = None,
+        }
+        if let Some((_, start, done, _)) = &self.meter {
+            let th = crate::settings::theme();
+            let h = 26.0;
+            gfx.rounded(x, y, w, h, h / 2.0, with_alpha(WHITE, 40));
+            let line = if total > 0 {
+                let f = (*done as f32 / total as f32).clamp(0.0, 1.0);
+                if f > 0.0 {
+                    gfx.rounded(x, y, (w * f).max(h), h, h / 2.0, with_alpha(th.accent, 255));
+                }
+                let secs = start.elapsed().as_secs_f64();
+                let left = if *done > 0 && secs > 3.0 { Some((total.saturating_sub(*done)) as f64 * secs / *done as f64) } else { None };
+                let mut t = format!("{} of {} · {:.0}%", unpack::size_label(*done), unpack::size_label(total), f * 100.0);
+                if let Some(l) = left {
+                    t += &format!(" · {} left", unpack::time_label(l));
+                }
+                t
+            } else {
+                // Size unknown: a block sweeping across.
+                let k = (start.elapsed().as_secs_f32() * 0.5).fract();
+                let bw = w * 0.2;
+                gfx.rounded(x + (w - bw) * k, y, bw, h, h / 2.0, with_alpha(th.accent, 255));
+                format!("{} unpacked", unpack::size_label(*done))
+            };
+            let tool = *p.tool.lock().unwrap();
+            let line = if tool.is_empty() { line } else { format!("{line} · unpacking with {tool}") };
+            gfx.text(&line, 20.0, false, x, y + h + 14.0, rgba(255, 255, 255, 170), Align::Left);
+            y += h + 70.0;
+        }
+        if !p.cancelled() {
+            crate::button_chip(gfx, "B", "Cancel", x, y, 26.0, xbox, Some(Hit::Key(Keycode::Backspace)));
         }
     }
 }

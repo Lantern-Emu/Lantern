@@ -90,7 +90,7 @@ fn gather(src: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     } else if ext == "7z" || ext == "rar" {
         let tmp = config_dir().join(format!("import-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
-        let r = if ext == "rar" { crate::addgame::extract_rar(src, &tmp) } else { sevenz_rust::decompress_file(src, &tmp).map_err(|e| format!("unpacking failed: {e}")) };
+        let r = crate::unpack::extract(src, &tmp, &Default::default());
         if r.is_ok() {
             walk(&tmp, &tmp, 0, &mut out);
         }

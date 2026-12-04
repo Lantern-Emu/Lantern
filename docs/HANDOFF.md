@@ -2,6 +2,7 @@
 
 Written 2026-12-03 for Chris, so you can pick this up without asking. It covers everything done in
 this round: what changed, why, where every setting and account lives, what's tested, and what's left.
+Updated 2026-12-04 with the next round: [shiny pause, 3DS reading, adding games](#round-2-shiny-pause-3ds-reading-adding-games).
 
 Start with [At a glance](#at-a-glance), then jump to the part you need.
 
@@ -17,6 +18,10 @@ Start with [At a glance](#at-a-glance), then jump to the part you need.
 | Lantern repo | Made public | [GitHub](#github-repo-settings) |
 | Update signing | Key generated; secrets set in GitHub | [Releases](#releases-and-update-signing) |
 | First release (v0.1.0) | **Published** 2026-12-04 on the third build: AppImage, .dmg, Windows installer | [Releases](#releases-and-update-signing) |
+| Shiny pause, battle and party reading in every DS / 3DS game | Built; checked in-app in Black, Black 2, Y, Alpha Sapphire, Sun, Ultra Sun | [Round 2](#round-2-shiny-pause-3ds-reading-adding-games) |
+| 3DS route guide follows the player | Built; checked in Y, Alpha Sapphire, Sun, Ultra Sun | [Round 2](#round-2-shiny-pause-3ds-reading-adding-games) |
+| Adding games: tick a folder, unpack with system tools, progress, cancel, warnings | Built; tested on Linux | [Round 2](#round-2-shiny-pause-3ds-reading-adding-games) |
+| Frame rate limit (default 60) | Built | [Round 2](#round-2-shiny-pause-3ds-reading-adding-games) |
 
 Commits in this round, oldest first:
 
@@ -252,6 +257,58 @@ full screen on a Mac (now Ctrl+Cmd+F); the Dragon theme's dragon came from whate
 build can still be retried with
 `git tag -f vX.Y.Z && git push -f origin vX.Y.Z && gh workflow run release.yml -R Lantern-Emu/Lantern --ref vX.Y.Z -f publish=true`.
 
+## Round 2: shiny pause, 3DS reading, adding games
+
+Commits (on `main`, oldest first; the last one is this round's docs and the unpacking work):
+
+| Commit | What |
+|---|---|
+| `4e53405` | Save states: make a 3DS core's GL context current to save or load (fixed a crash loading 3DS states) |
+| `2ea831d` | A shiny wild Pokémon pauses the game (and every shiny-hunt copy); battle reading for Gen 5 and 3DS; 3DS party |
+| `ac2dfad` | The route guide and Nuzlocke places follow the player in the 3DS games |
+| `d924665` | Add Game: Y / P ticks every game in a folder |
+| (latest) | Unpacking with system tools, progress bar, cancel, size / time warnings; Settings → Frame rate limit |
+
+**Shiny pause.** `Session::check_shiny` (src/main.rs) watches the battle reader and each shiny-hunt
+copy (`Hunt::take_shinies`); a new shiny opens the pause menu with a gold "★ SHINY" box, turns
+fast-forward off and pauses the sound. Works wherever battles are read: FireRed, LeafGreen, Emerald,
+every official DS game and every 3DS game. Not Ruby / Sapphire (no battle reader yet).
+
+**3DS memory.** Azahar gives libretro no memory map, so `retro::Azahar` calls its exported C++
+functions (`System::s_instance`, `System::Memory()`, `MemorySystem::GetPointer`) and reads page by
+page. Addresses per game, and how the party, foe and place are found, are in
+[NUZLOCKE.md](NUZLOCKE.md#for-developers) (party / foe addresses from PokeReader, GPL-3.0,
+credited in the README). Place: X / Y and OR / AS keep the shown place name as text (English copies
+match the guide); Sun / Moon keep only zones, named through the zone table in memory and
+`data/places_sm.tsv` (made by `tools/gen_encounters.py`, which now also needs PKHeX's location
+lists as a fourth argument).
+
+**Adding games.** `src/unpack.rs` is new: it unpacks zip / 7z / rar with the first unpacker found
+(7-Zip, unrar, bsdtar, unzip; PATH plus Homebrew and Program Files), else Lantern's own decoders, and
+holds the shared `Progress` (cancel flag, total size, folder being written, batch note, tool name).
+The Add Game screen (`add_ui.rs`: `work_stoppable`, `draw_progress`, `Page::BatchAsk`) draws the bar
+with `gfx.rounded`, so every interface style restyles it. Cancel kills the helper or stops Lantern's
+own decoder at its next read; RAR without a helper stops only between files. `LANTERN_NO_UNPACKER=1`
+forces Lantern's own decoders (for testing).
+
+**Frame rate limit.** `settings.fps_cap` (default 60; 0 = the display's rate); the main loop sleeps
+after `present()`. Emulation is paced by the sound queue, so games keep their speed at any cap.
+
+**Testing tips.** Run test builds with their own `XDG_CONFIG_HOME` / `XDG_DATA_HOME` and
+`SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=0x0000/0x0000`, or a controller on the desk drives the test
+window too. 3DS needs a GL display: a headless `weston --backend=headless --renderer=gl` works.
+
+**Not done (official games missing features):**
+
+| Gap | Games |
+|---|---|
+| Nothing live, no route data | Red, Blue, Yellow, Green, Gold, Silver, Crystal |
+| No live place / party (no Nuzlocke run tracking) | Diamond, Pearl |
+| No battle reading (no shiny pause, no battle panel) | Ruby, Sapphire |
+| Addresses checked only on US copies; any region is accepted | GBA and DS games |
+| Recognised by English title only | 3DS games (could use the program ID in the file instead) |
+| Untested pairs (share their partner's layout) | X, Omega Ruby, Moon, Ultra Moon; D / P battles |
+
 ## Accounts and where things live
 
 | Thing | Where | Who has it |
@@ -274,4 +331,6 @@ build can still be retried with
 | Optional: sync on game exit | Call `gdrive::start(vec![game])` when a session ends, if linked; needs a setting to turn it off |
 | Optional: 3DS saves | Azahar keeps saves in its own folder tree; not covered by sync yet |
 | Optional: Windows | Still 🟠 in FEATURES.md |
+| Round 2 gaps | See the table at the end of [Round 2](#round-2-shiny-pause-3ds-reading-adding-games) |
+| Unpacking on Mac and Windows | Check bsdtar (built in) and 7-Zip are found and used; cancel kills them |
 | Optional: notarize the Mac app | Needs an Apple Developer account ($99/yr); removes the Open Anyway step. Set `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID` and a real signing identity; cargo-packager then notarizes |

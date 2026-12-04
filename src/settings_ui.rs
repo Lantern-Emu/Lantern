@@ -2,7 +2,7 @@
 
 use crate::config::{config_dir, write_atomic, Library};
 use crate::gfx::{Align, Gfx, Hit};
-use crate::settings::{self, ff_label, with_alpha, CHIP_STYLES, FF_SPEEDS, PALETTES};
+use crate::settings::{self, ff_label, fps_label, with_alpha, CHIP_STYLES, FF_SPEEDS, FPS_CAPS, PALETTES};
 use crate::ui::{self, Popup};
 use crate::update::{self, State as Upd};
 use sdl2::event::Event;
@@ -188,6 +188,11 @@ impl SettingsView {
                 desc: "Speed while fast-forwarding (hold Tab, or your hotkey). Max is as fast as your computer can; sound is muted.".into(),
             },
             Item {
+                label: "Frame rate limit".into(),
+                value: Some(fps_label(s.fps_cap)),
+                desc: "Most frames a second Lantern draws. 60 suits most screens and saves battery; games run at their own speed either way.".into(),
+            },
+            Item {
                 label: "Face buttons".into(),
                 value: Some(match lib.button_layout.as_str() {
                     "xbox" => "By letter".into(),
@@ -355,6 +360,7 @@ impl SettingsView {
             "Amount" => pick(AMOUNTS.iter().map(|a| a.1.to_string()).collect(), AMOUNTS.iter().position(|a| a.0 == s.fx_amount).or(Some(1))),
             "Motion" => pick(MOTIONS.iter().map(|a| a.1.to_string()).collect(), MOTIONS.iter().position(|a| a.0 == s.fx_motion)),
             "Fast-forward speed" => pick(FF_SPEEDS.iter().map(|v| ff_label(*v)).collect(), FF_SPEEDS.iter().position(|v| *v == s.ff_speed)),
+            "Frame rate limit" => pick(FPS_CAPS.iter().map(|v| fps_label(*v)).collect(), FPS_CAPS.iter().position(|v| *v == s.fps_cap)),
             "Face buttons" => pick(
                 vec!["Auto (match my controller)".into(), "By letter".into(), "By position".into()],
                 Some(match lib.button_layout.as_str() {
@@ -427,6 +433,7 @@ impl SettingsView {
             "Amount" => s.fx_amount = AMOUNTS[at(3)].0.into(),
             "Motion" => s.fx_motion = MOTIONS[at(3)].0.into(),
             "Fast-forward speed" => s.ff_speed = FF_SPEEDS[at(FF_SPEEDS.len())],
+            "Frame rate limit" => s.fps_cap = FPS_CAPS[at(FPS_CAPS.len())],
             "Route guide panel" => s.route_hud = k == 0,
             "Discord status" => s.discord_presence = crate::discord::LEVELS[at(crate::discord::LEVELS.len())].0.into(),
             "Google Drive saves" => {
@@ -959,6 +966,8 @@ const GUIDE: &[(&str, &str)] = &[
     ("Getting started", ""),
     ("", "{X} or [N] Add Game: a ROM, fan game folder or zip. Lantern sets it up and keeps it in ~/Games/Lantern."),
     ("", "Adding several: in the file list {X} or [Space] ticks a file, {Y} or [P] the whole folder; then Add the ticked files."),
+    ("", "Unpacking shows a progress bar; {B} or [Backspace] cancels. Installing 7-Zip makes big .7z downloads much faster."),
+    ("", "Settings → Frame rate limit caps how often Lantern draws (60 by default)."),
     ("", "BIOS / firmware from your own consoles: Settings → Import console files…. 3DS games must be decrypted dumps (.3ds / .cci / .cxi)."),
     ("Library", ""),
     ("", "{A} or [Enter] game menu: Play, saves, route guide, gifts, artwork."),

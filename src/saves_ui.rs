@@ -174,7 +174,7 @@ fn collect(path: &Path, lib: &Library) -> Result<Vec<Found>, String> {
         // Unpacked to a scratch folder, read like a folder (names relative to it), removed.
         let tmp = data_dir().join(format!("save-import-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
-        let r = if ext(path) == "rar" { crate::addgame::extract_rar(path, &tmp) } else { sevenz_rust::decompress_file(path, &tmp).map_err(|e| format!("unpacking failed: {e}")) };
+        let r = crate::unpack::extract(path, &tmp, &Default::default());
         let found = r.and_then(|_| collect(&tmp, lib));
         let _ = std::fs::remove_dir_all(&tmp);
         return found;

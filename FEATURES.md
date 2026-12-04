@@ -28,6 +28,7 @@ Last updated: 2026-12-04
 |---|---|---|
 | Cores get only the real console's buttons | ✅ | No L2/R2/L3/R3 on GBA / DS, no L3/R3 on 3DS, so core shortcuts never fire |
 | Built-in layouts per console and pad | ✅ | Xbox / PlayStation / Nintendo recognised; face buttons by letter or position (Auto per pad). No clashes on GBA, DS, 3DS |
+| Frame rate limit (Settings: 30 / 60 / 90 / 120 / 144 fps or the display's rate; default 60) | ✅ | Caps how often Lantern draws; games keep their speed (paced by sound). Measured 61 / 31 fps at 60 / 30 with LANTERN_DEBUG |
 | Lantern hotkeys, keyboard + controller, combos allowed | ✅ | Pause (Guide / Esc), fast-forward hold (Tab) and toggle (both sticks / `), soft reset (Guide + Start / Ctrl+R), save / load state (Guide + RB / LB, F2 / F4), route panel (R3 / H), swap DS screens (L3 / F3), full screen (F11; Mac: Ctrl+Cmd+F) |
 | Settings → Controls: rebind by pressing; per-game controls | 🟡 | Clashes shown live; "none" / "default" per row; "Settings for" picks a game. Not yet tried with your controller |
 | Controller hold-to-repeat in menus | 🟡 | Not tried on a real controller |
@@ -140,6 +141,7 @@ Last updated: 2026-12-04
 | Rename a game | ✅ | Play time, profiles, controls and art follow; duplicates refused |
 | Remove a game, asked twice | ✅ | Library only, or file to the Trash; saves never deleted; ends on "No, keep it" |
 | Add Game: auto-detect, file explorer, several at once | ✅ | Places sidebar, columns, Show / Sort; tick files (X / Space) or a whole folder (Y / P), "Add N ticked". Tick all screenshot-checked on a folder of 5 DS games |
+| Unpacking zip / 7z / rar: unpackers on the computer, progress, cancel, warnings | ✅ | Uses 7-Zip (7zz / 7z / 7za), unrar, bsdtar (macOS / Windows tar) or unzip when found (PATH, Homebrew, Program Files), else Lantern's own; a failed unpacker falls through to the next. Bar in the interface style with size, % and time left; B / Cancel stops it and removes the half-unpacked files (killed helper; Lantern's own 7z / zip mid-file, rar between files). ⚠ before an archive or ticked batch over a minute or 2 GB. Unit-tested against 7-Zip, bsdtar, unzip and Lantern's own; cancel and the bar screenshot-checked (Lantern's own and 7-Zip, Pixel and Lantern styles); Mac and Windows unpackers untested |
 | Adding a DS game through art picking | 🟡 | Full flow not confirmed |
 | Patches: IPS / BPS / xdelta, from a zip / 7z / rar, onto an existing title or a new one | ✅ | Replace keeps saves and the clean ROM. Tested with Blaze Black; also `lantern --patch` |
 | 3DS patch sets (e.g. Y Legacy) | ✅ | Native: checks the clean game's hashes, applies BPS + GARC, writes a new .cxi. Y Legacy 1.1.0 in 16 s; boots. Needs a cartridge dump |

@@ -45,6 +45,7 @@ mod firstrun;
 mod gdrive;
 mod lanternfolder;
 mod sysfiles;
+mod unpack;
 mod update;
 
 use config::{expand, system_label, Game, Library, Stats};
@@ -3500,7 +3501,7 @@ fn run() -> Result<(), String> {
             }
         }
         if matches!(patch.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(), Some("zip" | "7z" | "rar")) {
-            let found = addgame::unpack_patches(&patch)?;
+            let found = addgame::unpack_patches(&patch, &Default::default())?;
             let fitting: Vec<&PathBuf> = found.iter().filter(|p| addgame::patch_fits(p, &base) == Some(true)).collect();
             patch = match (found.len(), fitting.len()) {
                 (1, _) => found[0].clone(),
@@ -3809,6 +3810,7 @@ fn run() -> Result<(), String> {
     // Test hook: LANTERN_TEST_EXT="cmd" runs it as an external game 3 s in; quits at 15 s.
     let mut test_ext = std::env::var("LANTERN_TEST_EXT").ok();
 
+    let mut next_frame = Instant::now();
     'main: loop {
         // Theme decorations show fully unless a screen tones them down (in-game menus).
         deco::set_strength(1.0);
@@ -5124,6 +5126,17 @@ fn run() -> Result<(), String> {
         drop(draw_step);
         let _present = diag::step("presenting the frame");
         app.gfx.present();
+        drop(_present);
+        // Settings → Frame rate limit: wait out the rest of this frame's time.
+        let cap = settings::get().fps_cap;
+        if cap > 0 {
+            let frame = Duration::from_secs_f64(1.0 / cap as f64);
+            let now = Instant::now();
+            if next_frame > now {
+                std::thread::sleep(next_frame - now);
+            }
+            next_frame = (next_frame + frame).max(Instant::now());
+        }
     }
 
     if let Mode::Playing(s) = &mode {

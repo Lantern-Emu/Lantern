@@ -312,7 +312,11 @@ pub fn detect(p: &Path, lib: &Library) -> Result<Detected, String> {
         }
         x if ARCHIVE_EXTS.contains(&x) => {
             d.what = What::Archive;
-            d.summary = "Archive · Lantern will unpack it and look inside".into();
+            let (bytes, secs) = crate::unpack::estimate(p, false);
+            d.summary = match crate::unpack::warning(bytes, secs) {
+                Some(w) => format!("Archive · Lantern will unpack it and look inside · ⚠ {w}"),
+                None => "Archive · Lantern will unpack it and look inside".into(),
+            };
             d.dest = games_dir().join("Incoming").join(&name);
             return Ok(d);
         }
@@ -529,9 +533,9 @@ fn unique_title(title: &str, lib: &Library) -> String {
     t
 }
 
-/// Unpacks a .zip, .7z or .rar into `d.dest`, inside Lantern (no helper programs, offline).
-pub fn unpack(d: &Detected) -> Result<PathBuf, String> {
-    extract(&d.src, &d.dest)?;
+/// Unpacks a .zip, .7z or .rar into `d.dest` (see `unpack::extract`).
+pub fn unpack(d: &Detected, p: &crate::unpack::Progress) -> Result<PathBuf, String> {
+    crate::unpack::extract(&d.src, &d.dest, p)?;
     // The first thing inside that Lantern can add.
     let mut stack = vec![d.dest.clone()];
     while let Some(dir) = stack.pop() {
@@ -547,10 +551,10 @@ pub fn unpack(d: &Detected) -> Result<PathBuf, String> {
 
 /// Unpacks a patch download (zip / 7z / rar) into ~/Games/Lantern/Patches/<its name>/, where it stays
 /// (ROM hacks are rebuilt from their patch), and lists every patch file inside.
-pub fn unpack_patches(archive: &Path) -> Result<Vec<PathBuf>, String> {
+pub fn unpack_patches(archive: &Path, p: &crate::unpack::Progress) -> Result<Vec<PathBuf>, String> {
     let name = archive.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let dest = games_dir().join("Patches").join(&name);
-    extract(archive, &dest)?;
+    crate::unpack::extract(archive, &dest, p)?;
     // A 3DS patch set (manifest + per-file patches) is used as a whole.
     if let Some(set) = crate::patchset::find(&dest) {
         return Ok(vec![set]);
@@ -572,64 +576,6 @@ pub fn unpack_patches(archive: &Path) -> Result<Vec<PathBuf>, String> {
         return Err(format!("no IPS, BPS or xdelta patch inside {}", archive.file_name().unwrap_or_default().to_string_lossy()));
     }
     Ok(found)
-}
-
-/// Unpacks a zip, 7z or rar archive into `dest`.
-fn extract(src: &Path, dest: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
-    match ext(src).as_str() {
-        "zip" => {
-            let f = std::fs::File::open(src).map_err(|e| e.to_string())?;
-            let mut z = zip::ZipArchive::new(f).map_err(|e| format!("not a readable zip: {e}"))?;
-            for i in 0..z.len() {
-                let mut e = z.by_index(i).map_err(|e| e.to_string())?;
-                // enclosed_name() refuses paths that would escape the destination.
-                let Some(rel) = e.enclosed_name() else { continue };
-                let out = dest.join(rel);
-                if e.is_dir() {
-                    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-                } else {
-                    std::fs::create_dir_all(out.parent().unwrap_or(dest)).map_err(|e| e.to_string())?;
-                    let mut w = std::fs::File::create(&out).map_err(|e| e.to_string())?;
-                    std::io::copy(&mut e, &mut w).map_err(|e| format!("unpacking failed: {e}"))?;
-                }
-            }
-        }
-        "7z" => {
-            sevenz_rust::decompress_file(src, dest).map_err(|e| format!("unpacking failed: {e}"))?;
-        }
-        "rar" => extract_rar(src, dest)?,
-        e => return Err(format!(".{e} archives aren't supported (use .zip, .7z or .rar)")),
-    }
-    Ok(())
-}
-
-/// Unpacks a .rar (RAR 2.9 to 5, solid or not; a multi-part set from any of its parts)
-/// into `dest`. Entries whose path would leave `dest` are skipped.
-pub fn extract_rar(src: &Path, dest: &Path) -> Result<(), String> {
-    use std::path::Component;
-    let bad = |e: unrar::error::UnrarError| match e.code {
-        unrar::error::Code::MissingPassword | unrar::error::Code::BadPassword => "this RAR is password-protected; unpack it yourself first".to_string(),
-        unrar::error::Code::EOpen => "a part of this multi-part RAR is missing (keep every .partN.rar together)".to_string(),
-        _ => format!("unpacking the RAR failed: {e}"),
-    };
-    std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
-    let mut ar = unrar::Archive::new(src).as_first_part().open_for_processing().map_err(|e| match e.code {
-        unrar::error::Code::BadArchive | unrar::error::Code::UnknownFormat => "not a readable RAR archive".to_string(),
-        _ => bad(e),
-    })?;
-    while let Some(at) = ar.read_header().map_err(bad)? {
-        let rel = at.entry().filename.clone();
-        let safe = !rel.as_os_str().is_empty() && rel.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
-        ar = if at.entry().is_file() && safe {
-            let out = dest.join(&rel);
-            std::fs::create_dir_all(out.parent().unwrap_or(dest)).map_err(|e| e.to_string())?;
-            at.extract_to(&out).map_err(bad)?
-        } else {
-            at.skip().map_err(bad)?
-        };
-    }
-    Ok(())
 }
 
 /// Moves/copies the game into place and adds it to library.toml. Returns its title.
