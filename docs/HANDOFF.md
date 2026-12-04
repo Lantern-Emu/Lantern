@@ -40,6 +40,8 @@ Commits in this round, oldest first:
 | | Sync every game's saves |
 | | Unlink Google Drive on this device |
 
+Settings → **Google Drive saves** does the same for all games (Link / Link and sync all games; when linked: Sync all games now / Unlink this device) and shows the linked address.
+
 The submenu title shows the linked address, or the tip to use a new Google account just for saves.
 It appears only for games whose saves Lantern manages (`profiles::supported`: GBA, GB, GBC, DS).
 3DS and PC games aren't covered.
@@ -84,6 +86,7 @@ Per save file, comparing the local file's modified time with Drive's `modifiedTi
 |---|---|
 | `src/gdrive.rs` | Everything Drive: credentials (`client`), sign-in (`link`, `refresh`), `Drive` API calls (folder, list, download, multipart upload), `sync_game`, `unlink` (also revokes the token at Google), a unit test for profile file names |
 | `src/game_menu.rs` | `Level::Drive` submenu; picks `DriveSync`, `DriveSyncAll`, `DriveUnlink` |
+| `src/settings_ui.rs` | "Google Drive saves" row; sets `drive` / `drive_link_only`, which main.rs turns into `gdrive::start` / `unlink` |
 | `src/main.rs` | Runs the job (`app.drive_rx`, polled each frame like `auto_rx`); shows the code notice with the link button (`notice_link`, hit id `NOTICE_LINK = 24`); toasts progress, results and errors |
 | `.github/workflows/release.yml` | Passes `LANTERN_GDRIVE_CLIENT_ID` / `_SECRET` repository variables into release builds |
 | `docs/SYNC.md` | Player guide + how to make a Google client |
@@ -240,7 +243,7 @@ licenses and NOTICE.txt, and has the Google Drive client built in. The `.dmg` an
 a test build ran first without publishing, and the CI step "Check the Mac app's signature" confirmed a valid signature with the entitlements.
 
 **v0.1.2 (2026-12-04):** from the first real Mac run: the empty library had no hints or Add Game button (on every OS); there was no way out of
-full screen on a Mac (now Ctrl+Cmd+F); the Dragon theme's Garchomp came from whatever sprites that computer had cached (now a built-in outline).
+full screen on a Mac (now Ctrl+Cmd+F); the Dragon theme's Garchomp came from whatever sprites that computer had cached (now a built-in outline). Also new: Settings → Google Drive saves.
 
 **From now on, never move a published tag:** bump `version` in `Cargo.toml` for the next release instead. A failed, unpublished
 build can still be retried with

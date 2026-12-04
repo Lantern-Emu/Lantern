@@ -4568,6 +4568,21 @@ fn run() -> Result<(), String> {
                         },
                         settings_ui::Act::None => {}
                     }
+                    if let Some(sync) = v.drive.take() {
+                        let only_link = std::mem::take(&mut v.drive_link_only);
+                        if !sync {
+                            match gdrive::unlink() {
+                                Ok(()) => app.toast("Google Drive unlinked on this device (the saves stay on Drive)"),
+                                Err(e) => app.toast(format!("Couldn't unlink Google Drive: {e}")),
+                            }
+                        } else if app.drive_rx.is_some() {
+                            app.toast("Google Drive sync is already running");
+                        } else {
+                            let games: Vec<config::Game> = if only_link { Vec::new() } else { app.lib.games.iter().filter(|g| profiles::supported(g)).cloned().collect() };
+                            app.toast(if gdrive::linked().is_some() { "Syncing with Google Drive…" } else { "Asking Google for a sign-in code…" });
+                            app.drive_rx = Some(gdrive::start(games));
+                        }
+                    }
                 }
                 Mode::Controls(v) => {
                     // Waiting for a new binding: every key / button goes to the capture.

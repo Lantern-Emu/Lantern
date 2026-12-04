@@ -37,7 +37,7 @@ move them between games from FireRed to Ultra Sun.
 - GBA, DS and 3DS games inside Lantern (mGBA, melonDS, Azahar); PC fan games (RPG Maker / Essentials) natively or through Wine, with Lantern's menu and a 2×–8× speed-up over them.
 - Save states, fast-forward (2×–8×, Max), soft reset, DS screens side by side or stacked.
 - Several saves per game (★ the one you play): start a new one from the game menu and nickname each.
-- Google Drive save sync (game menu → Misc.): carry saves between computers and a Steam Deck ([docs/SYNC.md](docs/SYNC.md)).
+- Google Drive save sync (game menu → Misc., or Settings → Google Drive saves): carry saves between computers and a Steam Deck ([docs/SYNC.md](docs/SYNC.md)).
 - Saves → Import saves… takes a zip, folder or file: .sav, .srm, DeSmuME .dsv / gzipped .dsz, .sa1, .rxdata.
 - Shiny hunt: 2–9 copies of a GBA or DS game side by side, each a few frames apart; keep the one that hits.
 
@@ -227,10 +227,10 @@ Copies go to Lantern's config folder and `~/Games/Lantern/System Files/` for any
 Play on a PC, carry on on a Steam Deck or Mac. Full details: [docs/SYNC.md](docs/SYNC.md).
 
 1. **Make a new Google account just for Lantern saves** (recommended: nothing from your main account is involved).
-2. On the first device: game menu → **Misc. → Sync saves (Google Drive) → Link Google Drive and sync this game…**
+2. On the first device: **Settings → Google Drive saves → Link Google Drive** (or game menu → **Misc. → Sync saves (Google Drive) → Link Google Drive and sync this game…**)
 3. Lantern shows a code. Tap or click **Open google.com/device** (it copies the code too), or open it on your phone; sign in with that account, enter the code and **Allow**. Lantern carries on by itself.
 4. On every other device, do the same with the **same account**: saves already on Drive come down.
-5. From then on: **Sync this game's saves now** (or **Sync every game's saves**) before you stop playing, and again on the device you pick up.
+5. From then on: **Sync this game's saves now** (or **Sync every game's saves**, or Settings → **Sync all games now**) before you stop playing, and again on the device you pick up.
 
 Newest wins per save file; a local save is backed up before it's replaced. Saves go in a **Lantern Saves** folder on Drive. Building Lantern yourself? You need your own Google API client first ([docs/SYNC.md](docs/SYNC.md#the-google-api-client-once-by-whoever-builds-lantern)).
 </details>
