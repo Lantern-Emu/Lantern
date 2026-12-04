@@ -1,0 +1,225 @@
+# Handoff: macOS, Google Drive save sync, website and first release
+
+Written 2026-12-03 for Chris, so you can pick this up without asking. It covers everything done in
+this round: what changed, why, where every setting and account lives, what's tested, and what's left.
+
+Start with [At a glance](#at-a-glance), then jump to the part you need.
+
+## At a glance
+
+| Area | State | Details |
+|---|---|---|
+| Google Drive save sync | Built; sign-in tested against Google; first real sync pending | [Drive sync](#google-drive-save-sync) |
+| Google Cloud project | Published (production), non-sensitive scope only | [Google Cloud](#google-cloud-project) |
+| macOS | Code fixes in; built only by CI; never run on a Mac | [macOS](#macos) |
+| README setup guide | 11 collapsible sections | [README](#readme-setup-guide) |
+| Website + privacy policy | Live at magicdongson.github.io/lantern | [Website](#website) |
+| Lantern repo | Made public | [GitHub](#github-repo-settings) |
+| Update signing | Key generated; secrets set in GitHub | [Releases](#releases-and-update-signing) |
+| First release (v0.1.0) | Tag pushed; see the Actions tab for the build | [Releases](#releases-and-update-signing) |
+
+Commits in this round, oldest first:
+
+| Commit | What |
+|---|---|
+| `e4a75fe` | Google Drive save sync (game menu → Misc.) and macOS fixes |
+| `336b6eb` | Collapsible step-by-step setup guide in the README |
+| `51d2d9b` | Drive sign-in notice: tappable button opens google.com/device and copies the code |
+| (this doc) | Handoff documentation |
+
+## Google Drive save sync
+
+**What a player sees:** game menu → **Misc. → Sync saves (Google Drive) ▸**
+
+| Not linked yet | Linked |
+|---|---|
+| Link Google Drive and sync this game… | Sync this game's saves now |
+| | Sync every game's saves |
+| | Unlink Google Drive on this device |
+
+The submenu title shows the linked address, or the tip to use a new Google account just for saves.
+It appears only for games whose saves Lantern manages (`profiles::supported`: GBA, GB, GBC, DS).
+3DS and PC games aren't covered.
+
+**Linking (first time on a device):**
+1. Lantern asks Google for a device code (background thread) and shows a notice: the code, the URL and an **Open google.com/device ↗** button.
+2. Tapping / clicking the button opens the browser (`sdl2::url::open_url`) and copies the code to the clipboard. Touch screens work because SDL turns taps into clicks.
+3. The player signs in on any device (usually their phone), enters the code, allows.
+4. Lantern polls Google every few seconds, stores the refresh token, closes the notice and goes on to the sync.
+
+### How sync decides
+
+Per save file, comparing the local file's modified time with Drive's `modifiedTime`:
+
+| Situation | Action |
+|---|---|
+| Only on this device | Upload |
+| Only on Drive | Download |
+| Both, within 2 s | Nothing (same save) |
+| Local newer | Upload over the Drive file |
+| Drive newer | Back up the local file (`bank::backup`, i.e. `bank/backups/<game>/`), then download |
+
+- Uploads set Drive's `modifiedTime` to the local file's time; downloads set the local file's time to Drive's. That's what makes the comparison work across devices.
+- Every profile syncs: `saves/<rom>.srm` (Main) and `saves/<rom>@<profile>.srm`.
+- Matching: by ROM file name first. If nothing matches, by the game title stored in each Drive file's `appProperties.title` (so a differently named ROM on another device still finds its saves).
+- Save **states** are not synced on purpose: they depend on the core build and can break across versions.
+- Sync is manual. There's no automatic sync on game exit (a possible follow-up, see [What's left](#whats-left)).
+
+### Why it's built this way
+
+| Decision | Why |
+|---|---|
+| Device-code sign-in (Google "TVs and Limited Input devices" flow) | Works in Steam Deck Game Mode with no browser; the player uses their phone. EmuSync (the app the user pointed to) uses a browser redirect instead, which doesn't suit Game Mode |
+| `drive.file` scope only | Lantern sees only files it created. It's a non-sensitive scope, so Google needs no review and shows no scary warnings |
+| Visible "Lantern Saves" folder (not the hidden appData folder) | Players can see and download their saves from drive.google.com |
+| Newest wins + backup before overwrite | Simple to explain; nothing is ever lost (local backups, plus Drive's own version history) |
+| Recommend a new Google account | Keeps players' main accounts out of it entirely; the in-app tip, README and docs all say so |
+
+### Code map
+
+| File | What |
+|---|---|
+| `src/gdrive.rs` | Everything Drive: credentials (`client`), sign-in (`link`, `refresh`), `Drive` API calls (folder, list, download, multipart upload), `sync_game`, `unlink` (also revokes the token at Google), a unit test for profile file names |
+| `src/game_menu.rs` | `Level::Drive` submenu; picks `DriveSync`, `DriveSyncAll`, `DriveUnlink` |
+| `src/main.rs` | Runs the job (`app.drive_rx`, polled each frame like `auto_rx`); shows the code notice with the link button (`notice_link`, hit id `NOTICE_LINK = 24`); toasts progress, results and errors |
+| `.github/workflows/release.yml` | Passes `LANTERN_GDRIVE_CLIENT_ID` / `_SECRET` repository variables into release builds |
+| `docs/SYNC.md` | Player guide + how to make a Google client |
+
+The job runs on its own thread and talks back over a channel (`gdrive::Msg`: `Code`, `Progress`, `Done`, `Failed`).
+HTTP is `ureq` (already a dependency). No new crates were added.
+
+### Where the Google client comes from
+
+`gdrive::client()` checks, in order:
+1. `LANTERN_GDRIVE_CLIENT_ID` / `LANTERN_GDRIVE_CLIENT_SECRET` environment variables at run time
+2. `client_id` / `client_secret` in `<config>/gdrive.toml`
+3. the same variables at **build** time (`option_env!`), which is how release builds get it
+
+Without any of them, choosing Sync shows: *"Google Drive sync needs a Google API client first: see docs/SYNC.md"*.
+
+For a device-flow client the "secret" isn't secret: Google expects it to ship inside the app. It's still kept out of the
+repo (only in GitHub variables and local `gdrive.toml`) so it can be rotated without a code change.
+
+### Files it writes
+
+| Where | What |
+|---|---|
+| `<config>/gdrive.toml` (`~/.config/lantern`, `%APPDATA%\lantern`, `~/Library/Application Support/lantern`) | optional client, refresh token, linked address. Mode 600 on Linux / macOS |
+| `<data>/bank/backups/<game>/` | local saves replaced by a download |
+| Drive: `Lantern Saves/<rom>.srm`, `<rom>@<profile>.srm` | the synced saves, `appProperties.title` = game title |
+
+### Tested so far
+
+| Check | Result |
+|---|---|
+| Builds clean, all tests pass (57 + the new `profile_suffix` test) | ✅ |
+| Menu and submenu in the real app (screenshots) | ✅ |
+| No client → clear message | ✅ |
+| Client accepted by Google (device code issued) | ✅ |
+| Code notice with the tappable button (screenshot) | ✅ |
+| Sign-in blocked while the consent screen was in Testing without the account as a test user | Seen; fixed by publishing |
+| Full sign-in → upload → download on a second device | **Not yet**: do this next (see [What's left](#whats-left)) |
+| Clicking the button actually opening a browser | Not clicked in tests (it would open a browser on the dev machine) |
+
+## Google Cloud project
+
+| | |
+|---|---|
+| Project ID | `luminous-span-516723-d7` |
+| API enabled | Google Drive API |
+| OAuth client | type **TVs and Limited Input devices**; ID starts `353181987988-`. Secret lives only in GitHub variables and local `gdrive.toml` |
+| Scope | `https://www.googleapis.com/auth/drive.file` (non-sensitive) |
+| Publishing status | **In production** (published 2026-12-03). In Testing, Google re-asks every 7 days and only listed test users can sign in |
+| App name | Lantern |
+| Support / developer email | `lanternsaves@gmail.com` (the dedicated saves account) |
+| Logo | **None on purpose**: uploading one forces Google's verification review |
+| Home page | https://magicdongson.github.io/lantern/ |
+| Privacy policy | https://magicdongson.github.io/lantern/privacy/ |
+| Authorized domain | `magicdongson.github.io` |
+
+**If Google asks to verify the domain:** Search Console → HTML file method → add the file it gives to the root of the
+`magicdongson.github.io` repo and push.
+
+**Rotating the client secret:** Credentials → the client → add a new secret, then update the GitHub variable
+`LANTERN_GDRIVE_CLIENT_SECRET` and local `gdrive.toml` files, release, then delete the old secret.
+
+**If we ever ask for more Drive access** (e.g. the full `drive` scope), it becomes a restricted scope: Google review,
+a security assessment, and the privacy policy must change. Stay on `drive.file`.
+
+## macOS
+
+Most Mac support already existed (dylib cores, `~/Library/...` paths, Hiragino CJK font, `.app` / `.dmg` in the release
+workflow, cores from `apple/osx/arm64`). Two gaps were fixed:
+
+| Fix | Where |
+|---|---|
+| "Show the file in the file manager" called `xdg-open` everywhere; now `open` on macOS, `explorer` on Windows | `src/main.rs` (`Pick::ShowFile`) |
+| GPU cores (Azahar, 3DS) asking for an OpenGL core context: macOS only makes forward-compatible 3.2–4.1 contexts, so Lantern now sets the flag and clamps the version there | `src/main.rs` (`GlState::create`) |
+
+**Untested:** Lantern has never been compiled or run on a Mac by us; the first CI release build is the first compile.
+The app isn't notarized (no Apple Developer account), so the first launch needs right-click → Open (README step 3).
+Intel Macs only get a build from source.
+
+## README setup guide
+
+`README.md` → **Setup guide**: 11 `<details>` sections replacing the old "Getting started": Linux, Steam Deck,
+macOS, Windows, emulator cores, adding games, console files, saves from other emulators, Drive sync, Poké Bank
+sprites, troubleshooting. The old Steam Deck section is now a one-line pointer to it. The in-app Settings → Guide
+points there too.
+
+## Website
+
+| | |
+|---|---|
+| Repo | `magicdongson/magicdongson.github.io` (public; separate from Lantern) |
+| Local copy | `~/Projects/magicdongson.github.io` on the dev machine |
+| URLs | `/` redirects to `/lantern/`; `/lantern/` home page; `/lantern/privacy/` privacy policy |
+| Hosting | GitHub Pages, built from `main`, live a minute after each push |
+| Images | `lantern/*.jpg`: real Lantern screenshots (library, bank, Pokédex, route guide); `icon.png` from `assets/icons` |
+
+The privacy policy is what Google's consent screen links to. **Keep it true:** if Lantern starts sending anything new
+anywhere (new sites, analytics, more Drive access), update `lantern/privacy/index.html` in the same change.
+
+The library screenshot shows official box art from the dev's library. Swap it if that's a concern.
+
+## GitHub repo settings
+
+| Setting | Value |
+|---|---|
+| Visibility | **Public** (needed: the updater downloads releases without logging in, and the website links to Releases) |
+| Description | mentions Linux, Steam Deck, macOS and Google Drive save sync |
+| New topics | `macos`, `save-sync`, `google-drive` |
+| Variable `LANTERN_GDRIVE_CLIENT_ID` | the OAuth client ID |
+| Variable `LANTERN_GDRIVE_CLIENT_SECRET` | the OAuth client secret |
+| Variable `LANTERN_UPDATE_PUBKEY` | update-signing public key |
+| Secret `LANTERN_UPDATE_PRIVATE_KEY` | update-signing private key |
+| Secret `LANTERN_UPDATE_PRIVATE_KEY_PASSWORD` | its password |
+
+Going public also made the full commit history visible, including the author emails on old commits.
+The history was scanned for keys and tokens before the switch; none were found.
+
+## Releases and update signing
+
+See [RELEASING.md](../RELEASING.md) for the general process. What was done for the first release:
+
+1. `cargo install cargo-packager --locked --version 0.11.8`
+2. `cargo packager signer generate`: key pair at `~/.lantern-update.key` (private) and `~/.lantern-update.key.pub`, password in `~/.lantern-update.key.password` (all mode 600, on the dev machine only).
+3. Public key → variable `LANTERN_UPDATE_PUBKEY`; private key and password → the two secrets.
+4. Tagged `v0.1.0` (Cargo.toml was already 0.1.0) and pushed: the workflow builds the AppImage, `.dmg` / `.app.tar.gz` and Windows installer, signs them, writes `latest.json` and publishes the release.
+
+**Back up the three key files somewhere safe** (a password manager). Lose the private key or password and every
+installed copy will refuse future updates; the only way out is a new key and asking everyone to reinstall.
+
+**Next release:** bump `version` in `Cargo.toml`, commit, `git tag v0.2.0 && git push origin v0.2.0`.
+
+## What's left
+
+| Task | Notes |
+|---|---|
+| Real Drive round trip | Link on PC → sync a game → link on the Deck (or a second user account) → sync → play → sync back. Check the backup lands in `bank/backups` |
+| Check the v0.1.0 builds | Actions tab. The macOS job is the first Mac compile ever; the AppImage should be tried on the Deck |
+| Run Lantern on a real Mac | Launch, add a GBA / DS game, a 3DS game (GL fix), "Show the file", Drive sync |
+| Optional: sync on game exit | Call `gdrive::start(vec![game])` when a session ends, if linked; needs a setting to turn it off |
+| Optional: 3DS saves | Azahar keeps saves in its own folder tree; not covered by sync yet |
+| Optional: Windows | Still 🟠 in FEATURES.md |
+| Optional: notarize the Mac app | Needs an Apple Developer account ($99/yr); removes the right-click → Open step |
