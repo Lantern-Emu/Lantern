@@ -3,7 +3,7 @@ name = "lantern"
 version = "0.1.4"
 edition = "2021"
 description = "All-in-one Pokémon emulator front end and Poké Bank"
-repository = "https://github.com/magicdongson/lantern"
+repository = "https://github.com/Lantern-Emu/Lantern"
 
 [dependencies]
 sdl2 = { version = "0.38", features = ["unsafe_textures"] }
