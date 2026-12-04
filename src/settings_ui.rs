@@ -941,7 +941,7 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "Small or narrow windows scale the whole screen down rather than crowding it."),
     ("Playing", ""),
     ("", "{Guide} or [Esc] pause menu (Steam Deck: both sticks)."),
-    ("", "{Guide} + {RB} or [F2] save state · {Guide} + {LB} or [F4] load state · hold [Tab] fast-forward · {R3} or [H] route panel."),
+    ("", "[F11] (Mac: [Ctrl] [Cmd] [F]) full screen · {Guide} + {RB} or [F2] save state · {Guide} + {LB} or [F4] load state · hold [Tab] fast-forward · {R3} or [H] route panel."),
     ("", "Pause → Shiny hunt: 2–9 copies side by side; keep the one that hits (GBA, DS)."),
     ("", "Rebind anything in Settings → Controls…"),
     ("", "Settings → Emulator cores… changes a core's own options (layout, resolution, BIOS, PokéDaisy HUD…) from the next game."),

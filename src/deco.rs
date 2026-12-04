@@ -1103,12 +1103,14 @@ thread_local! {
     static CARDS: RefCell<HashMap<usize, (f32, f32, f32, f32, f32)>> = RefCell::new(HashMap::new());
 }
 
-/// Garchomp's silhouette, made from the biggest picture of it the player has (a
-/// sprite read from one of their games, else PokéSprite's icon): the shape enlarged,
-/// smoothed and filled white, so it can be tinted. None if there's no picture.
+/// Garchomp standing: its outline only (a white mask, no colours), built in so it looks
+/// the same on every computer whatever games each has scanned.
+static STANDING_PNG: &[u8] = include_bytes!("../assets/garchomp-standing.png");
+
+/// Garchomp's silhouette: the built-in outline enlarged, smoothed and filled white, so
+/// it can be tinted.
 fn silhouette_img() -> Option<RgbaImage> {
-    let path = crate::sprites::largest_cached(445).or_else(|| crate::sprites::gen8_icon(Some(445), "garchomp", 0, false))?;
-    let icon = image::open(path).ok()?.to_rgba8();
+    let icon = image::load_from_memory(STANDING_PNG).ok()?.to_rgba8();
     // Crop to the drawn part, with room for the blur.
     let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
     for (x, y, p) in icon.enumerate_pixels() {
