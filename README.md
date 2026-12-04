@@ -194,7 +194,7 @@ On first launch Lantern finds installed cores and ROM folders (RetroArch's Flatp
 <details>
 <summary><b>6. Add your games</b></summary>
 
-- **Add Game** (X / N) in the library: pick a ROM, patch, zip / 7z / rar, 3DS package or fan-game folder. Lantern recognises it, sets it up and says what's ready.
+- **Add Game** (X / N) in the library: pick a ROM, patch, zip / 7z / rar, 3DS package or fan-game folder. Lantern recognises it, sets it up and says what's ready. To add several, tick them in the file list (X / Space, or Y / P for the whole folder) and pick **Add the ticked files**.
 - Or drop files into `~/Games/Lantern/ROMs` (or any folder in `rom_dirs` in `library.toml`); they're picked up on the next start.
 - **ROM hacks:** add the clean ROM and the patch (IPS, BPS, xdelta, 3DS patch sets); Lantern patches it.
 - **PC fan games (Essentials / RPG Maker):** add the folder or zip; they run natively or through Wine.

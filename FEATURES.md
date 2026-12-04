@@ -139,7 +139,7 @@ Last updated: 2026-12-04
 | Game menu: Play · Save ▸ · Misc. ▸ · Manage ▸ | ✅ | Misc.: Event gifts, Cute Charm, Bank, Route guide, Controls. Manage: Find artwork, Show file, Rename…, Remove… |
 | Rename a game | ✅ | Play time, profiles, controls and art follow; duplicates refused |
 | Remove a game, asked twice | ✅ | Library only, or file to the Trash; saves never deleted; ends on "No, keep it" |
-| Add Game: auto-detect, file explorer, several at once | ✅ | Places sidebar, columns, Show / Sort; tick files, "Add N ticked" |
+| Add Game: auto-detect, file explorer, several at once | ✅ | Places sidebar, columns, Show / Sort; tick files (X / Space) or a whole folder (Y / P), "Add N ticked". Tick all screenshot-checked on a folder of 5 DS games |
 | Adding a DS game through art picking | 🟡 | Full flow not confirmed |
 | Patches: IPS / BPS / xdelta, from a zip / 7z / rar, onto an existing title or a new one | ✅ | Replace keeps saves and the clean ROM. Tested with Blaze Black; also `lantern --patch` |
 | 3DS patch sets (e.g. Y Legacy) | ✅ | Native: checks the clean game's hashes, applies BPS + GARC, writes a new .cxi. Y Legacy 1.1.0 in 16 s; boots. Needs a cartridge dump |

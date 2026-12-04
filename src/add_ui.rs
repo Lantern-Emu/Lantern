@@ -645,6 +645,34 @@ impl AddView {
         }
     }
 
+    /// Ticks every game file in this folder (Y / P), or unticks them all if they all are.
+    pub fn toggle_all(&mut self) {
+        let Page::Browse { entries, .. } = &self.page else { return };
+        if self.want != Want::Games || self.side.is_some() || self.popup.is_some() {
+            return;
+        }
+        let files: Vec<PathBuf> = entries.iter().filter(|e| !e.dir && addgame::interesting(&e.path)).map(|e| e.path.clone()).collect();
+        if files.is_empty() {
+            return;
+        }
+        let was_empty = self.marked.is_empty();
+        if files.iter().all(|f| self.marked.contains(f)) {
+            self.marked.retain(|m| !files.contains(m));
+        } else {
+            for f in files {
+                if !self.marked.contains(&f) {
+                    self.marked.push(f);
+                }
+            }
+        }
+        // Keep the highlight on the same row as the "Add N ticked" line comes and goes.
+        match (was_empty, self.marked.is_empty()) {
+            (true, false) => self.sel += 1,
+            (false, true) => self.sel = self.sel.saturating_sub(1),
+            _ => {}
+        }
+    }
+
     pub fn click_mark(&mut self, i: usize) {
         self.side = None;
         self.sel = i;
@@ -1594,7 +1622,7 @@ impl AddView {
             Want::SystemFiles => "Import console files",
         };
         let sub = match self.want {
-            Want::Games => "Open a file to add it, or tick several (Space / X / the box) and add them together.",
+            Want::Games => "Open a file to add it, or tick several (Space / X / the box, Y for the whole folder) and add them together.",
             Want::Images => "PNG, APNG or JPEG.",
             Want::Patch => "IPS, BPS or xdelta, a 3DS patch-set folder, or the whole zip / 7z / rar download. Next you pick the game it goes onto.",
             Want::PatchBase if self.patch_ctx.as_deref().map(addgame::is_patch_set).unwrap_or(false) => "An unencrypted .3ds / .cci / .cxi of the game. Every file is checked against the patch set.",
@@ -1776,6 +1804,8 @@ impl AddView {
         }
         if self.popup.is_some() {
             crate::hints(gfx, &[("A", "Choose"), ("B", "Close")], xbox);
+        } else if self.want == Want::Games {
+            crate::hints(gfx, &[("A", "Open"), ("X", "Tick"), ("Y", "Tick all"), ("B", "Up a folder")], xbox);
         } else {
             crate::hints(gfx, &[("A", "Open"), ("B", "Up a folder")], xbox);
         }

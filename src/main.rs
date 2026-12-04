@@ -4591,6 +4591,10 @@ fn run() -> Result<(), String> {
                             v.toggle_mark();
                             add_ui::Act::None
                         }
+                        Some(Nav::Alt) => {
+                            v.toggle_all();
+                            add_ui::Act::None
+                        }
                         Some(Nav::Menu) => v.escape(),
                         Some(n) => v.nav(n == Nav::Up, n == Nav::Down, n == Nav::Left, n == Nav::Right, n == Nav::Back),
                         None => add_ui::Act::None,

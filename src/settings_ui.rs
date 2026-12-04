@@ -958,6 +958,7 @@ fn update_label() -> &'static str {
 const GUIDE: &[(&str, &str)] = &[
     ("Getting started", ""),
     ("", "{X} or [N] Add Game: a ROM, fan game folder or zip. Lantern sets it up and keeps it in ~/Games/Lantern."),
+    ("", "Adding several: in the file list {X} or [Space] ticks a file, {Y} or [P] the whole folder; then Add the ticked files."),
     ("", "BIOS / firmware from your own consoles: Settings → Import console files…. 3DS games must be decrypted dumps (.3ds / .cci / .cxi)."),
     ("Library", ""),
     ("", "{A} or [Enter] game menu: Play, saves, route guide, gifts, artwork."),
