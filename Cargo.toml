@@ -27,6 +27,7 @@ sha1 = "0.10"
 dirs = "7.0.0"
 trash = "5.4.0"
 cargo-packager-updater = { version = "0.2.3", optional = true }
+unrar = "0.5"
 
 # Dev builds: optimise the libraries (image decoding and blurring is ~10× slower
 # unoptimised), keep Lantern's own code quick to rebuild and debug.

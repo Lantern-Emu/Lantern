@@ -1,5 +1,5 @@
 //! Saves screen: save profiles per game, export everything to a zip, import saves
-//! (from a zip, a folder or single files) sorted newest first, as new profiles.
+//! (from a zip / 7z / rar, a folder, single files or Google Drive) sorted newest first, as new profiles.
 
 use crate::config::{data_dir, expand, home, Game, Library};
 use crate::gfx::{Align, Gfx, Hit};
@@ -12,6 +12,8 @@ use std::sync::mpsc::{channel, Receiver};
 
 const WHITE: Color = Color::RGBA(255, 255, 255, 255);
 const SAVE_EXTS: [&str; 8] = ["srm", "sav", "dsv", "dsz", "sa1", "sav1", "rxdata", "gz"];
+/// Archives the import reads saves out of.
+const ARCHIVES: [&str; 3] = ["zip", "7z", "rar"];
 
 pub enum Act {
     None,
@@ -39,6 +41,8 @@ enum Page {
     Pick(Vec<Found>),
     Target(Found),
     Msg(String),
+    /// Typing or pasting a Google Drive link to a save.
+    DriveLink(String),
     /// Event gifts this game can receive, and the card ids already waiting in its save.
     Gifts(Vec<crate::gifts::Gift>, Vec<u16>),
     GiftConfirm(crate::gifts::Gift),
@@ -59,8 +63,10 @@ pub struct SavesView {
     pub changed: bool,
     /// Opened on one page from the library's game menu: leaving it closes the screen.
     direct: bool,
-    /// The nickname box has the keyboard.
+    /// The nickname (or Drive link) box has the keyboard.
     pub typing: bool,
+    /// The app should read the clipboard and call `paste`.
+    pub want_paste: bool,
     /// A finished nickname asks the app to go back to the library.
     pub close_now: bool,
     /// Gift sprites loaded for the details panel (None = the file couldn't be read).
@@ -164,6 +170,14 @@ fn collect(path: &Path, lib: &Library) -> Result<Vec<Found>, String> {
                 }
             }
         }
+    } else if ext(path) == "7z" || ext(path) == "rar" {
+        // Unpacked to a scratch folder, read like a folder (names relative to it), removed.
+        let tmp = data_dir().join(format!("save-import-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let r = if ext(path) == "rar" { crate::addgame::extract_rar(path, &tmp) } else { sevenz_rust::decompress_file(path, &tmp).map_err(|e| format!("unpacking failed: {e}")) };
+        let found = r.and_then(|_| collect(&tmp, lib));
+        let _ = std::fs::remove_dir_all(&tmp);
+        return found;
     } else if ext(path) == "zip" {
         let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut z = zip::ZipArchive::new(f).map_err(|e| format!("not a readable zip: {e}"))?;
@@ -189,6 +203,39 @@ fn collect(path: &Path, lib: &Library) -> Result<Vec<Found>, String> {
     out.sort_by(|a, b| b.when.cmp(&a.when));
     if out.is_empty() {
         return Err("no save files found there (.srm, .sav, .dsv, .dsz, .sa1, .rxdata)".into());
+    }
+    Ok(out)
+}
+
+/// Saves in a downloaded file (a save, or an archive of them) called `name`.
+fn collect_bytes(name: &str, bytes: &[u8], lib: &Library) -> Result<Vec<Found>, String> {
+    let safe: String = name.chars().map(|c| if c == '/' || c == '\\' || c == ':' { '-' } else { c }).collect();
+    let dir = data_dir().join(format!("drive-import-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let p = dir.join(if safe.trim().is_empty() { "Drive save.sav".into() } else { safe });
+    let r = std::fs::write(&p, bytes).map_err(|e| e.to_string()).and_then(|_| collect(&p, lib));
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
+/// Every save Lantern synced to Google Drive, as import candidates (newest first).
+fn from_drive(lib: &Library) -> Result<Vec<Found>, String> {
+    let mut out = Vec::new();
+    for d in crate::gdrive::all_saves()? {
+        let bytes = raw_save(d.bytes);
+        if bytes.is_empty() || bytes.len() > 4 << 20 {
+            continue;
+        }
+        let when = chrono::DateTime::from_timestamp(d.time, 0).map(|t| t.with_timezone(&chrono::Local).naive_local());
+        // The game it was synced from, if it's in this library; else guessed like a file.
+        let guess = d
+            .title
+            .as_ref()
+            .filter(|t| lib.games.iter().any(|g| &g.title == *t && profiles::supported(g)))
+            .cloned()
+            .or_else(|| guess_game(&d.name, bytes.len(), lib));
+        out.push(Found { name: d.name, bytes, when, guess });
     }
     Ok(out)
 }
@@ -239,7 +286,7 @@ fn export(lib: &Library) -> Result<PathBuf, String> {
 impl SavesView {
     pub fn new(lib: Library, game: Option<Game>) -> Self {
         let _s = crate::diag::step("opening Saves");
-        SavesView { lib, game, page: Page::Home, sel: 0, scroll: 0.0, toast: None, changed: false, direct: false, typing: false, close_now: false, sprite_tex: Default::default(), item_tex: Default::default() }
+        SavesView { lib, game, page: Page::Home, sel: 0, scroll: 0.0, toast: None, changed: false, direct: false, typing: false, want_paste: false, close_now: false, sprite_tex: Default::default(), item_tex: Default::default() }
     }
 
     /// Opens straight on this game's save profiles.
@@ -292,6 +339,28 @@ impl SavesView {
     pub fn text_event(&mut self, ev: &sdl2::event::Event) -> bool {
         use sdl2::event::Event;
         use sdl2::keyboard::Keycode;
+        if let Page::DriveLink(text) = &mut self.page {
+            match ev {
+                Event::TextInput { text: t, .. } => {
+                    if text.len() < 400 {
+                        text.push_str(t);
+                    }
+                }
+                Event::KeyDown { keycode: Some(Keycode::Backspace), .. } => {
+                    text.pop();
+                }
+                Event::KeyDown { keycode: Some(Keycode::V), keymod, .. } if keymod.intersects(sdl2::keyboard::Mod::LCTRLMOD | sdl2::keyboard::Mod::RCTRLMOD | sdl2::keyboard::Mod::LGUIMOD | sdl2::keyboard::Mod::RGUIMOD) => {
+                    self.want_paste = true;
+                }
+                Event::KeyDown { keycode: Some(Keycode::Return | Keycode::KpEnter), .. } => {
+                    self.typing = false;
+                    self.download_link();
+                }
+                Event::KeyDown { keycode: Some(Keycode::Escape), .. } => self.typing = false,
+                _ => return false,
+            }
+            return true;
+        }
         let Page::Nickname { text, .. } = &mut self.page else {
             self.typing = false;
             return false;
@@ -310,6 +379,37 @@ impl SavesView {
             _ => return false,
         }
         true
+    }
+
+    /// The clipboard's text, asked for with `want_paste`: becomes the Drive link.
+    pub fn paste(&mut self, clip: Option<String>) {
+        self.want_paste = false;
+        let Page::DriveLink(text) = &mut self.page else { return };
+        match clip.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) {
+            Some(c) => {
+                *text = c;
+                self.typing = false;
+                self.sel = 2;
+            }
+            None => self.toast = Some("The clipboard is empty".into()),
+        }
+    }
+
+    /// Downloads the save the Drive link points to, then lists what's in it.
+    fn download_link(&mut self) {
+        let Page::DriveLink(text) = &self.page else { return };
+        let link = text.trim().to_string();
+        if crate::gdrive::file_id(&link).is_none() {
+            self.toast = Some("That isn't a Google Drive file link (drive.google.com/file/d/…)".into());
+            return;
+        }
+        self.typing = false;
+        let lib = self.lib.clone();
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::gdrive::fetch_link(&link).and_then(|(name, bytes)| collect_bytes(&name, &bytes, &lib)));
+        });
+        self.go(Page::Working("Downloading from Google Drive…".into(), rx));
     }
 
     /// Opens straight on this game's event gifts.
@@ -368,7 +468,7 @@ impl SavesView {
             .flatten()
             .map(|e| e.path())
             .filter(|p| !p.file_name().map(|n| n.to_string_lossy().starts_with('.')).unwrap_or(true))
-            .filter(|p| p.is_dir() || ext(p) == "zip" || SAVE_EXTS.contains(&ext(p).as_str()))
+            .filter(|p| p.is_dir() || ARCHIVES.contains(&ext(p).as_str()) || SAVE_EXTS.contains(&ext(p).as_str()))
             .map(|p| {
                 let d = p.is_dir();
                 (p, d)
@@ -401,7 +501,14 @@ impl SavesView {
                     }
                 }
                 v.push(("Export all saves to a zip".into(), "Saves, save states, profiles and PC fan-game saves → Downloads".into(), true));
-                v.push(("Import saves…".into(), "From a zip, a folder or save files; newest first; added as new profiles".into(), true));
+                v.push(("Import saves…".into(), "From a zip / 7z / rar, a folder or save files; newest first; added as new profiles".into(), true));
+                let linked = crate::gdrive::linked().is_some();
+                v.push((
+                    "Import a save from Google Drive…".into(),
+                    if linked { "Pick any save Lantern synced, from any game or device, and choose the game it goes to".into() } else { "Link Google Drive first: Settings → Google Drive saves".into() },
+                    linked,
+                ));
+                v.push(("Import a save from a Google Drive link…".into(), "For a save you uploaded on drive.google.com: paste its share link".into(), true));
                 v.push(("Close".into(), String::new(), true));
                 v
             }
@@ -469,6 +576,16 @@ impl SavesView {
                 ("Cancel".into(), String::new(), true),
             ],
             Page::Msg(_) => vec![("OK".into(), String::new(), true)],
+            Page::DriveLink(text) => vec![
+                (
+                    format!("{}{}", if text.is_empty() && !self.typing { "(no link yet)" } else { text }, if self.typing { "▏" } else { "" }),
+                    if self.typing { "Enter downloads · Ctrl+V pastes · Esc stops typing".into() } else { "Choose to type the link".into() },
+                    true,
+                ),
+                ("Paste link from clipboard".into(), String::new(), true),
+                ("Download the save".into(), "Share it on drive.google.com as “Anyone with the link” if Lantern didn't make it".into(), !text.trim().is_empty()),
+                ("Back".into(), String::new(), true),
+            ],
             Page::Gifts(list, waiting) => {
                 let mut v: Vec<(String, String, bool)> = list
                     .iter()
@@ -544,6 +661,10 @@ impl SavesView {
                 Page::ProfileActions(_) => self.go(Page::Profiles),
                 Page::Nickname { close: true, .. } => return Act::Close,
                 Page::Nickname { .. } => self.finish_nickname(false),
+                Page::DriveLink(_) => {
+                    self.typing = false;
+                    self.go(Page::Home);
+                }
                 Page::CuteCharmConfirm(_) => self.cute_charm_page(),
                 Page::Working(..) | Page::Exporting(_) => {}
                 _ => self.go(Page::Home),
@@ -575,6 +696,17 @@ impl SavesView {
                         let _ = tx.send(export(&lib));
                     });
                     self.go(Page::Exporting(rx));
+                } else if label.starts_with("Import a save from Google Drive…") {
+                    let lib = self.lib.clone();
+                    let (tx, rx) = channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(from_drive(&lib));
+                    });
+                    self.go(Page::Working("Looking for saves on Google Drive…".into(), rx));
+                } else if label.starts_with("Import a save from a Google Drive link") {
+                    // Pasting is the usual way in; choosing the box types instead.
+                    self.go(Page::DriveLink(String::new()));
+                    self.sel = 1;
                 } else if label.starts_with("Import") {
                     let d = home().join("Downloads");
                     self.browse(if d.exists() { d } else { home() });
@@ -730,6 +862,19 @@ impl SavesView {
                 }
             }
             Page::Msg(_) => self.go(Page::Home),
+            Page::DriveLink(text) => {
+                self.page = Page::DriveLink(text);
+                self.sel = sel;
+                match sel {
+                    0 => self.typing = true,
+                    1 => self.want_paste = true,
+                    2 => self.download_link(),
+                    _ => {
+                        self.typing = false;
+                        self.go(Page::Home);
+                    }
+                }
+            }
             p => self.page = p,
         }
         Act::None
@@ -779,6 +924,10 @@ impl SavesView {
             Page::Pick(_) => ("Saves Found".into(), "Newest first. Choose one to import as a new profile.".into()),
             Page::Target(f) => (format!("Import “{}” Into…", f.name), "It becomes a new profile; the game's other saves are untouched.".into()),
             Page::Msg(t) => ("Saves".into(), t.clone()),
+            Page::DriveLink(_) => (
+                "Import From a Google Drive Link".into(),
+                "Lantern only sees saves it put on Drive itself. For one you uploaded on drive.google.com: Share → General access → “Anyone with the link”, copy the link and paste it here. It's then imported as a new profile of the game you pick.".into(),
+            ),
             Page::Gifts(list, _) => (
                 format!("Event Gifts · {}", self.game.as_ref().map(|g| g.title.as_str()).unwrap_or("")),
                 format!("{} Wonder Cards this game can receive (★ unlocks a special event). From PKHeX's event database and your {}/Gifts folder.", list.len(), crate::config::games_dir_label()),

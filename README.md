@@ -38,7 +38,7 @@ move them between games from FireRed to Ultra Sun.
 - Save states, fast-forward (2×–8×, Max), soft reset, DS screens side by side or stacked.
 - Several saves per game (★ the one you play): start a new one from the game menu and nickname each.
 - Google Drive save sync (game menu → Misc., or Settings → Google Drive saves): carry saves between computers and a Steam Deck ([docs/SYNC.md](docs/SYNC.md)).
-- Saves → Import saves… takes a zip, folder or file: .sav, .srm, DeSmuME .dsv / gzipped .dsz, .sa1, .rxdata.
+- Saves → Import saves… takes a zip / 7z / rar, folder or file: .sav, .srm, DeSmuME .dsv / gzipped .dsz, .sa1, .rxdata; or a save from Google Drive (synced ones, or any file by its share link).
 - Shiny hunt: 2–9 copies of a GBA or DS game side by side, each a few frames apart; keep the one that hits.
 
 **🗺️ Route guide**
@@ -69,7 +69,7 @@ move them between games from FireRed to Ultra Sun.
 - Games without a cover get a Poké Ball styled from their title.
 
 **🧰 Library that sets itself up**
-- Drop in a ROM, patch, zip/7z or 3DS package: Lantern recognises it, decrypts 3DS games with your keys, unscrambles raw DS dumps and says what's ready.
+- Drop in a ROM, patch, zip / 7z / rar or 3DS package: Lantern recognises it, decrypts 3DS games with your keys, unscrambles raw DS dumps and says what's ready.
 - Native IPS, BPS and xdelta patching, including 3DS patch sets like Y Legacy.
 - Art from libretro-thumbnails, SteamGridDB, TheGamesDB and the Bulbagarden Archives, or the ROM's own icon.
 - Everything lives in `~/Games/Lantern` (`lantern --tidy`); saves from RetroArch, DeSmuME or mGBA are picked up on first play.
@@ -193,7 +193,7 @@ On first launch Lantern finds installed cores and ROM folders (RetroArch's Flatp
 <details>
 <summary><b>6. Add your games</b></summary>
 
-- **Add Game** (X / N) in the library: pick a ROM, patch, zip / 7z, 3DS package or fan-game folder. Lantern recognises it, sets it up and says what's ready.
+- **Add Game** (X / N) in the library: pick a ROM, patch, zip / 7z / rar, 3DS package or fan-game folder. Lantern recognises it, sets it up and says what's ready.
 - Or drop files into `~/Games/Lantern/ROMs` (or any folder in `rom_dirs` in `library.toml`); they're picked up on the next start.
 - **ROM hacks:** add the clean ROM and the patch (IPS, BPS, xdelta, 3DS patch sets); Lantern patches it.
 - **PC fan games (Essentials / RPG Maker):** add the folder or zip; they run natively or through Wine.
@@ -217,7 +217,8 @@ Copies go to Lantern's config folder and `~/Games/Lantern/System Files/` for any
 <summary><b>8. Bring saves from another emulator</b></summary>
 
 - Saves from RetroArch, DeSmuME and mGBA (next to the ROM) are picked up automatically on first play, and backed up first.
-- Anything else: **Saves (View / V) → Import saves…** takes a zip, folder or `.sav .srm .dsv .dsz .sa1 .rxdata` file.
+- Anything else: **Saves (View / V) → Import saves…** takes a zip / 7z / rar, folder or `.sav .srm .dsv .dsz .sa1 .rxdata` file.
+- On Google Drive: **Saves → Import a save from Google Drive…** (any synced save), or **… from a Google Drive link…** for one you uploaded yourself (share it as "Anyone with the link").
 - Unknown save? `lantern --analyze-save FILE` works out what it is.
 </details>
 
@@ -252,7 +253,8 @@ Sprites are read from your own GBA, DS and Essentials games. For one matching se
 | macOS "can't be opened" or "is damaged" | step 3: Privacy & Security → Open Anyway; "damaged" needs the `xattr -cr` command |
 | Steam Deck: AppImage won't run | make it executable (step 2.3); use the release AppImage, not a build from a newer distro |
 | Drive sync "needs a Google API client" | your build has no client: see [docs/SYNC.md](docs/SYNC.md) |
-| Drive sync shows other devices' saves missing | link the **same** Google account and the same Lantern release on each device |
+| Drive sync shows other devices' saves missing | link the **same** Google account and the same Lantern release on each device; or Saves → Import a save from Google Drive… and pick it |
+| A save uploaded on drive.google.com isn't found | Lantern can't see files it didn't make: share it by link, then Saves → Import a save from a Google Drive link… |
 | Something froze or crashed | `lantern --log` prints the log's location and last lines; attach it to an issue |
 </details>
 
@@ -299,7 +301,7 @@ lantern --bank                   list every Pokémon in every save
 lantern --analyze-save FILE      work out any Pokémon save (--import, --rom FILE)
 lantern --gifts / --send-gift    list or send event gifts
 lantern --decrypt [FILES]        decrypt 3DS CIAs with your console's keys
-lantern --import-console-files F import keys / BIOS from a zip, 7z, folder or file
+lantern --import-console-files F import keys / BIOS from a zip, 7z, rar, folder or file
 lantern --pc-unhook              remove Lantern's hook from every PC game
 lantern --tidy                   keep every library file in ~/Games/Lantern
 lantern --move-to-lantern-folder move an older install into ~/Games/Lantern

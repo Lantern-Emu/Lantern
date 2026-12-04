@@ -258,7 +258,7 @@ impl SettingsView {
             Item {
                 label: "Import console files…".into(),
                 value: None,
-                desc: "3DS keys, seeddb, DS / GBA BIOS, or a PokéSprite zip (its icons checked by SHA-256): pick a zip, 7z, folder or file. Copied to System Files; replaced files kept as .old.".into(),
+                desc: "3DS keys, seeddb, DS / GBA BIOS, or a PokéSprite zip (its icons checked by SHA-256): pick a zip, 7z, rar, folder or file. Copied to System Files; replaced files kept as .old.".into(),
             },
             Item {
                 label: "Lantern folder".into(),
@@ -964,7 +964,8 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "{Y} or [P] Poké Bank · {View} or [V] Saves · {Start} or [S] Settings · {LB} {RB} or [[] []] switch save."),
     ("", "Game menu → Save → Start a new save… · Saves → Nickname… names a save."),
     ("", "Game menu → Misc. → Sync saves (Google Drive), or Settings → Google Drive saves: link a Drive account (a new one just for Lantern is best) with a code, then sync saves between devices."),
-    ("", "Saves → Import saves…: zip, folder or .sav .srm .dsv .dsz .sa1 .rxdata file."),
+    ("", "Saves → Import saves…: zip / 7z / rar, folder or .sav .srm .dsv .dsz .sa1 .rxdata file."),
+    ("", "Saves → Import a save from Google Drive… (any synced save) or … from a Google Drive link… (one you uploaded: share it as Anyone with the link)."),
     ("", "Hints show keys or pad buttons, whichever you used last (the mouse doesn't switch them)."),
     ("", "Settings → Theme… for type themes (Grass, Fire, Dragon…) or your own mix."),
     ("", "Settings → Theme… → Interface style: Lantern, Pixel art, RGB split, Sci-fi HUD, Cyberpunk, Organic or Glass (works with any type theme)."),

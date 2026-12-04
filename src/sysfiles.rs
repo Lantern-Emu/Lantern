@@ -114,17 +114,15 @@ fn gather(src: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
             e.read_to_end(&mut b).map_err(|e| format!("unpacking failed: {e}"))?;
             out.push((rel.to_string_lossy().into_owned(), b));
         }
-    } else if ext == "7z" {
+    } else if ext == "7z" || ext == "rar" {
         let tmp = config_dir().join(format!("import-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
-        let r = sevenz_rust::decompress_file(src, &tmp).map_err(|e| format!("unpacking failed: {e}"));
+        let r = if ext == "rar" { crate::addgame::extract_rar(src, &tmp) } else { sevenz_rust::decompress_file(src, &tmp).map_err(|e| format!("unpacking failed: {e}")) };
         if r.is_ok() {
             walk(&tmp, &tmp, 0, &mut out);
         }
         let _ = std::fs::remove_dir_all(&tmp);
         r?;
-    } else if ext == "rar" {
-        return Err("RAR archives aren't supported; unpack it first (or use .zip / .7z)".into());
     } else {
         let md = std::fs::metadata(src).map_err(|e| e.to_string())?;
         if md.len() > MAX {
@@ -167,7 +165,7 @@ pub fn folder_has_some(dir: &Path) -> bool {
 /// Files the explorer offers for import.
 pub fn pickable(p: &Path) -> bool {
     let e = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    ["zip", "7z", "txt", "bin", "rom"].contains(&e.as_str())
+    ["zip", "7z", "rar", "txt", "bin", "rom"].contains(&e.as_str())
 }
 
 /// Puts `b` at `dest`. Ok(true) = written, Ok(false) = the same file was already there.
