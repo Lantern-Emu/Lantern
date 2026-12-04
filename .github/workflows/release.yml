@@ -150,5 +150,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$VERSION" dist/* --title "Lantern $VERSION" --generate-notes \
-            --target "$GITHUB_SHA"
+          # A release already made by hand on GitHub (with its own notes): add the files to it.
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" dist/* --clobber
+          else
+            gh release create "v$VERSION" dist/* --title "Lantern $VERSION" --generate-notes \
+              --target "$GITHUB_SHA"
+          fi

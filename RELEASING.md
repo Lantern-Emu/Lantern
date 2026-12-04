@@ -53,6 +53,7 @@ To try the build without publishing, run the workflow from the Actions tab with
 
 ## Not covered yet
 
+- A release made by hand on GitHub first is fine: the workflow adds its files to it instead of making a new one.
 - Windows code signing: without a certificate, SmartScreen warns about an unknown
   publisher.
 - macOS notarization: the app is only ad-hoc signed (`signing-identity = "-"` in
