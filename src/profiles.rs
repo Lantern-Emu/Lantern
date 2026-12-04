@@ -1,6 +1,6 @@
 //! Save profiles: several independent saves per emulated game.
 //!
-//! "Main" is the original save (saves/<rom>.srm, states/<rom>.state), so existing saves
+//! "Main" is the original save (saves/<rom>.srm, states/<rom>.state[2-5]), so existing saves
 //! keep working. Other profiles are separate files (saves/<rom>@<name>.srm and
 //! states/<rom>@<name>.state); they never share a file, so they can't overwrite each other.
 
@@ -305,9 +305,15 @@ pub fn external_source(p: &std::path::Path) -> &'static str {
     }
 }
 
-pub fn state_path(g: &Game, profile: &str) -> PathBuf {
+/// Save-state slots per save profile.
+pub const STATE_SLOTS: usize = 5;
+
+/// Save-state slot `slot` (1 to STATE_SLOTS) of a profile. Slot 1 keeps the file name
+/// states had before there were slots.
+pub fn state_path(g: &Game, profile: &str, slot: usize) -> PathBuf {
     let s = stem(g);
-    let name = if profile == MAIN { format!("{s}.state") } else { format!("{s}@{profile}.state") };
+    let base = if profile == MAIN { format!("{s}.state") } else { format!("{s}@{profile}.state") };
+    let name = if slot <= 1 { base } else { format!("{base}{slot}") };
     data_dir().join("states").join(name)
 }
 
@@ -434,7 +440,8 @@ pub fn delete(g: &Game, p: &str) -> Result<(), String> {
     let dir = crate::bank::backup_root().join("deleted profiles").join(g.title.replace('/', "-"));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let stamp = chrono::Local::now().format("%Y-%m-%d_%H%M%S");
-    for src in [sram_path(g, p), state_path(g, p)] {
+    let states = (1..=STATE_SLOTS).map(|n| state_path(g, p, n));
+    for src in std::iter::once(sram_path(g, p)).chain(states) {
         if src.exists() {
             let dest = dir.join(format!("{stamp}-{}", src.file_name().unwrap_or_default().to_string_lossy()));
             std::fs::rename(&src, &dest).or_else(|_| std::fs::copy(&src, &dest).map(|_| ()).and_then(|_| std::fs::remove_file(&src))).map_err(|e| e.to_string())?;

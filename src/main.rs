@@ -486,7 +486,8 @@ struct Session {
     /// the Main save while playing it (profiles::sync_pair).
     shared: Option<(String, PathBuf)>,
     sram_check: Instant,
-    state_path: PathBuf,
+    /// Save-state slots 1 to profiles::STATE_SLOTS.
+    state_paths: Vec<PathBuf>,
     started: Instant,
     xbox: bool,
     /// Keyboard / controller → game buttons and Lantern hotkeys.
@@ -646,7 +647,7 @@ impl Session {
             sram_path,
             sram_last,
             sram_check: Instant::now(),
-            state_path: profiles::state_path(game, profile),
+            state_paths: (1..=profiles::STATE_SLOTS).map(|n| profiles::state_path(game, profile, n)).collect(),
             profile: profile.to_string(),
             profile_label: profiles::label(game, profile),
             started: Instant::now(),
@@ -716,29 +717,59 @@ impl Session {
         }
     }
 
-    fn save_state(&mut self) -> String {
+    /// When save-state slot `slot` (1-based) was saved, if it holds one.
+    fn state_time(&self, slot: usize) -> Option<chrono::DateTime<chrono::Local>> {
+        let t = std::fs::metadata(self.state_paths.get(slot.checked_sub(1)?)?).ok()?.modified().ok()?;
+        Some(t.into())
+    }
+
+    /// "Slot 2 · 4 Dec 13:20", or "Slot 2 · empty".
+    fn slot_label(&self, slot: usize) -> String {
+        match self.state_time(slot) {
+            Some(t) => format!("Slot {slot} · {}", t.format("%-d %b %H:%M")),
+            None => format!("Slot {slot} · empty"),
+        }
+    }
+
+    /// The slot saved most recently.
+    fn newest_slot(&self) -> Option<usize> {
+        (1..=self.state_paths.len()).filter_map(|n| Some((self.state_time(n)?, n))).max().map(|(_, n)| n)
+    }
+
+    fn save_state(&mut self, slot: usize) -> String {
         self.core_gl();
         match self.core.save_state() {
-            Some(d) => match config::write_atomic(&self.state_path, &d) {
-                Ok(_) => "State saved".into(),
+            Some(d) => match config::write_atomic(&self.state_paths[slot - 1], &d) {
+                Ok(_) => format!("State saved to slot {slot}"),
                 Err(e) => format!("Could not save state: {e}"),
             },
             None => "This core cannot save states".into(),
         }
     }
 
-    fn load_state(&mut self) -> String {
+    /// Loads slot `slot`, or the newest one when None.
+    fn load_state(&mut self, slot: Option<usize>) -> String {
+        let Some(slot) = slot.or_else(|| self.newest_slot()) else { return "No saved state yet".into() };
         self.core_gl();
-        match std::fs::read(&self.state_path) {
+        match std::fs::read(&self.state_paths[slot - 1]) {
             Ok(d) if self.core.load_state(&d) => {
                 if let Some(h) = &mut self.hunt {
                     h.load_state(&d);
                 }
-                "State loaded".into()
+                format!("Loaded slot {slot}")
             }
             Ok(_) => "State could not be loaded".into(),
-            Err(_) => "No saved state yet".into(),
+            Err(_) => format!("Slot {slot} is empty"),
         }
+    }
+
+    /// Opens the pause menu on Save state with its slots showing.
+    fn open_save_slots(&mut self) {
+        let Some(i) = self.menu_items().iter().position(|m| *m == "Save state") else { return };
+        let (opts, cur) = self.menu_options("Save state").unwrap_or_default();
+        self.menu = Some(i);
+        self.audio.pause();
+        self.menu_popup = Some(ui::Popup::new(i, opts, cur));
     }
 
     /// Soft reset: the game and every shiny-hunt copy.
@@ -1236,6 +1267,21 @@ impl Session {
     /// that act straight away.
     fn menu_options(&self, item: &str) -> Option<(Vec<String>, usize)> {
         match item {
+            "Save state" => {
+                let o = (1..=self.state_paths.len()).map(|n| self.slot_label(n)).collect();
+                // Start on the first empty slot, else the oldest, so nothing is replaced by accident.
+                let cur = (1..=self.state_paths.len())
+                    .min_by_key(|&n| self.state_time(n))
+                    .unwrap_or(1);
+                Some((o, cur - 1))
+            }
+            "Load state" => {
+                let o: Vec<String> = (1..=self.state_paths.len()).filter(|&n| self.state_time(n).is_some()).map(|n| self.slot_label(n)).collect();
+                let newest = self.newest_slot().map(|n| self.slot_label(n));
+                let cur = o.iter().position(|l| Some(l) == newest.as_ref()).unwrap_or(0);
+                // With none saved yet, Load state answers straight away.
+                (!o.is_empty()).then_some((o, cur))
+            }
             "Speed" => {
                 let mut o = vec!["Normal".to_string()];
                 o.extend(settings::FF_SPEEDS.iter().map(|v| settings::ff_label(*v)));
@@ -1289,7 +1335,29 @@ impl Session {
 
     /// Applies a choice from a pause-menu dropdown.
     fn menu_choose(&mut self, item: &str, choice: &str) {
+        let slot = choice.strip_prefix("Slot ").or_else(|| choice.strip_prefix("Replace slot ")).and_then(|r| r.split(' ').next()?.parse::<usize>().ok());
         match (item, choice) {
+            ("Save state", c) if c.starts_with("Slot ") => {
+                let Some(n) = slot else { return };
+                if self.state_time(n).is_some() {
+                    // Replacing a state can't be undone: ask first.
+                    let i = self.menu.unwrap_or(0);
+                    let mut p = ui::Popup::new(i, vec![format!("Replace slot {n}"), "Cancel".into()], 1);
+                    p.title = Some(format!("Replace {}?", self.slot_label(n)));
+                    self.menu_popup = Some(p);
+                } else {
+                    self.note = Some(self.save_state(n));
+                }
+            }
+            ("Save state", c) if c.starts_with("Replace slot ") => {
+                if let Some(n) = slot {
+                    self.note = Some(self.save_state(n));
+                }
+            }
+            ("Load state", _) => {
+                self.note = Some(self.load_state(slot));
+                self.close_menu();
+            }
             ("Speed", "Normal") => self.ff = None,
             ("Speed", c) => {
                 self.ff = settings::FF_SPEEDS.iter().copied().find(|v| settings::ff_label(*v) == c);
@@ -2107,8 +2175,8 @@ fn describe_option(item: &str, era: &str) -> String {
     };
     match item {
         "Resume" => "Back to the game.".into(),
-        "Save state" => "Takes a snapshot of this exact moment, separate from the game's own save (one snapshot per save profile; making a new one replaces the old). Handy before a tough battle or a shiny attempt.".into(),
-        "Load state" => format!("Jumps back to the snapshot you saved with Save state. For shiny hunting: Save state right before talking to the Pokémon, and Load state if it isn't shiny.{}", rng_note),
+        "Save state" => "Takes a snapshot of this exact moment, separate from the game's own save. Pick one of 5 slots per save profile; replacing a full slot asks first. Handy before a tough battle or a shiny attempt.".into(),
+        "Load state" => format!("Jumps back to a snapshot you saved with Save state: pick its slot (the newest is chosen first). For shiny hunting: Save state right before talking to the Pokémon, and Load state if it isn't shiny.{}", rng_note),
         "Speed" => "Runs the game faster: 2×, 3×, 4×, 8× or Max (as fast as this computer can), until you set it back to Normal. Sound is muted meanwhile. Holding Tab fast-forwards at the speed set in Settings. A shiny wild Pokémon (in any shiny-hunt game too) pauses the game and sets the speed back to Normal (FireRed, LeafGreen, Emerald and every official DS and 3DS game).".into(),
         "Set as artwork" => "Saves what's on screen right now as this game's cover and background in the library. Works offline; title screens make great covers.".into(),
         "Nuzlocke" => "Tracks a Nuzlocke run as you play: the first Pokémon you meet in each place is the only one you may catch, and a Pokémon that faints is gone for good. Lantern files your catches under their places, marks places whose encounter you've used, records who fainted, where and to what, and ends the run if your whole party faints. Dupes clause: a first encounter with a family you already caught doesn't count. Shiny clause: shinies can always be caught. The panel beside the game shows the run, and in battles (FireRed, LeafGreen, Emerald and every official DS and 3DS game) whether you may catch what's in front of you. On 3DS, Lantern can't tell where you are: pick the place in Pause → Route guide. Kept per save profile.".into(),
@@ -4805,12 +4873,8 @@ fn run() -> Result<(), String> {
                             "Resume" => {
                                 s.close_menu();
                             }
-                            "Save state" => {
-                                let m = s.save_state();
-                                app.toast(m);
-                            }
                             "Load state" => {
-                                let m = s.load_state();
+                                let m = s.load_state(None);
                                 app.toast(m);
                                 s.close_menu();
                             }
@@ -4998,7 +5062,7 @@ fn run() -> Result<(), String> {
                 if let Some(at) = std::env::var("LANTERN_TEST_STATE_AT").ok().and_then(|v| v.parse::<f32>().ok()) {
                     if t0.elapsed().as_secs_f32() >= at {
                         std::env::remove_var("LANTERN_TEST_STATE_AT");
-                        eprintln!("lantern: {}", s.load_state());
+                        eprintln!("lantern: {}", s.load_state(None));
                     }
                 }
                 // Test hooks: LANTERN_TEST_HUNT="games@seconds" starts a shiny hunt;
@@ -5044,12 +5108,9 @@ fn run() -> Result<(), String> {
                                 s.reset();
                                 app.toast("Soft reset");
                             }
-                            "save_state" => {
-                                let m = s.save_state();
-                                app.toast(m);
-                            }
+                            "save_state" => s.open_save_slots(),
                             "load_state" => {
-                                let m = s.load_state();
+                                let m = s.load_state(None);
                                 app.toast(m);
                             }
                             "route_panel" => s.toggle_hud(),

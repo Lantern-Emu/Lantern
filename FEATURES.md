@@ -9,10 +9,10 @@ Last updated: 2026-12-04
 | Feature | Status | Notes |
 |---|---|---|
 | Built-in GBA / DS emulation (PokeDaisy cores) | ✅ | |
-| Built-in 3DS emulation (Azahar) | ✅ | Ultra Sun, Alpha Sapphire, X, Sun boot; Lantern rebuilds its window after a 3DS game so menus stay intact |
+| Built-in 3DS emulation (Azahar) | ✅ | Ultra Sun, Alpha Sapphire, X, Sun boot; Lantern rebuilds its window after a 3DS game so menus stay intact; textures cached for the old window are made again (quitting to the library used to close Lantern) |
 | Emulator cores in release builds (mGBA, Gambatte, melonDS, Azahar) | ✅ | `tools/fetch_cores.py` gets libretro's nightlies with licenses and a NOTICE; Lantern looks there first, then RetroArch / system. In the v0.1.0 AppImage (checked), .dmg and installer |
 | DS screens side by side or stacked; swap (L3 / F3) | ✅ | |
-| Pause menu: save / load state, reset, set as artwork | ✅ | 3DS states load without crashing (the core's GL context is current while saving / loading); loaded in Y, Alpha Sapphire, Sun and Ultra Sun |
+| Pause menu: save / load state (5 slots per save profile; replacing a full slot asks first), reset, set as artwork | ✅ | Slots saved, replaced and loaded on a GBA game; the save hotkey opens the slot list; old single states load as slot 1. 3DS states load without crashing (the core's GL context is current while saving / loading); loaded in Y, Alpha Sapphire, Sun and Ultra Sun |
 | Pause menu tidy-up | 🟠 | Header and menu in one panel, save name under the title, rows spaced to fit; description beside it. Screenshotted in Platinum (Lantern and HUD styles). Speed dropdown, one Route guide row, DS Screens (Side by side / Stacked / Swap); "Controls for this game" still to do |
 | Fast-forward (2×, 3×, 4×, 8×, Max; hold Tab) | ✅ | |
 | Shiny hunt: 2, 4, 6 or 9 copies at once (Pause → Shiny hunt) | 🟡 | Each copy runs its own core on its own thread, getting your buttons 7 frames after the one before so resets land on different RNG. Copies start from a snapshot with the core's settings (PokéDaisy HUD off stays off), never write your save, play no sound; "Keep game N" carries one into the real game. DS shows top screens (toggle). Not for 3DS. Tested: 9 HeartGold copies, keeping game 3; no real hunt yet |

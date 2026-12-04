@@ -35,7 +35,7 @@ move them between games from FireRed to Ultra Sun.
 
 **🎮 Play**
 - GBA, DS and 3DS games inside Lantern (mGBA, melonDS, Azahar); PC fan games (RPG Maker / Essentials) natively or through Wine, with Lantern's menu and a 2×–8× speed-up over them.
-- Save states, fast-forward (2×–8×, Max), soft reset, DS screens side by side or stacked.
+- Save states (5 slots per save, asks before replacing one), fast-forward (2×–8×, Max), soft reset, DS screens side by side or stacked.
 - Several saves per game (★ the one you play): start a new one from the game menu and nickname each.
 - Google Drive save sync (game menu → Misc., or Settings → Google Drive saves): carry saves between computers and a Steam Deck ([docs/SYNC.md](docs/SYNC.md)).
 - Saves → Import saves… takes a zip / 7z / rar, folder or file: .sav, .srm, DeSmuME .dsv / gzipped .dsz, .sa1, .rxdata; or a save from Google Drive (synced ones, or any file by its share link).
@@ -271,7 +271,7 @@ Everything can be changed in **Settings → Controls**, for all games or for one
 | Add Game / Bank / Saves / Settings (library) | N / P / V / S | X / Y / View / Start | same |
 | Fast-forward (hold) | Tab | | |
 | Fast-forward on / off | ` | Click both sticks | Click right stick |
-| Save state / Load state | F2 / F4 | Guide + RB / Guide + LB | Pause menu |
+| Save state (pick a slot) / Load newest state | F2 / F4 | Guide + RB / Guide + LB | Pause menu |
 | Soft reset | Ctrl + R | Guide + Start | Pause menu |
 | Route guide panel | H | Click right stick | Click left stick |
 | Swap DS screens | F3 | Click left stick | Set in Controls |

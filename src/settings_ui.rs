@@ -1080,7 +1080,7 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "Small or narrow windows scale the whole screen down rather than crowding it."),
     ("Playing", ""),
     ("", "{Guide} or [Esc] pause menu (Steam Deck: both sticks)."),
-    ("", "[F11] (Mac: [Ctrl] [Cmd] [F]) full screen · {Guide} + {RB} or [F2] save state · {Guide} + {LB} or [F4] load state · hold [Tab] fast-forward · {R3} or [H] route panel."),
+    ("", "[F11] (Mac: [Ctrl] [Cmd] [F]) full screen · {Guide} + {RB} or [F2] save state (pick a slot) · {Guide} + {LB} or [F4] load the newest state · hold [Tab] fast-forward · {R3} or [H] route panel."),
     ("", "Pause → Shiny hunt: 2–9 copies side by side; keep the one that hits (GBA, DS)."),
     ("", "A shiny wild Pokémon in any game (shiny-hunt copies too) pauses the game and turns fast-forward off (FireRed, LeafGreen, Emerald and every official DS and 3DS game)."),
     ("", "Rebind anything in Settings → Controls…"),
