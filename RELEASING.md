@@ -41,6 +41,15 @@ its signature matches the public key built into the app.
 To try the build without publishing, run the workflow from the Actions tab with
 "Publish a GitHub release" unticked; the installers are attached to the run.
 
+## Build quirks (fixed in the workflow)
+
+| Symptom in the Actions log | Cause | Fix in `release.yml` |
+|---|---|---|
+| `Compatibility with CMake < 3.5 has been removed` (sdl2-sys, Windows / macOS) | CMake 4 on the runners vs SDL2's old minimum | job env `CMAKE_POLICY_VERSION_MINIMUM: "3.5"` |
+| `appimagetool: found 1 ERROR(S)` … `AppRun` (Linux) | cargo-packager saves its AppImage tools as mode 764; the current plugin wants AppRun runnable by all | step "Get the AppImage tools, executable" downloads them first with mode 755 |
+| `HTTP Error 403: rate limit exceeded` in `fetch_cores.py` | anonymous GitHub API calls from shared runner IPs | the step passes `GITHUB_TOKEN`; the script retries 403 / 429 / 5xx |
+| Re-pushing a moved tag starts no run | GitHub ignores force-pushed tags | Actions → Release → Run workflow, pick the tag, tick "Publish", or `gh workflow run release.yml --ref v0.1.0 -f publish=true` |
+
 ## Not covered yet
 
 - Windows code signing: without a certificate, SmartScreen warns about an unknown

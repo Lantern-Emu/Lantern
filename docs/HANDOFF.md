@@ -13,10 +13,10 @@ Start with [At a glance](#at-a-glance), then jump to the part you need.
 | Google Cloud project | Published (production), non-sensitive scope only | [Google Cloud](#google-cloud-project) |
 | macOS | Code fixes in; built only by CI; never run on a Mac | [macOS](#macos) |
 | README setup guide | 11 collapsible sections | [README](#readme-setup-guide) |
-| Website + privacy policy | Live at magicdongson.github.io/lantern | [Website](#website) |
+| Website + privacy policy | Live at magicdongson.github.io/lantern; set as the repo's homepage and linked from the README | [Website](#website) |
 | Lantern repo | Made public | [GitHub](#github-repo-settings) |
 | Update signing | Key generated; secrets set in GitHub | [Releases](#releases-and-update-signing) |
-| First release (v0.1.0) | Tag pushed; see the Actions tab for the build | [Releases](#releases-and-update-signing) |
+| First release (v0.1.0) | Three build attempts; see [First release log](#first-release-log) for where it stands | [Releases](#releases-and-update-signing) |
 
 Commits in this round, oldest first:
 
@@ -25,7 +25,10 @@ Commits in this round, oldest first:
 | `e4a75fe` | Google Drive save sync (game menu → Misc.) and macOS fixes |
 | `336b6eb` | Collapsible step-by-step setup guide in the README |
 | `51d2d9b` | Drive sign-in notice: tappable button opens google.com/device and copies the code |
-| (this doc) | Handoff documentation |
+| `bf12210` | This handoff doc |
+| `9155ab7` | Release: fetch cores with the workflow's token, retry rate limits |
+| `5666190` | Release: CMake 4 vs SDL2 (Windows, macOS); AppImage tools executable (Linux) |
+| (latest) | Website linked from the repo, release quirks in RELEASING.md, this doc updated |
 
 ## Google Drive save sync
 
@@ -175,6 +178,8 @@ points there too.
 | Local copy | `~/Projects/magicdongson.github.io` on the dev machine |
 | URLs | `/` redirects to `/lantern/`; `/lantern/` home page; `/lantern/privacy/` privacy policy |
 | Hosting | GitHub Pages, built from `main`, live a minute after each push |
+| Linked from | the Lantern repo's homepage field, the README's top links and Guides table, and Google's consent screen |
+| Editing | clone the repo, edit `lantern/index.html` (one self-contained page: CSS inline, fonts from Google Fonts), push |
 | Images | `lantern/*.jpg`: real Lantern screenshots (library, bank, Pokédex, route guide); `icon.png` from `assets/icons` |
 
 The privacy policy is what Google's consent screen links to. **Keep it true:** if Lantern starts sending anything new
@@ -212,12 +217,42 @@ installed copy will refuse future updates; the only way out is a new key and ask
 
 **Next release:** bump `version` in `Cargo.toml`, commit, `git tag v0.2.0 && git push origin v0.2.0`.
 
+## First release log
+
+| Try | Run | Result | Fix |
+|---|---|---|---|
+| 1 | tag push | macOS: core download hit GitHub's anonymous API limit | `fetch_cores.py` uses `GITHUB_TOKEN` and retries |
+| 2 | manual (moved tags don't trigger) | Windows, macOS: CMake 4 refuses SDL2; Linux: AppImage tool refuses non-executable AppRun | `CMAKE_POLICY_VERSION_MINIMUM=3.5`; pre-download AppImage tools as 755 |
+| 3 | [47238928520](https://github.com/magicdongson/lantern/actions/runs/47238928520) | see below | |
+
+The quirks are also in [RELEASING.md](../RELEASING.md#build-quirks-fixed-in-the-workflow) so they're found next time.
+`v0.1.0` was moved to each fix commit; nothing had been published, so no one has an older 0.1.0.
+
+**If try 3 failed:** open the run, find the failed step's `##[error]`, fix, then
+`git tag -f v0.1.0 && git push -f origin v0.1.0 && gh workflow run release.yml -R magicdongson/lantern --ref v0.1.0 -f publish=true`.
+Once a release **is** published, never move its tag again: bump the version instead.
+
+**If it passed:** the release page has the AppImage, `.dmg`, `.app.tar.gz`, `-setup.exe`, their `.sig` files and `latest.json`,
+and the website's Download buttons work.
+
+## Accounts and where things live
+
+| Thing | Where | Who has it |
+|---|---|---|
+| Lantern code | github.com/magicdongson/lantern (public) | magicdongson; Chris as collaborator |
+| Website code | github.com/magicdongson/magicdongson.github.io (public) | magicdongson |
+| Google Cloud project `luminous-span-516723-d7` | console.cloud.google.com | the account that created it (the dev's) |
+| Saves account | `lanternsaves@gmail.com`: test account, support + developer contact on the consent screen | the dev |
+| OAuth client secret | GitHub variable + `~/.config/lantern/gdrive.toml` on the dev machine | never in git |
+| Update-signing key + password | `~/.lantern-update.key`, `.pub`, `.password` on the dev machine; copies in GitHub secrets / variable | **back these up** |
+| Release build tools | GitHub Actions (`release.yml`); `cargo-packager` 0.11.8 also installed on the dev machine | |
+
 ## What's left
 
 | Task | Notes |
 |---|---|
 | Real Drive round trip | Link on PC → sync a game → link on the Deck (or a second user account) → sync → play → sync back. Check the backup lands in `bank/backups` |
-| Check the v0.1.0 builds | Actions tab. The macOS job is the first Mac compile ever; the AppImage should be tried on the Deck |
+| Finish v0.1.0 | See [First release log](#first-release-log). Then try the AppImage on the Deck and the `.dmg` on a Mac |
 | Run Lantern on a real Mac | Launch, add a GBA / DS game, a 3DS game (GL fix), "Show the file", Drive sync |
 | Optional: sync on game exit | Call `gdrive::start(vec![game])` when a session ends, if linked; needs a setting to turn it off |
 | Optional: 3DS saves | Azahar keeps saves in its own folder tree; not covered by sync yet |
