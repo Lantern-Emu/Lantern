@@ -4288,6 +4288,15 @@ fn run() -> Result<(), String> {
                 Event::Window { win_event: sdl2::event::WindowEvent::SizeChanged(..), .. } => {
                     app.gfx.update_scale();
                 }
+                // F11, or the Mac's own Ctrl+Cmd+F (Mac keyboards send F11 only with Fn).
+                Event::KeyDown { keycode: Some(Keycode::F), keymod, .. }
+                    if keymod.intersects(sdl2::keyboard::Mod::LGUIMOD | sdl2::keyboard::Mod::RGUIMOD) && keymod.intersects(sdl2::keyboard::Mod::LCTRLMOD | sdl2::keyboard::Mod::RCTRLMOD) =>
+                {
+                    let w = app.gfx.canvas.window_mut();
+                    let ft = if w.fullscreen_state() == FullscreenType::Off { FullscreenType::Desktop } else { FullscreenType::Off };
+                    let _ = w.set_fullscreen(ft);
+                    continue;
+                }
                 Event::KeyDown { keycode: Some(Keycode::F11), .. } if !matches!(mode, Mode::Playing(_)) => {
                     let w = app.gfx.canvas.window_mut();
                     let ft = if w.fullscreen_state() == FullscreenType::Off { FullscreenType::Desktop } else { FullscreenType::Off };

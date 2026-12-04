@@ -270,7 +270,7 @@ Everything can be changed in **Settings → Controls**, for all games or for one
 | Soft reset | Ctrl + R | Guide + Start | Pause menu |
 | Route guide panel | H | Click right stick | Click left stick |
 | Swap DS screens | F3 | Click left stick | Set in Controls |
-| Full screen | F11 | | |
+| Full screen | F11 (Mac: Ctrl + Cmd + F, or Fn + F11) | | |
 
 Game buttons follow the console: the arrow keys, X / Z / S / A for A / B / X / Y,
 Q / W for L / R, Enter for Start and Right Shift for Select. On a controller, face
