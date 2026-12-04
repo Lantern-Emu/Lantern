@@ -160,7 +160,9 @@ workflow, cores from `apple/osx/arm64`). Two gaps were fixed:
 | GPU cores (Azahar, 3DS) asking for an OpenGL core context: macOS only makes forward-compatible 3.2–4.1 contexts, so Lantern now sets the flag and clamps the version there | `src/main.rs` (`GlState::create`) |
 
 **Untested:** Lantern has never been compiled or run on a Mac by us; the first CI release build is the first compile.
-The app isn't notarized (no Apple Developer account), so the first launch needs right-click → Open (README step 3).
+v0.1.0's app was unsigned, so a downloaded copy said it **"is damaged"** (fix: `xattr -cr /Applications/Lantern.app`). From v0.1.1 it is
+ad-hoc signed (`signing-identity = "-"`, entitlements for JIT and unsigned cores in `assets/macos/entitlements.plist`);
+the first launch then needs **Privacy & Security → Open Anyway** (README step 3), because it still isn't notarized.
 Intel Macs only get a build from source.
 
 ## README setup guide
@@ -234,6 +236,9 @@ their `.sig` files, and `latest.json` (platforms: linux-x86_64, windows-x86_64, 
 **Checked after publishing (on the dev machine):** the AppImage starts (`--version` → `lantern 0.1.0`), carries the four cores with
 licenses and NOTICE.txt, and has the Google Drive client built in. The `.dmg` and the Windows installer haven't been run yet.
 
+**v0.1.1 (2026-12-04):** the Mac app said "is damaged" on download (no signature). Fixed with ad-hoc signing (see [macOS](#macos));
+a test build ran first without publishing, and the CI step "Check the Mac app's signature" confirmed a valid signature with the entitlements.
+
 **From now on, never move a published tag:** bump `version` in `Cargo.toml` for the next release instead. A failed, unpublished
 build can still be retried with
 `git tag -f vX.Y.Z && git push -f origin vX.Y.Z && gh workflow run release.yml -R magicdongson/lantern --ref vX.Y.Z -f publish=true`.
@@ -260,4 +265,4 @@ build can still be retried with
 | Optional: sync on game exit | Call `gdrive::start(vec![game])` when a session ends, if linked; needs a setting to turn it off |
 | Optional: 3DS saves | Azahar keeps saves in its own folder tree; not covered by sync yet |
 | Optional: Windows | Still 🟠 in FEATURES.md |
-| Optional: notarize the Mac app | Needs an Apple Developer account ($99/yr); removes the right-click → Open step |
+| Optional: notarize the Mac app | Needs an Apple Developer account ($99/yr); removes the Open Anyway step. Set `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID` and a real signing identity; cargo-packager then notarizes |

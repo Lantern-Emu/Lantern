@@ -148,10 +148,11 @@ EmuDeck users: Lantern finds RetroArch's Flatpak cores and `Emulation/roms` on t
 
 **Release:** download the `.dmg` from [Releases](https://github.com/magicdongson/lantern/releases) (Apple Silicon), open it and drag **Lantern** to **Applications**.
 
-The app isn't notarized (no Apple Developer account), so the first launch is blocked:
+The app is signed but not notarized (no Apple Developer account), so macOS blocks the first launch:
 
-- **Right-click Lantern → Open → Open**, or **System Settings → Privacy & Security → Open Anyway**.
-- Still refused? In Terminal: `xattr -dr com.apple.quarantine /Applications/Lantern.app`
+1. Open Lantern once; macOS says it can't verify the developer. Click **Done**.
+2. **System Settings → Privacy & Security**, scroll down, **Open Anyway**, then confirm.
+3. Says the app **"is damaged"** (v0.1.0, which wasn't signed)? In Terminal: `xattr -cr /Applications/Lantern.app`, then open it.
 
 **From source** (Intel or Apple Silicon):
 
@@ -248,7 +249,7 @@ Sprites are read from your own GBA, DS and Essentials games. For one matching se
 | A game won't start | `lantern --doctor`; check its core in **Settings → Emulator cores…** |
 | 3DS game says it's encrypted | import `aes_keys.txt` (step 7); Lantern decrypts it in the background |
 | Wrong buttons on a controller | **Settings → Controls…**; button layout *Auto*, *By letter* or *By position* |
-| macOS "can't be opened" | step 3: right-click → Open, or the `xattr` command |
+| macOS "can't be opened" or "is damaged" | step 3: Privacy & Security → Open Anyway; "damaged" needs the `xattr -cr` command |
 | Steam Deck: AppImage won't run | make it executable (step 2.3); use the release AppImage, not a build from a newer distro |
 | Drive sync "needs a Google API client" | your build has no client: see [docs/SYNC.md](docs/SYNC.md) |
 | Drive sync shows other devices' saves missing | link the **same** Google account and the same Lantern release on each device |
