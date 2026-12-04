@@ -51,6 +51,7 @@ To try the build without publishing, run the workflow from the Actions tab with
 | macOS: app "is damaged and can't be opened" | no code signature at all (Apple Silicon) | ad-hoc signing in Cargo.toml; the "Check the Mac app's signature" step verifies it |
 | Re-pushing a moved tag starts no run | GitHub ignores force-pushed tags | Actions → Release → Run workflow, pick the tag, tick "Publish", or `gh workflow run release.yml --ref v0.1.0 -f publish=true` |
 | `release already exists` (release made by hand on GitHub first) | `gh release create` refuses an existing release | the publish step uploads to the existing release instead (`--clobber`); re-run from `main` with "Publish" |
+| `HTTP 403: Resource not accessible by integration` in "Publish the release" (and `"workflow" scope may be required` from `gh release create` locally) | `--target <sha>` on a tag that already exists counts as writing a commit with workflow files | not fixed in the workflow yet (pushing workflow changes needs a token with the `workflow` scope): drop `--target "$GITHUB_SHA"` when the tag exists. Meanwhile publish by hand: run the workflow with "Publish" unticked, `gh run download <id>`, `python .github/scripts/make_manifest.py <ver> Lantern-Emu/Lantern dist dist/latest.json`, `gh release create vX.Y.Z dist/* --title "Lantern X.Y.Z" --generate-notes --verify-tag` |
 
 ## Not covered yet
 

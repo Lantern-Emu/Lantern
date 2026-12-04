@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="https://magicdongson.github.io/lantern/"><b>Website</b></a> ·
-  <a href="https://github.com/magicdongson/lantern/releases/latest"><b>Download</b></a> ·
+  <a href="https://github.com/Lantern-Emu/Lantern/releases/latest"><b>Download</b></a> ·
   <a href="#setup-guide"><b>Setup guide</b></a> ·
   <a href="docs/SYNC.md"><b>Save sync</b></a> ·
   <a href="https://magicdongson.github.io/lantern/privacy/"><b>Privacy</b></a>
@@ -98,7 +98,7 @@ Click a section to open it. Do them in order the first time; after that, only th
 <details>
 <summary><b>1. Install on Linux</b></summary>
 
-**Release (easiest):** download the `.AppImage` from [Releases](https://github.com/magicdongson/lantern/releases), then:
+**Release (easiest):** download the `.AppImage` from [Releases](https://github.com/Lantern-Emu/Lantern/releases), then:
 
 ```sh
 chmod +x lantern_*.AppImage
@@ -113,7 +113,7 @@ The AppImage includes SDL2 and the four tested emulator cores. Updates: **Settin
 # Debian / Ubuntu: sudo apt install libsdl2-dev
 # Arch:            sudo pacman -S sdl2
 # Fedora:          sudo dnf install SDL2-devel
-git clone https://github.com/magicdongson/lantern.git
+git clone https://github.com/Lantern-Emu/Lantern.git
 cd lantern
 python3 tools/fetch_cores.py linux/x86_64   # the emulator cores (step 5)
 cargo build --release
@@ -127,7 +127,7 @@ cargo build --release
 <summary><b>2. Install on Steam Deck</b></summary>
 
 1. Hold the power button → **Switch to Desktop**.
-2. In Firefox, download the AppImage from [Releases](https://github.com/magicdongson/lantern/releases) (built for SteamOS's older glibc).
+2. In Firefox, download the AppImage from [Releases](https://github.com/Lantern-Emu/Lantern/releases) (built for SteamOS's older glibc).
 3. Move it somewhere permanent, e.g. `~/Applications/`. Right-click → **Properties → Permissions → Is executable**.
 4. Open Steam (desktop) → **Games → Add a Non-Steam Game to My Library… → Browse** → pick the AppImage → **Add Selected Programs**.
 5. Optional art: right-click Lantern in Steam → **Properties** / **Manage → Set custom artwork**, using the images in [`assets/steam/`](assets/steam) (capsule, wide, hero, logo).
@@ -146,7 +146,7 @@ EmuDeck users: Lantern finds RetroArch's Flatpak cores and `Emulation/roms` on t
 <details>
 <summary><b>3. Install on macOS</b></summary>
 
-**Release:** download the `.dmg` from [Releases](https://github.com/magicdongson/lantern/releases) (Apple Silicon), open it and drag **Lantern** to **Applications**.
+**Release:** download the `.dmg` from [Releases](https://github.com/Lantern-Emu/Lantern/releases) (Apple Silicon), open it and drag **Lantern** to **Applications**.
 
 The app is signed but not notarized (no Apple Developer account), so macOS blocks the first launch:
 
@@ -159,7 +159,7 @@ The app is signed but not notarized (no Apple Developer account), so macOS block
 ```sh
 xcode-select --install          # compilers
 brew install sdl2 rust          # or rustup from rustup.rs
-git clone https://github.com/magicdongson/lantern.git
+git clone https://github.com/Lantern-Emu/Lantern.git
 cd lantern
 python3 tools/fetch_cores.py apple/osx/arm64   # Intel: apple/osx/x86_64
 cargo build --release
@@ -172,7 +172,7 @@ Files live in `~/Library/Application Support/lantern` and `~/Games/Lantern`.
 <details>
 <summary><b>4. Install on Windows (in progress)</b></summary>
 
-The `-setup.exe` from [Releases](https://github.com/magicdongson/lantern/releases) installs Lantern with its cores. Windows support is still being finished ([FEATURES.md](FEATURES.md#windows)); from source, install Rust and build with `cargo build --release --features static-sdl` (SDL2 is built in, no DLL needed).
+The `-setup.exe` from [Releases](https://github.com/Lantern-Emu/Lantern/releases) installs Lantern with its cores. Windows support is still being finished ([FEATURES.md](FEATURES.md#windows)); from source, install Rust and build with `cargo build --release --features static-sdl` (SDL2 is built in, no DLL needed).
 </details>
 
 <details>

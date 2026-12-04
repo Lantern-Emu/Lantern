@@ -229,7 +229,7 @@ installed copy will refuse future updates; the only way out is a new key and ask
 |---|---|---|---|
 | 1 | tag push | macOS: core download hit GitHub's anonymous API limit | `fetch_cores.py` uses `GITHUB_TOKEN` and retries |
 | 2 | manual (moved tags don't trigger) | Windows, macOS: CMake 4 refuses SDL2; Linux: AppImage tool refuses non-executable AppRun | `CMAKE_POLICY_VERSION_MINIMUM=3.5`; pre-download AppImage tools as 755 |
-| 3 | [47238928520](https://github.com/magicdongson/lantern/actions/runs/47238928520) | **All jobs passed; [v0.1.0 published](https://github.com/magicdongson/lantern/releases/tag/v0.1.0)** | |
+| 3 | [47238928520](https://github.com/Lantern-Emu/Lantern/actions/runs/47238928520) | **All jobs passed; [v0.1.0 published](https://github.com/Lantern-Emu/Lantern/releases/tag/v0.1.0)** | |
 
 The quirks are also in [RELEASING.md](../RELEASING.md#build-quirks-fixed-in-the-workflow) so they're found next time.
 `v0.1.0` was moved to each fix commit; nothing had been published, so no one has an older 0.1.0.
@@ -250,13 +250,13 @@ full screen on a Mac (now Ctrl+Cmd+F); the Dragon theme's Garchomp came from wha
 
 **From now on, never move a published tag:** bump `version` in `Cargo.toml` for the next release instead. A failed, unpublished
 build can still be retried with
-`git tag -f vX.Y.Z && git push -f origin vX.Y.Z && gh workflow run release.yml -R magicdongson/lantern --ref vX.Y.Z -f publish=true`.
+`git tag -f vX.Y.Z && git push -f origin vX.Y.Z && gh workflow run release.yml -R Lantern-Emu/Lantern --ref vX.Y.Z -f publish=true`.
 
 ## Accounts and where things live
 
 | Thing | Where | Who has it |
 |---|---|---|
-| Lantern code | github.com/magicdongson/lantern (public) | magicdongson (owner), simaanc (collaborator) |
+| Lantern code | github.com/Lantern-Emu/Lantern (public) | magicdongson (owner), simaanc (collaborator) |
 | Website code | github.com/magicdongson/magicdongson.github.io (public) | magicdongson |
 | Google Cloud project `luminous-span-516723-d7` | console.cloud.google.com | the account that created it (the dev's) |
 | Saves account | `lanternsaves@gmail.com`: test account, support + developer contact on the consent screen | the dev |

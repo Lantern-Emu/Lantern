@@ -19,7 +19,7 @@ use std::sync::Mutex;
 
 /// Where each release's manifest lives (CI uploads it with the installers).
 #[cfg(feature = "updater")]
-const ENDPOINT: &str = "https://github.com/magicdongson/lantern/releases/latest/download/latest.json";
+const ENDPOINT: &str = "https://github.com/Lantern-Emu/Lantern/releases/latest/download/latest.json";
 
 #[derive(Clone, PartialEq)]
 #[cfg_attr(not(feature = "updater"), allow(dead_code))]
