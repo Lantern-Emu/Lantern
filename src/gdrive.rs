@@ -445,7 +445,7 @@ fn sync_game(d: &Drive, tree: &mut Tree, g: &Game) -> Result<(usize, usize), Str
         let mut cands: Vec<(u8, &Remote)> = remote
             .iter()
             .filter(|r| r.name.ends_with(".srm"))
-            .filter_map(|r| same_game(g, version, r.title.as_deref(), folder_of(r), r.version.as_deref()).map(|k| (k, r)))
+            .filter_map(|r| same_game(g, version, r.title.as_deref(), folder_of(r), Some(save_game_name(&r.name)), r.version.as_deref()).map(|k| (k, r)))
             .collect();
         if let Some(best) = cands.iter().map(|c| c.0).min() {
             cands.retain(|c| c.0 == best);
@@ -512,21 +512,29 @@ fn sync_game(d: &Drive, tree: &mut Tree, g: &Game) -> Result<(usize, usize), Str
     Ok((up, down))
 }
 
-/// How surely a Drive save (its game's title, Drive folder and official game) belongs to
-/// `g`, best first: 0 same title, 1 same title or folder ignoring case / accents /
-/// punctuation / "Pokémon", 2 both the same official game. None: not this game's.
-fn same_game(g: &Game, version: Option<&str>, title: Option<&str>, folder: Option<&str>, their_version: Option<&str>) -> Option<u8> {
+/// How surely a Drive save (its game's title, Drive folder, file name and official game)
+/// belongs to `g`, best first: 0 same title, 1 same title, folder or file name ignoring
+/// case / accents / punctuation / "Pokémon" / region tags, 2 both the same official game.
+/// None: not this game's.
+fn same_game(g: &Game, version: Option<&str>, title: Option<&str>, folder: Option<&str>, file: Option<&str>, their_version: Option<&str>) -> Option<u8> {
     if title == Some(g.title.as_str()) {
         return Some(0);
     }
     let mine = loose(&g.title);
-    if !mine.is_empty() && [title, folder].into_iter().flatten().any(|t| loose(t) == mine) {
+    if !mine.is_empty() && [title, folder, file].into_iter().flatten().any(|t| loose(t) == mine) {
         return Some(1);
     }
     match (version, their_version) {
         (Some(a), Some(b)) if a == b => Some(2),
         _ => None,
     }
+}
+
+/// The game part of a save's file name: "Pokemon - SoulSilver (USA)@Nuzlocke.srm" →
+/// "Pokemon - SoulSilver (USA)".
+fn save_game_name(name: &str) -> &str {
+    let base = name.strip_suffix(".srm").unwrap_or(name);
+    base.split('@').next().unwrap_or(base)
 }
 
 /// A title for loose comparison: "Pokémon - SoulSilver Version (USA)" → "soulsilver".
@@ -647,7 +655,27 @@ pub fn fetch_link(link: &str) -> Result<(String, Vec<u8>), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_id, folder_name, loose, suffix};
+    use super::{file_id, folder_name, loose, same_game, save_game_name, suffix};
+    use crate::config::Game;
+
+    fn game(title: &str) -> Game {
+        toml::from_str(&format!("title = {title:?}\nsystem = \"nds\"\npath = \"/nowhere.nds\"\n")).unwrap()
+    }
+
+    #[test]
+    fn loose_drive_saves_find_their_game() {
+        let ss = game("Pokémon SoulSilver");
+        let file = save_game_name("Pokemon - SoulSilver Version (USA)@Nuzlocke.srm");
+        assert_eq!(file, "Pokemon - SoulSilver Version (USA)");
+        // A loose save from an older Lantern whose title differed: found by its file name.
+        assert_eq!(same_game(&ss, None, Some("SoulSilver"), None, Some(file), None), Some(1));
+        assert_eq!(same_game(&ss, None, Some("Pokémon SoulSilver"), None, Some(file), None), Some(0));
+        assert_eq!(same_game(&ss, None, None, Some("Pokémon SoulSilver"), Some("x"), None), Some(1));
+        assert_eq!(same_game(&ss, Some("soulsilver"), None, None, Some("ss"), Some("soulsilver")), Some(2));
+        // Not this game's.
+        assert_eq!(same_game(&ss, None, Some("Pokémon Silver"), Some("Pokémon Silver"), Some("Pokemon Silver"), None), None);
+        assert_eq!(same_game(&game("Pokémon Platinum"), None, None, None, Some(file), None), None);
+    }
 
     #[test]
     fn drive_links() {
