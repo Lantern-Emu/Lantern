@@ -22,3 +22,6 @@ firmware.bin
 *.srm
 # Emulator cores fetched for release builds (tools/fetch_cores.py)
 /cores/
+
+# Python caches
+__pycache__/
