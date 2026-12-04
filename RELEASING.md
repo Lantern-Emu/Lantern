@@ -50,10 +50,10 @@ To try the build without publishing, run the workflow from the Actions tab with
 | `HTTP Error 403: rate limit exceeded` in `fetch_cores.py` | anonymous GitHub API calls from shared runner IPs | the step passes `GITHUB_TOKEN`; the script retries 403 / 429 / 5xx |
 | macOS: app "is damaged and can't be opened" | no code signature at all (Apple Silicon) | ad-hoc signing in Cargo.toml; the "Check the Mac app's signature" step verifies it |
 | Re-pushing a moved tag starts no run | GitHub ignores force-pushed tags | Actions → Release → Run workflow, pick the tag, tick "Publish", or `gh workflow run release.yml --ref v0.1.0 -f publish=true` |
+| `release already exists` (release made by hand on GitHub first) | `gh release create` refuses an existing release | the publish step uploads to the existing release instead (`--clobber`); re-run from `main` with "Publish" |
 
 ## Not covered yet
 
-- A release made by hand on GitHub first is fine: the workflow adds its files to it instead of making a new one.
 - Windows code signing: without a certificate, SmartScreen warns about an unknown
   publisher.
 - macOS notarization: the app is only ad-hoc signed (`signing-identity = "-"` in
