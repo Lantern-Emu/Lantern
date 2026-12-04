@@ -79,38 +79,13 @@ pub fn find_core(system: &str) -> Option<PathBuf> {
     names.iter().find_map(|n| dirs.iter().map(|d| d.join(core_file(n))).find(|p| p.is_file()))
 }
 
-/// ROM folders worth scanning: Lantern's own, plus EmuDeck's (home or SD card).
+/// Lantern's own ROM folders. EmuDeck's and RetroDECK's are found on every launch
+/// instead (gamedirs.rs), so a card put in later still counts.
 fn rom_dirs() -> Vec<PathBuf> {
-    let h = home();
-    let mut roots = vec![h.join("Emulation/roms")];
-    if let Ok(media) = std::fs::read_dir("/run/media") {
-        for user in media.flatten() {
-            // /run/media/<user>/<card>/Emulation/roms, or /run/media/<card>/Emulation/roms
-            roots.push(user.path().join("Emulation/roms"));
-            if let Ok(cards) = std::fs::read_dir(user.path()) {
-                roots.extend(cards.flatten().map(|c| c.path().join("Emulation/roms")));
-            }
-        }
-    }
     let g = crate::config::games_dir();
     let mut v = vec![g.join("ROMs"), g.join("ROMs/GBA"), g.join("ROMs/NDS"), g.join("ROMs/3DS")];
-    for r in roots {
-        for sys in ["gba", "gb", "gbc", "nds", "n3ds", "3ds"] {
-            let d = r.join(sys);
-            if d.is_dir() && !v.iter().any(|x| same(x, &d)) {
-                v.push(d);
-            }
-        }
-    }
     v.retain(|d| d.is_dir());
     v
-}
-
-fn same(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(x), Ok(y)) => x == y,
-        _ => a == b,
-    }
 }
 
 /// Shortens a path under the home folder to ~/… (library.toml stays portable).
@@ -207,8 +182,13 @@ pub fn adopt(lib: &Library) -> Vec<String> {
     let h = home();
     let games = crate::addgame::games_dir();
     let downloads = h.join("Downloads");
+    // Games found in game folders stay where they are (gamedirs.rs).
+    let folders = crate::gamedirs::scanned(lib);
     let mut out = Vec::new();
     for g in &lib.games {
+        if g.archive.is_some() {
+            continue;
+        }
         for key in ["path", "base", "patch"] {
             let val = match key {
                 "path" => Some(g.path.clone()),
@@ -217,7 +197,7 @@ pub fn adopt(lib: &Library) -> Vec<String> {
             };
             let Some(val) = val else { continue };
             let src = crate::config::expand(&val);
-            if src.starts_with(&games) || src.starts_with(h.join("Emulation")) || src.starts_with("/run/media") || !src.exists() {
+            if src.starts_with(&games) || src.starts_with(h.join("Emulation")) || crate::gamedirs::removable(&src) || folders.iter().any(|f| src.starts_with(f)) || !src.exists() {
                 continue;
             }
             let moving = src.starts_with(&downloads);

@@ -102,6 +102,9 @@ pub struct Game {
     /// made from (its checksum won't match). Only for patches known to work that way.
     #[serde(default)]
     pub patch_checksum: Option<bool>,
+    /// The zip / 7z a game found in a game folder came in (`path` is its unpacked copy).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<String>,
 }
 
 pub fn system_for_ext(ext: &str) -> Option<&'static str> {
@@ -150,55 +153,37 @@ impl Library {
         Ok(lib)
     }
 
-    /// Add ROMs from rom_dirs that the file does not list yet.
+    /// Adds the games in the game folders (gamedirs.rs) that the file doesn't list.
+    /// Games on a card that's out are kept from the last time it was in.
     fn scan(&mut self) {
-        let known: Vec<PathBuf> = self.games.iter().map(|g| expand(&g.path)).collect();
-        for dir in self.rom_dirs.clone() {
-            let Ok(rd) = std::fs::read_dir(expand(&dir)) else { continue };
-            let mut found: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-            found.sort();
-            for p in found {
-                let Some(sys) = p.extension().and_then(|e| e.to_str()).and_then(system_for_ext)
-                else {
-                    continue;
-                };
-                // .cia packages aren't playable (Lantern only runs decrypted dumps).
-                if p.extension().map(|e| e.eq_ignore_ascii_case("cia")).unwrap_or(false) {
+        let mut known: std::collections::HashSet<PathBuf> = self.games.iter().flat_map(|g| std::iter::once(expand(&g.path)).chain(g.archive.as_deref().map(expand))).collect();
+        let mut memory = crate::gamedirs::Memory::load();
+        let mut remembered = false;
+        for dir in crate::gamedirs::scanned(self) {
+            let found = if dir.is_dir() {
+                let found = crate::gamedirs::games_in(&dir);
+                if crate::gamedirs::removable(&dir) {
+                    remembered |= memory.set(&dir, &found);
+                }
+                found
+            } else {
+                memory.get(&dir).to_vec()
+            };
+            for f in found {
+                let path = PathBuf::from(&f.path);
+                let from = f.archive.as_ref().map(PathBuf::from).unwrap_or_else(|| path.clone());
+                if known.contains(&path) || known.contains(&from) {
                     continue;
                 }
-                if known.contains(&p) {
-                    continue;
-                }
-                let title = p
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let (title, kind) = crate::addgame::header_info(&p).unwrap_or((clean_title(&title), "official"));
-                self.games.push(Game {
-                    title,
-                    kind: Some(kind.into()),
-                    system: sys.into(),
-                    path: p.to_string_lossy().into_owned(),
-                    ..Default::default()
-                });
+                known.insert(path);
+                known.insert(from);
+                self.games.push(Game { title: f.title, kind: Some(f.kind), system: f.system, path: f.path, archive: f.archive, ..Default::default() });
             }
         }
-    }
-}
-
-/// "Pokemon - HeartGold Version (USA)" -> "Pokemon - HeartGold Version"
-fn clean_title(s: &str) -> String {
-    let mut out = String::new();
-    let mut depth = 0;
-    for c in s.chars() {
-        match c {
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth -= 1,
-            _ if depth == 0 => out.push(c),
-            _ => {}
+        if remembered {
+            memory.save();
         }
     }
-    out.trim().to_string()
 }
 
 #[derive(Deserialize, Serialize, Default)]

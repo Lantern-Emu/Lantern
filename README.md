@@ -73,7 +73,8 @@ move them between games from FireRed to Ultra Sun.
 - Drop in a ROM, patch or zip / 7z / rar: Lantern recognises it and says what's ready. 3DS games must be decrypted dumps of your own cartridges (.3ds / .cci / .cxi); Lantern doesn't decrypt games or remove copy protection.
 - Native IPS, BPS and xdelta patching, including 3DS patch sets like Y Legacy.
 - Art from libretro-thumbnails, SteamGridDB, TheGamesDB and the Bulbagarden Archives, or the ROM's own icon.
-- Everything lives in `~/Games/Lantern` (`lantern --tidy`); saves from RetroArch, DeSmuME or mGBA are picked up on first play.
+- Your games can stay where they are: EmuDeck's and RetroDECK's folders (SD card too) and any you add in **Settings → Game folders**, zipped games included. Lantern's own things live in `~/Games/Lantern` (`lantern --tidy`).
+- Saves are shared with RetroArch both ways (EmuDeck, RetroDECK, PokeDaisy): play anywhere, newest save wins, the other is backed up first.
 - Startup warnings when a game can't start, Settings → Guide for controls, and a log with freeze detection (`lantern --log`).
 
 See **[FEATURES.md](FEATURES.md)** for the full list and how tested each piece is.
@@ -141,7 +142,7 @@ cargo build --release
 | Route guide panel | click the left stick |
 | Typing | Lantern's on-screen keyboard opens by itself |
 
-EmuDeck users: Lantern finds RetroArch's Flatpak cores and `Emulation/roms` on the internal drive or SD card on its own.
+EmuDeck and RetroDECK users: Lantern finds RetroArch's Flatpak cores and your ROM folders (internal drive or SD card) on every start, and shares each game's save with RetroArch. Games on an SD card that's out stay listed as "SD card not inserted".
 </details>
 
 <details>
@@ -188,14 +189,14 @@ Release builds include the four tested libretro cores (licenses in `cores/NOTICE
 | DS | melonDS |
 | 3DS | Azahar (Citra works as a fallback) |
 
-On first launch Lantern finds installed cores and ROM folders (RetroArch's Flatpak and EmuDeck's included) and writes `library.toml`. **Settings → Emulator cores…** shows each core's own options as dropdowns (saved to `[core_options]` in `library.toml`), plus a HUD switch for PokéDaisy cores. `lantern --doctor` checks that every game has a working core.
+On first launch Lantern finds installed cores and writes `library.toml`; EmuDeck's and RetroDECK's ROM folders are found on every start. **Settings → Emulator cores…** shows each core's own options as dropdowns (saved to `[core_options]` in `library.toml`), plus a HUD switch for PokéDaisy cores. `lantern --doctor` checks that every game has a working core.
 </details>
 
 <details>
 <summary><b>6. Add your games</b></summary>
 
 - **Add Game** (X / N) in the library: pick a ROM, patch, zip / 7z / rar, 3DS package or fan-game folder. Lantern recognises it, sets it up and says what's ready. To add several, tick them in the file list (X / Space, or Y / P for the whole folder) and pick **Add the ticked files**. Archives unpack with 7-Zip, unrar, bsdtar or unzip if your computer has one (much faster for big 3DS games), else with Lantern's own; a bar shows progress and B cancels. Lantern warns first when it'll take over a minute.
-- Or drop files into `~/Games/Lantern/ROMs` (or any folder in `rom_dirs` in `library.toml`); they're picked up on the next start.
+- Or keep them where they are: **Settings → Game folders…** lists the folders games come from (Lantern's `~/Games/Lantern/ROMs`, EmuDeck's, RetroDECK's, `rom_dirs` in `library.toml`) and **Add a folder…** adds any other. Other programs' folders are searched three levels down; a zip or 7z with one game in it is unpacked once into Lantern's cache. A hides a folder's games (nothing is deleted).
 - **ROM hacks:** add the clean ROM and the patch (IPS, BPS, xdelta, 3DS patch sets); Lantern patches it.
 - **PC fan games (Essentials / RPG Maker):** add the folder or zip; they run natively or through Wine.
 - **Artwork:** game menu → Manage → Find artwork… (SteamGridDB and TheGamesDB need a free key in Settings).
@@ -217,7 +218,8 @@ Copies go to Lantern's config folder and `~/Games/Lantern/System Files/` for any
 <details>
 <summary><b>8. Bring saves from another emulator</b></summary>
 
-- Saves from RetroArch, DeSmuME and mGBA (next to the ROM) are picked up automatically on first play, and backed up first.
+- **Shared with RetroArch** (Settings → Share saves with other emulators, on by default): a game's Main save is kept the same as RetroArch's `.srm` (EmuDeck's, RetroDECK's, PokeDaisy's) or a `.sav` next to the ROM, both ways. The newer one wins, checked when a game starts, every time it saves, when the Bank looks at saves and on Drive sync; the one replaced is backed up first. Other save slots stay Lantern's own.
+- Without sharing, saves from RetroArch, DeSmuME and mGBA (next to the ROM) are copied in on first play; DeSmuME's `.dsv` is always only read.
 - Anything else: **Saves (View / V) → Import saves…** takes a zip / 7z / rar, folder or `.sav .srm .dsv .dsz .sa1 .rxdata` file.
 - On Google Drive: **Saves → Import a save from Google Drive…** (any synced save), or **… from a Google Drive link…** for one you uploaded yourself (share it as "Anyone with the link").
 - Unknown save? `lantern --analyze-save FILE` works out what it is.
@@ -320,6 +322,7 @@ lantern --version
 | Library, settings, controls, console files | `~/.config/lantern` | `%APPDATA%\lantern` | `~/Library/Application Support/lantern` |
 | Saves, states, profiles, play time, Nuzlocke runs, Dex cache, core options seen, log | `~/.local/share/lantern` | `%LOCALAPPDATA%\lantern` | `~/Library/Application Support/lantern` |
 | Your games (ROMs, Fan Games), patches, gifts, art, console files, imports | `~/Games/Lantern` | `%USERPROFILE%\Games\Lantern` | `~/Games/Lantern` |
+| Games from zips in game folders (unpacked copies), games remembered from an SD card | `~/.local/share/lantern/unpacked`, `found-games.toml` | `%LOCALAPPDATA%\lantern\…` | `~/Library/Application Support/lantern/…` |
 | Google Drive sign-in | `~/.config/lantern/gdrive.toml` | `%APPDATA%\lantern\gdrive.toml` | `~/Library/Application Support/lantern/gdrive.toml` |
 | Save backups (newest 5 per game, older ones in `older-backups.zip`) | `~/.local/share/lantern/bank/backups` | `%LOCALAPPDATA%\lantern\bank\backups` | `~/Library/Application Support/lantern/bank/backups` |
 

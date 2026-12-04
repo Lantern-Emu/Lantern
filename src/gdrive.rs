@@ -427,6 +427,14 @@ fn mtime(p: &std::path::Path) -> i64 {
 
 /// Syncs one game's battery saves (every profile). Returns (uploaded, downloaded).
 fn sync_game(d: &Drive, tree: &mut Tree, g: &Game) -> Result<(usize, usize), String> {
+    let r = sync_game_files(d, tree, g);
+    // A save shared with another emulator gets what Drive brought down too.
+    crate::profiles::sync_shared(g);
+    r
+}
+
+fn sync_game_files(d: &Drive, tree: &mut Tree, g: &Game) -> Result<(usize, usize), String> {
+    crate::profiles::sync_shared(g);
     let stem = stem(g);
     if stem.is_empty() {
         return Ok((0, 0));
