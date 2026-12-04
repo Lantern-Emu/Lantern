@@ -1,6 +1,6 @@
 [package]
 name = "lantern"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2021"
 description = "All-in-one, controller-first emulator front end with a save Bank for fan-favourite handheld RPGs"
 repository = "https://github.com/Lantern-Emu/Lantern"
