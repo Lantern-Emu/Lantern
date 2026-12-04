@@ -371,6 +371,8 @@ pub fn scan(lib: &Library) -> Vec<GameReport> {
 /// `force`: read every save again even if it looks unchanged.
 pub fn scan_with(lib: &Library, force: bool) -> (Vec<GameReport>, ScanInfo) {
     let _s = crate::diag::step("scanning saves");
+    // Saves shared with another emulator: read (and write) the newer one.
+    crate::profiles::sync_all(lib);
     let mut info = ScanInfo::default();
     // Held for the whole scan, so two scans never back up the same game at once.
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());

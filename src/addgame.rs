@@ -575,7 +575,7 @@ pub fn unpack_patches(archive: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 /// Unpacks a zip, 7z or rar archive into `dest`.
-fn extract(src: &Path, dest: &Path) -> Result<(), String> {
+pub fn extract(src: &Path, dest: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
     match ext(src).as_str() {
         "zip" => {
