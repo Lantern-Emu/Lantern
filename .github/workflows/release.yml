@@ -38,6 +38,8 @@ jobs:
       LANTERN_GDRIVE_CLIENT_SECRET: ${{ vars.LANTERN_GDRIVE_CLIENT_SECRET }}
       CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.LANTERN_UPDATE_PRIVATE_KEY }}
       CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.LANTERN_UPDATE_PRIVATE_KEY_PASSWORD }}
+      # SDL2 2.x (static-sdl) declares an old CMake minimum that CMake 4 refuses.
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
     steps:
       - uses: actions/checkout@v4
 
@@ -87,6 +89,20 @@ jobs:
 
       - name: Install cargo-packager
         run: cargo install cargo-packager --locked --version 0.11.8
+
+      - name: Get the AppImage tools, executable
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          # cargo-packager saves these as mode 764 when it downloads them, and the
+          # current AppImage plugin refuses an AppRun others can't run. It reuses
+          # files already there, so fetch them first with the right mode.
+          d="$HOME/.cache/.cargo-packager/AppImage"
+          mkdir -p "$d"
+          curl -fsSL -o "$d/AppRun-x86_64" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          curl -fsSL -o "$d/linuxdeploy-x86_64.AppImage" https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy/linuxdeploy-x86_64.AppImage
+          curl -fsSL -o "$d/linuxdeploy-plugin-appimage.AppImage" https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage
+          chmod 755 "$d"/*
 
       - name: Build and package
         run: cargo packager --release --formats ${{ matrix.formats }}
