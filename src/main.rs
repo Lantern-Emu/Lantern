@@ -2888,6 +2888,9 @@ impl App {
                     Command::new(&path)
                 };
                 cmd.current_dir(dir);
+                if GLTHREAD_OFF_BY_US.load(std::sync::atomic::Ordering::Relaxed) {
+                    cmd.env_remove("mesa_glthread");
+                }
                 // RPG Maker / Essentials games on mkxp-z get Lantern's hook (speed, pause, routes).
                 let mut hooked = false;
                 if pchook::supported(&game) {
@@ -3247,7 +3250,18 @@ fn mode_name(mode: &Mode) -> &'static str {
     }
 }
 
+/// Lantern turned glthread off for itself (see `main`); PC games get Mesa's default back.
+static GLTHREAD_OFF_BY_US: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn main() {
+    // Mesa's threaded GL (glthread, on by default for AMD, so the Steam Deck) loses
+    // track of the 3DS core's index buffer while Lantern switches between its own GL
+    // context and the core's, then reads the indices from a bogus pointer and crashes
+    // mid-game. Set before any thread starts and before any GL context exists.
+    if std::env::var_os("mesa_glthread").is_none() {
+        std::env::set_var("mesa_glthread", "false");
+        GLTHREAD_OFF_BY_US.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     if let Err(e) = run() {
         eprintln!("lantern: {e}");
         std::process::exit(1);

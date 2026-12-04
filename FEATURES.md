@@ -9,7 +9,7 @@ Last updated: 2026-12-04
 | Feature | Status | Notes |
 |---|---|---|
 | Built-in GBA / DS emulation (PokeDaisy cores) | ✅ | |
-| Built-in 3DS emulation (Azahar) | ✅ | Ultra Sun, Alpha Sapphire, X, Sun boot; Lantern rebuilds its window after a 3DS game so menus stay intact; textures cached for the old window are made again (quitting to the library used to close Lantern) |
+| Built-in 3DS emulation (Azahar) | ✅ | Ultra Sun, Alpha Sapphire, X, Sun boot; Lantern rebuilds its window after a 3DS game so menus stay intact; textures cached for the old window are made again (quitting to the library used to close Lantern). Mesa's threaded GL is off for Lantern (it crashed Azahar mid-game on AMD); Alpha Sapphire played 77 s without a crash, PC games keep Mesa's default |
 | Emulator cores in release builds (mGBA, Gambatte, melonDS, Azahar) | ✅ | `tools/fetch_cores.py` gets libretro's nightlies with licenses and a NOTICE; Lantern looks there first, then RetroArch / system. In the v0.1.0 AppImage (checked), .dmg and installer |
 | DS screens side by side or stacked; swap (L3 / F3) | ✅ | |
 | Pause menu: save / load state (5 slots per save profile; replacing a full slot asks first), reset, set as artwork | ✅ | Slots saved, replaced and loaded on a GBA game; the save hotkey opens the slot list; old single states load as slot 1. 3DS states load without crashing (the core's GL context is current while saving / loading); loaded in Y, Alpha Sapphire, Sun and Ultra Sun |
