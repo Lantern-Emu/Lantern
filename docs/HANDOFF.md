@@ -2,7 +2,8 @@
 
 Written 2026-12-03 for Chris, so you can pick this up without asking. It covers everything done in
 this round: what changed, why, where every setting and account lives, what's tested, and what's left.
-Updated 2026-12-04 with the next round: [shiny pause, 3DS reading, adding games](#round-2-shiny-pause-3ds-reading-adding-games).
+Updated 2026-12-04 with the next rounds: [shiny pause, 3DS reading, adding games](#round-2-shiny-pause-3ds-reading-adding-games)
+and [3DS crash fix and 3DS shiny hunt](#round-3-3ds-crash-fix-and-3ds-shiny-hunt) (v0.1.10).
 
 Start with [At a glance](#at-a-glance), then jump to the part you need.
 
@@ -22,6 +23,8 @@ Start with [At a glance](#at-a-glance), then jump to the part you need.
 | 3DS route guide follows the player | Built; checked in Y, Alpha Sapphire, Sun, Ultra Sun | [Round 2](#round-2-shiny-pause-3ds-reading-adding-games) |
 | Adding games: tick a folder, unpack with system tools, progress, cancel, warnings | Built; tested on Linux | [Round 2](#round-2-shiny-pause-3ds-reading-adding-games) |
 | Frame rate limit (default 60) | Built | [Round 2](#round-2-shiny-pause-3ds-reading-adding-games) |
+| 3DS games crashing mid-game on AMD (Steam Deck) | Fixed in v0.1.10 (Mesa glthread off); 77 s played without a crash | [Round 3](#round-3-3ds-crash-fix-and-3ds-shiny-hunt) |
+| Shiny hunt on 3DS (2 or 4 games); DS hunts show both screens | Built in v0.1.10; tested on Linux only | [Round 3](#round-3-3ds-crash-fix-and-3ds-shiny-hunt) |
 
 Commits in this round, oldest first:
 
@@ -309,6 +312,45 @@ window too. 3DS needs a GL display: a headless `weston --backend=headless --rend
 | Recognised by English title only | 3DS games (could use the program ID in the file instead) |
 | Untested pairs (share their partner's layout) | X, Omega Ruby, Moon, Ultra Moon; D / P battles |
 
+## Round 3: 3DS crash fix and 3DS shiny hunt
+
+Released as **v0.1.10**.
+
+| Commit | What |
+|---|---|
+| `28424c6` | 3DS: turn off Mesa's threaded GL to stop mid-game crashes |
+| `9a80ad2` | Shiny hunt: 3DS games, and both DS screens by default |
+| `b7e9602` | Release: 0.1.10 |
+
+**3DS crash.** Five core dumps (`coredumpctl list`) all died in Mesa's glthread inside Azahar's draw
+calls: glthread lost track of the core's index buffer while Lantern switched between its own GL
+context and the core's, then copied indices from a bogus pointer. `main` sets `mesa_glthread=false`
+unless the player set it; PC games launched from Lantern get Mesa's default back. To read such a
+dump: fetch Mesa's debug file by build ID from `debuginfod.cachyos.org` and run `addr2line` on the
+offsets.
+
+**DS hunt screens.** DS hunts used to start top-screen-only; they now show both (Pause → Shiny hunt
+→ "Show the top screen only" toggles).
+
+**3DS shiny hunt.** How the copies work (`src/hunt.rs`, `src/glctx.rs`):
+
+| Piece | Why |
+|---|---|
+| Hidden window + GL context per copy, made on the main thread, made current on the copy's | SDL windows must be made on the main thread; each copy renders on its own |
+| Copies render at 1× (`citra_resolution_factor` override) into a framebuffer of twice the base size | 4 copies at 3× would swamp the GPU; Azahar's max size is for 18× |
+| `saves/Azahar` mirrored into `hunt/saves-N/Azahar` (changed files only) | A soft reset reads the game's save from there; copies never write the real one |
+| Copies open their core with `RTLD_DEEPBIND` (Linux) | Otherwise C++ template code in the copy resolves to the game's library |
+| `unique_to_weak` rewrites the copied file's `STB_GNU_UNIQUE` symbols as weak | glibc shares unique symbols across every library; Azahar's Boost save-state registries were the game's, so a copy loading a state spun forever |
+
+Gaps:
+
+| Gap | Notes |
+|---|---|
+| A real 3DS hunt to a shiny | Copies should differ after a reset (the game's seed comes from the host's random numbers), unconfirmed |
+| 3DS hunt on Windows / macOS | The DEEPBIND and unique-symbol fixes are Linux only; copies may hang there |
+| 3DS hunt on the Steam Deck | 4 games is likely too much for it |
+| DS both screens seen in a menu | Tile shape checked; Black's touch screen was blank in every test shot (intro) |
+
 ## Accounts and where things live
 
 | Thing | Where | Who has it |
@@ -332,5 +374,6 @@ window too. 3DS needs a GL display: a headless `weston --backend=headless --rend
 | Optional: 3DS saves | Azahar keeps saves in its own folder tree; not covered by sync yet |
 | Optional: Windows | Still 🟠 in FEATURES.md |
 | Round 2 gaps | See the table at the end of [Round 2](#round-2-shiny-pause-3ds-reading-adding-games) |
+| Round 3 gaps | See the table at the end of [Round 3](#round-3-3ds-crash-fix-and-3ds-shiny-hunt) |
 | Unpacking on Mac and Windows | Check bsdtar (built in) and 7-Zip are found and used; cancel kills them |
 | Optional: notarize the Mac app | Needs an Apple Developer account ($99/yr); removes the Open Anyway step. Set `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID` and a real signing identity; cargo-packager then notarizes |
