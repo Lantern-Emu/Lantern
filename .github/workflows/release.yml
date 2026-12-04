@@ -107,6 +107,14 @@ jobs:
       - name: Build and package
         run: cargo packager --release --formats ${{ matrix.formats }}
 
+      - name: Check the Mac app's signature
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          app=$(ls -d target/release/*.app | head -1)
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -d --entitlements - "$app"
+
       - uses: actions/upload-artifact@v4
         with:
           name: lantern-${{ matrix.os }}

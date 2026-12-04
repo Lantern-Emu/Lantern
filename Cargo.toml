@@ -55,5 +55,13 @@ before-packaging-command = "cargo build --release --features updater,static-sdl"
 # licenses and NOTICE.txt; Lantern looks for them next to itself first.
 resources = ["cores"]
 
+[package.metadata.packager.macos]
+# Ad-hoc signature ("-", no Apple Developer account): without any signature a downloaded
+# app is reported as "damaged" on Apple Silicon. Entitlements keep emulator JIT and
+# unsigned libretro cores working under the hardened runtime codesign turns on.
+signing-identity = "-"
+entitlements = "assets/macos/entitlements.plist"
+minimum-system-version = "11.0"
+
 [package.metadata.packager.nsis]
 installer-icon = "assets/icons/lantern.ico"
