@@ -214,7 +214,7 @@ impl SettingsView {
             Item {
                 label: "Google Drive saves".into(),
                 value: Some(crate::gdrive::linked().map(|e| format!("Linked ✓ {e}")).unwrap_or_else(|| "Not linked".into())),
-                desc: "Copies your saves to a \"Lantern Saves\" folder on Google Drive; link the same account on another computer or Steam Deck to get them. Newest save wins; the older one is backed up first. Tip: use a new Google account just for Lantern.".into(),
+                desc: "Copies your saves to \"Lantern Saves\" on Google Drive, a folder per game; link the same account on another computer or Steam Deck to get them. Newest save wins; the older one is backed up first. Tip: use a new Google account just for Lantern.".into(),
             },
             Item {
                 label: "Save backups kept".into(),
@@ -994,7 +994,7 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "~/.config/lantern: library, settings, controls, keys."),
     ("", "~/.local/share/lantern: saves, states, Nuzlocke runs, bank, sprites, backups (bank/backups), log."),
     ("", "Windows: %APPDATA% and %LOCALAPPDATA%\\lantern. macOS: ~/Library/Application Support/lantern."),
-    ("", "Google Drive: a Lantern Saves folder on the linked account; the sign-in is in gdrive.toml next to the library."),
+    ("", "Google Drive: Lantern Saves on the linked account, a folder per game; the sign-in is in gdrive.toml next to the library."),
     ("Help", ""),
     ("", "Settings → Check for updates (never automatic). Terminal: lantern --help, --setup, --tidy, --log (for bug reports)."),
     ("", "Full guides and the step-by-step setup guide (Linux, Steam Deck, macOS, Drive sync): github.com/magicdongson/lantern"),

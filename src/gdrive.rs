@@ -23,6 +23,7 @@ use std::time::{Duration, SystemTime};
 
 const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 const FOLDER: &str = "Lantern Saves";
+const FOLDER_TYPE: &str = "application/vnd.google-apps.folder";
 const API: &str = "https://www.googleapis.com/drive/v3";
 const UPLOAD: &str = "https://www.googleapis.com/upload/drive/v3";
 /// Times closer than this count as the same save (filesystems round differently).
@@ -123,8 +124,8 @@ fn run(games: &[Game], tx: &Sender<Msg>) -> Result<String, String> {
         return Ok(format!("Linked Google Drive ({})", linked().unwrap_or_default()));
     }
     let d = Drive { token };
-    let folder = d.folder()?;
-    let remote = d.list(&folder)?;
+    let root = d.folder()?;
+    let mut tree = Tree::load(&d, root)?;
     let (mut up, mut down) = (0, 0);
     for (i, g) in games.iter().enumerate() {
         if games.len() > 1 {
@@ -132,7 +133,7 @@ fn run(games: &[Game], tx: &Sender<Msg>) -> Result<String, String> {
         } else {
             let _ = tx.send(Msg::Progress(format!("Syncing {} with Google Drive…", g.title)));
         }
-        let (u, dn) = sync_game(&d, &folder, &remote, g).map_err(|e| format!("{}: {e}", g.title))?;
+        let (u, dn) = sync_game(&d, &mut tree, g).map_err(|e| format!("{}: {e}", g.title))?;
         up += u;
         down += dn;
     }
@@ -229,11 +230,51 @@ struct Drive {
 }
 
 /// A save file on Drive.
+#[derive(Clone)]
 struct Remote {
     id: String,
     name: String,
     time: i64,
     title: Option<String>,
+    /// The Drive folder it's in.
+    parent: String,
+}
+
+/// "Lantern Saves" on Drive: a folder per game, each with that game's save files.
+/// (Lantern 0.1.2 and older kept every save loose in the top folder; those move into
+/// their game's folder at the next sync.)
+struct Tree {
+    root: String,
+    /// Game folders: (id, name).
+    folders: Vec<(String, String)>,
+    files: Vec<Remote>,
+}
+
+impl Tree {
+    fn load(d: &Drive, root: String) -> Result<Tree, String> {
+        let (mut files, folders) = d.list(&root)?;
+        for (id, _) in &folders {
+            files.extend(d.list(id)?.0);
+        }
+        Ok(Tree { root, folders, files })
+    }
+
+    /// The folder for this game (by title), made if it isn't there yet.
+    fn game_folder(&mut self, d: &Drive, title: &str) -> Result<String, String> {
+        let name = folder_name(title);
+        if let Some((id, _)) = self.folders.iter().find(|f| f.1 == name) {
+            return Ok(id.clone());
+        }
+        let id = d.make_folder(&name, Some(&self.root))?;
+        self.folders.push((id.clone(), name));
+        Ok(id)
+    }
+}
+
+/// A game's folder name on Drive: its title, without slashes.
+fn folder_name(title: &str) -> String {
+    let t: String = title.chars().map(|c| if c == '/' || c == '\\' { '-' } else { c }).collect();
+    if t.trim().is_empty() { "Untitled".into() } else { t.trim().to_string() }
 }
 
 impl Drive {
@@ -248,29 +289,51 @@ impl Drive {
 
     /// The "Lantern Saves" folder Lantern made (found again from any device), or a new one.
     fn folder(&self) -> Result<String, String> {
-        let q = format!("name = '{FOLDER}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false");
+        let q = format!("name = '{FOLDER}' and mimeType = '{FOLDER_TYPE}' and 'root' in parents and trashed = false");
         let v: Value = self.get(&format!("{API}/files")).query("q", &q).query("fields", "files(id)").call().map_err(net)?.into_json().map_err(|e| e.to_string())?;
         if let Some(id) = v["files"][0]["id"].as_str() {
             return Ok(id.to_string());
         }
+        self.make_folder(FOLDER, None)
+    }
+
+    fn make_folder(&self, name: &str, parent: Option<&str>) -> Result<String, String> {
+        let mut meta = json!({"name": name, "mimeType": FOLDER_TYPE});
+        if let Some(p) = parent {
+            meta["parents"] = json!([p]);
+        }
         let v: Value = ureq::post(&format!("{API}/files"))
             .set("Authorization", &format!("Bearer {}", self.token))
             .timeout(Duration::from_secs(60))
-            .send_json(json!({"name": FOLDER, "mimeType": "application/vnd.google-apps.folder"}))
+            .send_json(meta)
             .map_err(net)?
             .into_json()
             .map_err(|e| e.to_string())?;
-        v["id"].as_str().map(String::from).ok_or("couldn't make the Lantern Saves folder".into())
+        v["id"].as_str().map(String::from).ok_or(format!("couldn't make the folder {name} on Google Drive"))
     }
 
-    fn list(&self, folder: &str) -> Result<Vec<Remote>, String> {
+    /// Moves a file from one folder to another (contents and dates unchanged).
+    fn move_file(&self, id: &str, from: &str, to: &str) -> Result<(), String> {
+        ureq::request("PATCH", &format!("{API}/files/{id}"))
+            .query("addParents", to)
+            .query("removeParents", from)
+            .set("Authorization", &format!("Bearer {}", self.token))
+            .timeout(Duration::from_secs(60))
+            .send_json(json!({}))
+            .map_err(net)?;
+        Ok(())
+    }
+
+    /// The save files and the folders directly in `folder`.
+    fn list(&self, folder: &str) -> Result<(Vec<Remote>, Vec<(String, String)>), String> {
         let mut out = Vec::new();
+        let mut dirs = Vec::new();
         let mut page: Option<String> = None;
         loop {
             let mut r = self
                 .get(&format!("{API}/files"))
                 .query("q", &format!("'{folder}' in parents and trashed = false"))
-                .query("fields", "nextPageToken, files(id, name, modifiedTime, appProperties)")
+                .query("fields", "nextPageToken, files(id, name, mimeType, modifiedTime, appProperties)")
                 .query("pageSize", "1000");
             if let Some(p) = &page {
                 r = r.query("pageToken", p);
@@ -278,12 +341,16 @@ impl Drive {
             let v: Value = r.call().map_err(net)?.into_json().map_err(|e| e.to_string())?;
             for f in v["files"].as_array().into_iter().flatten() {
                 let (Some(id), Some(name)) = (f["id"].as_str(), f["name"].as_str()) else { continue };
+                if f["mimeType"].as_str() == Some(FOLDER_TYPE) {
+                    dirs.push((id.to_string(), name.to_string()));
+                    continue;
+                }
                 let time = f["modifiedTime"].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|t| t.timestamp()).unwrap_or(0);
-                out.push(Remote { id: id.into(), name: name.into(), time, title: f["appProperties"]["title"].as_str().map(String::from) });
+                out.push(Remote { id: id.into(), name: name.into(), time, title: f["appProperties"]["title"].as_str().map(String::from), parent: folder.to_string() });
             }
             match v["nextPageToken"].as_str() {
                 Some(p) => page = Some(p.to_string()),
-                None => return Ok(out),
+                None => return Ok((out, dirs)),
             }
         }
     }
@@ -337,15 +404,18 @@ fn mtime(p: &std::path::Path) -> i64 {
 }
 
 /// Syncs one game's battery saves (every profile). Returns (uploaded, downloaded).
-fn sync_game(d: &Drive, folder: &str, remote: &[Remote], g: &Game) -> Result<(usize, usize), String> {
+fn sync_game(d: &Drive, tree: &mut Tree, g: &Game) -> Result<(usize, usize), String> {
     let stem = stem(g);
     if stem.is_empty() {
         return Ok((0, 0));
     }
     let dir = data_dir().join("saves");
+    let remote = tree.files.clone();
     // Saves on Drive: by this ROM's file name, or (a differently named ROM on another
     // device) by the game's title.
     let mut theirs: Vec<(String, &Remote)> = remote.iter().filter_map(|r| suffix(&r.name, &stem).map(|s| (s.to_string(), r))).collect();
+    // This game's folder on Drive, looked up (or made) only once something goes in it.
+    let mut folder: Option<String> = None;
     if theirs.is_empty() {
         theirs = remote
             .iter()
@@ -375,7 +445,11 @@ fn sync_game(d: &Drive, folder: &str, remote: &[Remote], g: &Game) -> Result<(us
         match (local, remote) {
             (Some(lt), r) if r.is_none_or(|r| lt > r.time + SAME) => {
                 let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-                d.upload(folder, r.filter(|r| r.name == name).map(|r| r.id.as_str()), &name, &g.title, lt, &bytes)?;
+                let f = match &folder {
+                    Some(f) => f.clone(),
+                    None => folder.insert(tree.game_folder(d, &g.title)?).clone(),
+                };
+                d.upload(&f, r.filter(|r| r.name == name).map(|r| r.id.as_str()), &name, &g.title, lt, &bytes)?;
                 up += 1;
             }
             (lt, Some(r)) if lt.is_none_or(|lt| r.time > lt + SAME) => {
@@ -393,12 +467,28 @@ fn sync_game(d: &Drive, folder: &str, remote: &[Remote], g: &Game) -> Result<(us
             _ => {}
         }
     }
+    // Saves left loose in the top folder by Lantern 0.1.2 and older: into this game's folder.
+    let root = tree.root.clone();
+    for (_, r) in theirs.iter().filter(|t| t.1.parent == root) {
+        let f = match &folder {
+            Some(f) => f.clone(),
+            None => folder.insert(tree.game_folder(d, &g.title)?).clone(),
+        };
+        d.move_file(&r.id, &root, &f)?;
+    }
     Ok((up, down))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::suffix;
+    use super::{folder_name, suffix};
+
+    #[test]
+    fn game_folder_names() {
+        assert_eq!(folder_name("Pokémon Emerald"), "Pokémon Emerald");
+        assert_eq!(folder_name("Red/Blue"), "Red-Blue");
+        assert_eq!(folder_name("  "), "Untitled");
+    }
 
     #[test]
     fn profile_suffix() {

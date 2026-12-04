@@ -13,7 +13,7 @@ Keep GBA / GB / GBC / DS battery saves (every save profile) the same on every co
 | From Settings | Settings → Google Drive saves: Link Google Drive, Link and sync all games, Sync all games now, Unlink this device; shows the linked account |
 
 - **Use a new Google account made just for Lantern saves.** Lantern asks only for `drive.file` (files it made itself), but a separate account keeps your main one out of it entirely.
-- Saves go in a **Lantern Saves** folder on that Drive. Link the same account on each device.
+- Saves go in **Lantern Saves** on that Drive, in a folder per game (named after its title); saves left loose by v0.1.2 and older move into their game's folder at the next sync. Link the same account on each device.
 - Newest wins, per save file: only on one side → copied over; on both → the newer replaces the older.
 - A local save about to be replaced is backed up first (`bank/backups/<game>`). Drive also keeps its own file history.
 - Saves match by ROM file name (`Emerald.gba` ↔ `Emerald.srm`), or by game title when the ROM is named differently.
@@ -40,4 +40,4 @@ Every device must use the **same** client: `drive.file` only shows a client the 
 | File | What |
 |---|---|
 | `<config>/gdrive.toml` | client (optional), the sign-in token, the linked address (mode 600 on Linux / macOS) |
-| Drive: `Lantern Saves/<rom>.srm`, `<rom>@<profile>.srm` | the synced saves |
+| Drive: `Lantern Saves/<game title>/<rom>.srm`, `<rom>@<profile>.srm` | the synced saves |
