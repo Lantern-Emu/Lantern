@@ -336,6 +336,7 @@ newer release, installed only if signed with Lantern's release key
 | [docs/DISCORD.md](docs/DISCORD.md) | showing your game on Discord |
 | [docs/SYNC.md](docs/SYNC.md) | Google Drive save sync between devices |
 | [RELEASING.md](RELEASING.md) | building and signing releases |
+| [docs/HANDOFF.md](docs/HANDOFF.md) | Drive sync, macOS, website, accounts and release setup: what was done and why |
 
 ## Project layout
 
