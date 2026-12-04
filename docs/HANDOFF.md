@@ -16,7 +16,7 @@ Start with [At a glance](#at-a-glance), then jump to the part you need.
 | Website + privacy policy | Live at magicdongson.github.io/lantern; set as the repo's homepage and linked from the README | [Website](#website) |
 | Lantern repo | Made public | [GitHub](#github-repo-settings) |
 | Update signing | Key generated; secrets set in GitHub | [Releases](#releases-and-update-signing) |
-| First release (v0.1.0) | Three build attempts; see [First release log](#first-release-log) for where it stands | [Releases](#releases-and-update-signing) |
+| First release (v0.1.0) | **Published** 2026-12-04 on the third build: AppImage, .dmg, Windows installer | [Releases](#releases-and-update-signing) |
 
 Commits in this round, oldest first:
 
@@ -223,17 +223,20 @@ installed copy will refuse future updates; the only way out is a new key and ask
 |---|---|---|---|
 | 1 | tag push | macOS: core download hit GitHub's anonymous API limit | `fetch_cores.py` uses `GITHUB_TOKEN` and retries |
 | 2 | manual (moved tags don't trigger) | Windows, macOS: CMake 4 refuses SDL2; Linux: AppImage tool refuses non-executable AppRun | `CMAKE_POLICY_VERSION_MINIMUM=3.5`; pre-download AppImage tools as 755 |
-| 3 | [47238928520](https://github.com/magicdongson/lantern/actions/runs/47238928520) | see below | |
+| 3 | [47238928520](https://github.com/magicdongson/lantern/actions/runs/47238928520) | **All jobs passed; [v0.1.0 published](https://github.com/magicdongson/lantern/releases/tag/v0.1.0)** | |
 
 The quirks are also in [RELEASING.md](../RELEASING.md#build-quirks-fixed-in-the-workflow) so they're found next time.
 `v0.1.0` was moved to each fix commit; nothing had been published, so no one has an older 0.1.0.
 
-**If try 3 failed:** open the run, find the failed step's `##[error]`, fix, then
-`git tag -f v0.1.0 && git push -f origin v0.1.0 && gh workflow run release.yml -R magicdongson/lantern --ref v0.1.0 -f publish=true`.
-Once a release **is** published, never move its tag again: bump the version instead.
+**Published files:** `lantern_0.1.0_x86_64.AppImage`, `Lantern_0.1.0_aarch64.dmg`, `Lantern.app.tar.gz`, `lantern_0.1.0_x64-setup.exe`,
+their `.sig` files, and `latest.json` (platforms: linux-x86_64, windows-x86_64, macos-aarch64). The website's Download buttons work.
 
-**If it passed:** the release page has the AppImage, `.dmg`, `.app.tar.gz`, `-setup.exe`, their `.sig` files and `latest.json`,
-and the website's Download buttons work.
+**Checked after publishing (on the dev machine):** the AppImage starts (`--version` → `lantern 0.1.0`), carries the four cores with
+licenses and NOTICE.txt, and has the Google Drive client built in. The `.dmg` and the Windows installer haven't been run yet.
+
+**From now on, never move a published tag:** bump `version` in `Cargo.toml` for the next release instead. A failed, unpublished
+build can still be retried with
+`git tag -f vX.Y.Z && git push -f origin vX.Y.Z && gh workflow run release.yml -R magicdongson/lantern --ref vX.Y.Z -f publish=true`.
 
 ## Accounts and where things live
 
@@ -252,7 +255,7 @@ and the website's Download buttons work.
 | Task | Notes |
 |---|---|
 | Real Drive round trip | Link on PC → sync a game → link on the Deck (or a second user account) → sync → play → sync back. Check the backup lands in `bank/backups` |
-| Finish v0.1.0 | See [First release log](#first-release-log). Then try the AppImage on the Deck and the `.dmg` on a Mac |
+| Try v0.1.0 on real hardware | AppImage on the Steam Deck (Game Mode, Drive link via the button), `.dmg` on a Mac, installer on Windows. Then Settings → Check for updates should say up to date |
 | Run Lantern on a real Mac | Launch, add a GBA / DS game, a 3DS game (GL fix), "Show the file", Drive sync |
 | Optional: sync on game exit | Call `gdrive::start(vec![game])` when a session ends, if linked; needs a setting to turn it off |
 | Optional: 3DS saves | Azahar keeps saves in its own folder tree; not covered by sync yet |
