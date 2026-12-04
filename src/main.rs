@@ -681,7 +681,16 @@ impl Session {
         }
     }
 
+    /// GPU cores (Azahar) touch their GL objects while saving and loading states, so
+    /// their context has to be the current one, as when they run.
+    fn core_gl(&self) {
+        if let Some(g) = &self.gl {
+            g.make_current();
+        }
+    }
+
     fn save_state(&mut self) -> String {
+        self.core_gl();
         match self.core.save_state() {
             Some(d) => match config::write_atomic(&self.state_path, &d) {
                 Ok(_) => "State saved".into(),
@@ -692,6 +701,7 @@ impl Session {
     }
 
     fn load_state(&mut self) -> String {
+        self.core_gl();
         match std::fs::read(&self.state_path) {
             Ok(d) if self.core.load_state(&d) => {
                 if let Some(h) = &mut self.hunt {
