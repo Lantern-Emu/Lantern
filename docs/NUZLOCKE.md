@@ -99,7 +99,7 @@ used, under a header with the start date, catches, deaths and clauses.
 | HeartGold, SoulSilver and HGSS hacks | ✓ | ✓ | ✓ (method checked on Platinum) |
 | Diamond, Pearl | | ✓ (unchecked) | ✓ (unchecked) |
 | Black, White, Black 2, White 2 and hacks | ✓ | ✓ | ✓ (no battlers: party HP only) |
-| X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon | ✓ (place picked in Pause → Route guide) | ✓ | ✓ (no foe HP) |
+| X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon | ✓ | ✓ | ✓ (no foe HP) |
 | GBA hacks (Unbound…), PC fan games | | | |
 
 Without battle reading, every new Pokémon counts as caught where you stand (gifts too),
@@ -195,11 +195,18 @@ gives libretro no memory. Addresses are the game's virtual addresses:
 |---|---|---|---|---|
 | First party Pokémon | `0x08CE1CF8` | `0x08CF727C` | `0x34195E10` | `0x33F7FA44` |
 | The Pokémon you're facing | `0x08805614` | `0x08805638` | `0x3002F7B8` | `0x3002F9A0` |
+| Place | name `0x08CFA47E` | name `0x08D10392` | people `0x341977C4`, zones `0x341BB2C4` | people `0x33F81438`, zones `0x33FA609C` |
 
 Party Pokémon are 0x1E4 apart: 232 bytes of stored data, with level / HP 0x158 bytes in
 (both encrypted with the encryption constant, as in a PK6 / PK7). The foe is stored data
 only; its heap block header 0x30 bytes before reads `DU` during the battle and `FR`
 after, which decides whether a battle is on.
+
+The place: X / Y and OR / AS keep the name they last showed (UTF-16, after a u16 that
+is 1 once set). Sun / Moon keep no name: the 35 people on the map (pointers, from
+PokeReader) each hold their zone at +0x4C, and the zone table (0x54 bytes a zone, after a
+`DU` heap header with its size) gives the place-name id at +0x1C, named by
+`data/places_sm.tsv`. The most common zone wins; people keep it through a battle.
 
 Gen 3 / 4 types have "???" at 9; Lantern shifts them into its own order.
 

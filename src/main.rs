@@ -1352,14 +1352,16 @@ impl Session {
         n.update(place.as_deref(), &guide.party, self.battle.as_ref(), self.battle_reader.supported(), &|s| guide.species_label(s))
     }
 
-    /// Where the Nuzlocke run counts you as being: the place read from the game, or in
-    /// games Lantern can't follow (3DS), the one picked in Pause → Route guide.
+    /// Where the Nuzlocke run counts you as being: the place read from the game, or (in
+    /// games Lantern can't follow, or before the game has shown one) the one picked in
+    /// Pause → Route guide.
     fn run_place(&self) -> Option<String> {
         let guide = &self.guide;
+        let pinned = || self.pinned.and_then(|i| guide.locs().get(i)).map(|l| l.name.to_string());
         if guide.live {
-            return guide.place.clone();
+            return guide.place.clone().or_else(pinned);
         }
-        self.pinned.and_then(|i| guide.locs().get(i)).map(|l| l.name.to_string())
+        pinned()
     }
 
     /// A new shiny wild Pokémon, in this game or any shiny-hunt copy, pauses the game so

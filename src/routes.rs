@@ -19,6 +19,7 @@ static PLACES_PT: &str = include_str!("../data/places_platinum.tsv");
 static PLACES_HG: &str = include_str!("../data/places_heartgold.tsv");
 pub static PLACES_BW: &str = include_str!("../data/places_black.tsv");
 pub static PLACES_B2: &str = include_str!("../data/places_black2.tsv");
+static PLACES_SM: &str = include_str!("../data/places_sm.tsv");
 
 pub struct Enc {
     pub method: &'static str,
@@ -395,9 +396,20 @@ enum Reader {
     Gen5 { game_system: u32, save_control: u32 },
     /// A GBA hack: SaveBlock1 pointer (map group / number at +4 / +5) and gMapHeader.
     Gen3Hack { sb1_ptr: u32, map_header: u32 },
-    /// 3DS (Gen 6 / 7): the first party Pokémon (see `read_ctr_party`).
-    Ctr { party: u32, max: u16 },
+    /// 3DS (Gen 6 / 7): the first party Pokémon (see `read_ctr_party`) and the place.
+    Ctr { party: u32, max: u16, place: CtrPlace },
     None,
+}
+
+/// Where a 3DS game keeps the player's place.
+#[derive(Clone, Copy)]
+enum CtrPlace {
+    /// X / Y, Omega Ruby / Alpha Sapphire: the place name the game last showed (UTF-16,
+    /// in the game's language), after a u16 that is 1 once it's been set.
+    Shown(u32),
+    /// Sun / Moon, Ultra Sun / Ultra Moon: the list of 35 people on the map (each with its
+    /// zone at +0x4C) and the zone table (0x54 bytes a zone, place-name id at +0x1C).
+    Zone { people: u32, zones: u32 },
 }
 
 /// A hack's wild Pokémon, read from its ROM on a background thread.
@@ -452,10 +464,16 @@ impl Tracker {
             Some("white") => (Reader::Gen5 { game_system: 0x02146268, save_control: 0x020A72B8 }, table(PLACES_BW)),
             Some("black-2") => (Reader::Gen5 { game_system: 0x021410F4, save_control: 0x0209A338 }, table(PLACES_B2)),
             Some("white-2") => (Reader::Gen5 { game_system: 0x02141134, save_control: 0x0209A378 }, table(PLACES_B2)),
-            Some("x" | "y") => (Reader::Ctr { party: 0x08CE_1CF8, max: 721 }, HashMap::new()),
-            Some("omega-ruby" | "alpha-sapphire") => (Reader::Ctr { party: 0x08CF_727C, max: 721 }, HashMap::new()),
-            Some("sun" | "moon") => (Reader::Ctr { party: 0x3419_5E10, max: 807 }, HashMap::new()),
-            Some("ultra-sun" | "ultra-moon") => (Reader::Ctr { party: 0x33F7_FA44, max: 807 }, HashMap::new()),
+            Some("x" | "y") => (Reader::Ctr { party: 0x08CE_1CF8, max: 721, place: CtrPlace::Shown(0x08CF_A47E) }, HashMap::new()),
+            Some("omega-ruby" | "alpha-sapphire") => {
+                (Reader::Ctr { party: 0x08CF_727C, max: 721, place: CtrPlace::Shown(0x08D1_0392) }, HashMap::new())
+            }
+            Some("sun" | "moon") => {
+                (Reader::Ctr { party: 0x3419_5E10, max: 807, place: CtrPlace::Zone { people: 0x3419_77C4, zones: 0x341B_B2C4 } }, table(PLACES_SM))
+            }
+            Some("ultra-sun" | "ultra-moon") => {
+                (Reader::Ctr { party: 0x33F7_FA44, max: 807, place: CtrPlace::Zone { people: 0x33F8_1438, zones: 0x33FA_609C } }, table(PLACES_SM))
+            }
             _ => (Reader::None, HashMap::new()),
         };
         // Hacks: read their wild Pokémon from the ROM, off the main thread.
@@ -488,8 +506,7 @@ impl Tracker {
             rom_locs: None,
             rom_data: None,
             version,
-            // 3DS: the party is read, but not where you are.
-            live: !matches!(reader, Reader::None | Reader::Ctr { .. }),
+            live: !matches!(reader, Reader::None),
             reader,
             places,
             place: None,
@@ -639,7 +656,13 @@ impl Tracker {
                 let party = img.map(|img| read_nds_party(core, img + 0x18E00, 220, max)).unwrap_or_default();
                 (zone.and_then(|z| self.places.get(&(z as u32)).map(|s| s.to_string())), party)
             }
-            Reader::Ctr { party, max } => (None, read_ctr_party(core, party, self.max_species(max))),
+            Reader::Ctr { party, max, place } => {
+                let place = match place {
+                    CtrPlace::Shown(at) => read_shown_place(core, at),
+                    CtrPlace::Zone { people, zones } => read_ctr_zone(core, people, zones).and_then(|p| self.places.get(&p).map(|s| s.to_string())),
+                };
+                (place, read_ctr_party(core, party, self.max_species(max)))
+            }
             Reader::None => (None, Vec::new()),
         };
         // Keep the last good party while the game is mid-update (it decrypts in place).
@@ -674,6 +697,41 @@ fn read_ctr_party(core: &mut Core, first: u32, max: u16) -> Vec<PartyMon> {
         }
     }
     out
+}
+
+/// The place name X / Y and Omega Ruby / Alpha Sapphire last showed. Empty until the game
+/// shows one (a save state taken before that reads nothing until the next place or battle).
+fn read_shown_place(core: &mut Core, at: u32) -> Option<String> {
+    let mut b = [0u8; 2 + 64];
+    if !core.read_mem(at - 2, &mut b) || b[..2] != [1, 0] {
+        return None;
+    }
+    let units: Vec<u16> = b[2..].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
+    String::from_utf16(&units).ok().filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+}
+
+/// Sun / Moon's place-name id for where the player is: the zone most people on the map
+/// belong to (the player and the following Pokémon have none), looked up in the zone table.
+/// People keep their zone through a battle.
+fn read_ctr_zone(core: &mut Core, people: u32, zones: u32) -> Option<u32> {
+    // The zone table is a heap block: "DU", then its size.
+    let mut head = [0u8; 8];
+    if !core.read_mem(zones - 0x30, &mut head) || head[..2] != *b"DU" {
+        return None;
+    }
+    let count = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) / 0x54;
+    let mut list = [0u8; 35 * 4];
+    if !core.read_mem(people, &mut list) {
+        return None;
+    }
+    let mut seen: HashMap<u32, u32> = HashMap::new();
+    for p in list.chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).filter(|&p| p != 0) {
+        if let Some(z) = core.read_u32(p + 0x4C).filter(|&z| z < count) {
+            *seen.entry(z).or_default() += 1;
+        }
+    }
+    let zone = seen.into_iter().max_by_key(|&(z, n)| (n, std::cmp::Reverse(z)))?.0;
+    core.read_u32(zones + zone * 0x54 + 0x1C)
 }
 
 /// One Pokémon in the 3DS games' format (PK6 / PK7): a party one (260 bytes) with its

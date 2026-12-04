@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Builds Lantern's offline route data (data/encounters.tsv, data/places_*.tsv, data/gen3_mapsec.tsv).
 
-  gen_encounters.py <pokeapi csv dir> <pokedaisy kotlin dir> <lantern data dir>
+  gen_encounters.py <pokeapi csv dir> <pokedaisy kotlin dir> <lantern data dir> <pkhex locations dir>
 
 Encounters come from PokeAPI's CSVs (github.com/PokeAPI/pokeapi, data/v2/csv). The DS map-number ->
 place-name tables come from PokeDaisy's companion (GPL-3.0, keewhi/pokedaisy-brick, companion/data).
+Sun / Moon's place-name ids come from PokeAPI's location_game_indices, with the ids it lacks named
+from PKHeX's English location list (GPL-3.0, kwsch/PKHeX,
+PKHeX.Core/Resources/text/locations/gen7/text_sm_00000_en.txt).
 """
 import csv, re, sys
 from collections import defaultdict
 
-api, pd, out = sys.argv[1:4]
+api, pd, out, pkhex = sys.argv[1:5]
 def rows(n): return list(csv.DictReader(open(f"{api}/{n}.csv", encoding="utf-8")))
 
 VERSIONS = {int(r["id"]): r["identifier"] for r in rows("versions")}
@@ -117,4 +120,14 @@ for game, f_, ids, names in [("black", "Gen5TablesBlack", "MAP_PLACE_IDS_BLACK",
     t = open(f"{pd}/{f_}.kt", encoding="utf-8").read()
     nm = kmap(t, names)
     write(game, {z: nm.get(p, "") for z, p in enumerate(kids(t, ids)) if nm.get(p, "").strip("－ ")})
+
+# Sun / Moon and Ultra Sun / Ultra Moon: place-name id (a zone's place, and a Pokémon's met
+# location) -> place name. X / Y and Omega Ruby / Alpha Sapphire show the name itself.
+pk = [l.rstrip("\n") for l in open(f"{pkhex}/gen7/text_sm_00000_en.txt", encoding="utf-8-sig")]
+d = {i: n for i, n in enumerate(pk) if i % 2 == 0 and n.strip() and i > 2}
+for r in rows("location_game_indices"):
+    i = int(r["game_index"])
+    if r["generation_id"] == "7" and i < 30000 and r["location_id"] in loc_name:
+        d[i] = loc_name[r["location_id"]]
+write("sm", d)
 print("ok")

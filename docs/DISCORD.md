@@ -58,7 +58,7 @@ Hovering the big picture shows the team (`★Charizard 90, Lapras 67, ☠Zapdos 
 | Platinum, HeartGold, SoulSilver (and hacks) | ✓ | ✓ | ✓ |
 | Black, White, Black 2, White 2 (and hacks) | ✓ | ✓ | ✓ |
 | GBA hacks (Unbound…) | ✓ once its map table is found | | |
-| 3DS games | the place picked in Pause → Route guide | ✓ | ✓ |
+| 3DS games | ✓ | ✓ | ✓ |
 
 Other games show the game and time. PC fan games show no status yet.
 

@@ -44,7 +44,7 @@ move them between games from FireRed to Ultra Sun.
 
 **🗺️ Route guide**
 - Every wild Pokémon in every official game, FireRed to Ultra Sun, offline; browsable from the library with icons, levels and encounter-rate bars, in two columns on wide screens.
-- A side panel follows your place and party live (FireRed, HeartGold, Black and more), and reads hacks' own data (Blaze Black, Heartfelt Gold, Unbound).
+- A side panel follows your place and party live (FireRed, HeartGold, Black, Y, Sun and more), and reads hacks' own data (Blaze Black, Heartfelt Gold, Unbound).
 
 **⚔️ Nuzlocke, battles, Discord** ([Nuzlocke guide](docs/NUZLOCKE.md), [Discord guide](docs/DISCORD.md))
 - Pause → Nuzlocke tracks first encounters, catches, deaths (where, to what) and wipes, with dupes and shiny clauses.
@@ -364,8 +364,9 @@ tools/          scripts that regenerate data/
 
 Lantern stands on a lot of community work:
 
-- **[PKHeX](https://github.com/kwsch/PKHeX)** (GPL-3.0): save layouts, the event-gift database, the Gen 7 save-signing key and personal data.
+- **[PKHeX](https://github.com/kwsch/PKHeX)** (GPL-3.0): save layouts, the event-gift database, the Gen 7 save-signing key, personal data and Sun / Moon's place names.
 - **[PokeAPI](https://github.com/PokeAPI/pokeapi)**: encounter tables and map names for the route guide.
+- **[PokeReader](https://github.com/zaksabeast/PokeReader)** (GPL-3.0): memory locations in the 3DS games.
 - **[PokeDaisy](https://github.com/keewhi/pokedaisy-brick)** (GPL-3.0): memory locations for live tracking and Unbound's species table.
 - **[libretro](https://www.libretro.com)** cores: mGBA, melonDS, Azahar and others.
 - **[libretro-thumbnails](https://github.com/libretro-thumbnails)**, **[SteamGridDB](https://www.steamgriddb.com)**, **[TheGamesDB](https://thegamesdb.net)** and the **[Bulbagarden Archives](https://archives.bulbagarden.net)**: artwork.
