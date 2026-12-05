@@ -4193,7 +4193,7 @@ fn run() -> Result<(), String> {
                 (Hit::Item(route_ui::LIST, i), Mode::Route(v)) => v.hover(i),
                 (Hit::Item(0, i), Mode::Bank(v)) => v.click_game(i),
                 (Hit::Item(4, o), Mode::Bank(v)) => v.click_head(o),
-                (Hit::Item(l @ (dex_ui::GRID | dex_ui::BAR | dex_ui::PANEL | dex_ui::TABS | dex_ui::MOVES | dex_ui::FOUND | dex_ui::MOVE_ROW), i), Mode::Bank(v)) if v.dex.is_some() => {
+                (Hit::Item(l @ (dex_ui::GRID | dex_ui::BAR | dex_ui::PANEL | dex_ui::TABS | dex_ui::MOVES | dex_ui::FOUND | dex_ui::MOVE_ROW | dex_ui::FORMS | dex_ui::EVOS), i), Mode::Bank(v)) if v.dex.is_some() => {
                     if v.dex.as_mut().is_some_and(|d| d.click(l, i)) {
                         extra.push(key(Keycode::Return, false));
                     }

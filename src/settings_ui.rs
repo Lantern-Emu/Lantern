@@ -1098,6 +1098,7 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "{RB} or [D] in the Bank. {View} or [V] filters · {LT} {RT} or [PageUp] [PageDown] pages · {X} details · {Y} shiny · {LB} {RB} game tabs."),
     ("", "Opened-out details stay open until {X} (Less) or {B}; the wheel or ▲ ▼ scrolls the page."),
     ("", "In details, Down to Found In: ◀ ▶ picks a game (sister games share a tab)."),
+    ("", "Forms, Evolution and Level-up moves fold: {A} on the header or a click; Up from the tabs reaches Forms and Evolution."),
     ("", "Move list: {A} or a click shows a move's info: type, power, accuracy, PP, effect, the game's text."),
     ("", "Grey uncaught chip: species not in a save drawn in grey, or in colour."),
     ("", "Main Dex: official facts; Games ticks what counts. A hack that changes species, types or stats (✕) has only its own Dex."),

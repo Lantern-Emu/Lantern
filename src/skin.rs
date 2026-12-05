@@ -245,6 +245,62 @@ pub fn rounded(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, rad: f32, c: Color
     }
 }
 
+/// A section's header bar (it folds the section under it): a band a shade off the
+/// panel, lifted by the style's own shadow; brighter when it has the focus.
+pub fn header_bar(gfx: &mut Gfx, x: f32, y: f32, w: f32, h: f32, focused: bool) {
+    let th = crate::settings::theme();
+    let p = th.panel;
+    // Toward white on dark palettes, toward black on light ones.
+    let k = if focused { 0.2 } else { 0.09 };
+    let to = if th.light { 0.0 } else { 255.0 };
+    let mix = |v: u8| (v as f32 + (to - v as f32) * k) as u8;
+    let fill = rgba(mix(p.r), mix(p.g), mix(p.b), 255);
+    let acc = th.accent;
+    match current() {
+        Skin::Lantern => {
+            gfx.rounded_plain(x, y + 3.0, w, h, h / 2.0, rgba(0, 0, 0, 70), false);
+            gfx.rounded_plain(x, y, w, h, h / 2.0, fill, false);
+        }
+        Skin::Pixel => {
+            stepped(gfx, x + 4.0, y + 4.0, w, h, 4.0, rgba(0, 0, 0, 200));
+            stepped(gfx, x, y, w, h, 4.0, fill);
+            gfx.fill_raw(x + 4.0, y + h - 3.0, w - 8.0, 3.0, rgba(0, 0, 0, 60));
+            if focused {
+                gfx.fill_raw(x, y + 4.0, 4.0, h - 8.0, alpha(acc, 1.0));
+            }
+        }
+        Skin::Chroma => {
+            gfx.fill_raw(x - 2.0, y + 2.0, w, h, rgba(255, 0, 0, 90));
+            gfx.fill_raw(x + 2.0, y + 2.0, w, h, rgba(0, 255, 255, 90));
+            gfx.fill_raw(x, y, w, h, fill);
+            gfx.fill_raw(x, y + h - 1.0, w, 1.0, rgba(255, 255, 255, if focused { 230 } else { 120 }));
+        }
+        Skin::Hud => {
+            gfx.fill_raw(x + 3.0, y + 3.0, w, h, rgba(0, 0, 0, 120));
+            gfx.fill_raw(x, y, w, h, fill);
+            gfx.fill_raw(x, y + h - 1.0, w, 1.0, rgba(0, 255, 255, if focused { 220 } else { 110 }));
+            gfx.fill_raw(x, y, 3.0, h, rgba(0, 255, 255, if focused { 240 } else { 140 }));
+        }
+        Skin::Cyber => {
+            gfx.fill_raw(x + 3.0, y + 3.0, w, h, rgba(255, 0, 255, if focused { 150 } else { 90 }));
+            gfx.fill_raw(x, y, w, h, fill);
+            gfx.fill_raw(x, y, 3.0, h, rgba(0, 255, 0, 230));
+        }
+        Skin::Organic => {
+            let r = h / 2.0;
+            gfx.rounded_plain(x, y + 4.0, w, h, r, rgba(20, 83, 45, 60), false);
+            gfx.rounded_plain(x, y, w, h, r, fill, false);
+        }
+        Skin::Glass => {
+            let r = (h / 2.0).min(12.0);
+            gfx.rounded_plain(x, y + 3.0, w, h, r, rgba(0, 0, 0, 45), false);
+            gfx.blur_behind(x, y, w, h, r, 3);
+            gfx.rounded_plain(x, y, w, h, r, rgba(255, 255, 255, if focused { 46 } else { 22 }), false);
+            gfx.rounded_outline(x, y, w, h, r, 1.0, rgba(255, 255, 255, if focused { 150 } else { 70 }));
+        }
+    }
+}
+
 thread_local! {
     /// See-through selections drawn in the last moments: (x, y, w, h, when).
     static SELECTED: std::cell::RefCell<Vec<(f32, f32, f32, f32, Instant)>> = const { std::cell::RefCell::new(Vec::new()) };

@@ -44,6 +44,9 @@ pub const MOVES: u8 = 19;
 pub const FOUND: u8 = 20;
 /// A move in the level-up list (opens its info card).
 pub const MOVE_ROW: u8 = 22;
+/// The forms and evolution headers (they fold their sections).
+pub const FORMS: u8 = 25;
+pub const EVOS: u8 = 26;
 
 const WHITE: Color = Color::RGBA(255, 255, 255, 255);
 const INK: Color = Color::RGBA(12, 14, 20, 255);
@@ -165,7 +168,8 @@ impl Chip {
 enum Focus {
     Grid,
     Bar(usize),
-    /// Opened-out details: 0 the game tabs, 1 the moves header, 2 the move list.
+    /// Opened-out details: 0 the game tabs, 1 the moves header, 2 the move list,
+    /// 3 Found In, 4 the forms header, 5 the evolution header.
     Detail(u8),
 }
 
@@ -213,6 +217,8 @@ pub struct DexView {
     expanded: bool,
     tab: usize,
     moves_open: bool,
+    forms_open: bool,
+    evos_open: bool,
     moves_scroll: usize,
     panel_scroll: f32,
     /// Found In (opened out): the game tab picked, when it was picked (its box grows
@@ -271,6 +277,8 @@ impl DexView {
             expanded: false,
             tab: 0,
             moves_open: false,
+            forms_open: crate::settings::get().dex_forms_open,
+            evos_open: crate::settings::get().dex_evos_open,
             moves_scroll: 0,
             panel_scroll: 0.0,
             found_tab: 0,
@@ -722,7 +730,22 @@ impl DexView {
                     (In::Up, 2) if self.moves_scroll == 0 => self.focus = Focus::Detail(1),
                     (In::Up, 2) => self.moves_scroll -= 1,
                     (In::Up, 1) => self.focus = Focus::Detail(0),
+                    // The forms and evolution headers sit above the tabs.
+                    (In::Up, 0) | (In::Up, 5) | (In::Down, 4) => {
+                        let (forms, line) = self.cur().map(|k| (!self.forms_of(k).is_empty(), !self.line_of(k).is_empty())).unwrap_or_default();
+                        let to = match (row, i) {
+                            (0, _) if line => 5,
+                            (0, _) | (5, _) if forms => 4,
+                            (4, _) if line => 5,
+                            (4, _) => 0,
+                            _ => row,
+                        };
+                        self.focus = Focus::Detail(to);
+                    }
+                    (In::Down, 5) => self.focus = Focus::Detail(0),
                     (In::Accept, 1) => self.moves_open = !self.moves_open,
+                    (In::Accept, 4) => self.fold(FORMS),
+                    (In::Accept, 5) => self.fold(EVOS),
                     (In::Accept, 2) if moves > 0 => self.card = true,
                     (In::Accept, _) => return self.show_in_bank(),
                     _ => {}
@@ -744,6 +767,29 @@ impl DexView {
             }
         }
         Act::None
+    }
+
+    /// Opens or folds the forms (FORMS) or evolution (EVOS) section, kept in settings.
+    fn fold(&mut self, which: u8) {
+        let mut st = crate::settings::get();
+        if which == FORMS {
+            self.forms_open = !self.forms_open;
+            st.dex_forms_open = self.forms_open;
+        } else {
+            self.evos_open = !self.evos_open;
+            st.dex_evos_open = self.evos_open;
+        }
+        crate::settings::save(&st);
+    }
+
+    /// Megas and regional forms (PokéSprite's pictures) of species `k`.
+    fn forms_of(&self, k: u32) -> Vec<(String, std::path::PathBuf, Option<std::path::PathBuf>)> {
+        if k < FAKEMON && self.which.is_none() { crate::sprites::variants(k as u16) } else { Vec::new() }
+    }
+
+    /// Species `k`'s evolution line. Official facts, so not for a hack's or fan game's own Dex.
+    fn line_of(&self, k: u32) -> Vec<Vec<(u16, Option<&'static str>)>> {
+        if k < FAKEMON && self.which.as_deref().is_none_or(|t| self.is_official(t)) { dexdata::evolution_line(k as u16) } else { Vec::new() }
     }
 
     /// Pokémon per grid page.
@@ -907,6 +953,13 @@ impl DexView {
                 self.moves_scroll = i;
                 self.focus = Focus::Detail(2);
                 self.card = true;
+                false
+            }
+            FORMS | EVOS => {
+                self.fold(list);
+                if self.expanded {
+                    self.focus = Focus::Detail(if list == FORMS { 4 } else { 5 });
+                }
                 false
             }
             MOVES => {
@@ -1211,6 +1264,8 @@ impl DexView {
             let a = match self.focus {
                 Focus::Detail(1) => Some(if self.moves_open { "Hide moves" } else { "Show moves" }),
                 Focus::Detail(2) => Some("Move info"),
+                Focus::Detail(4) => Some(if self.forms_open { "Hide forms" } else { "Show forms" }),
+                Focus::Detail(5) => Some(if self.evos_open { "Hide evolution" } else { "Show evolution" }),
                 _ if caught => Some("Show in Bank"),
                 _ => None,
             };
@@ -1321,10 +1376,17 @@ impl DexView {
         yy = (yy + size).max(by) + 14.0;
 
         // Megas and regional forms (PokéSprite's pictures), in colour when the species is.
-        let forms = if k < FAKEMON && self.which.is_none() { crate::sprites::variants(k as u16) } else { Vec::new() };
+        let col_w = if full { (w - 40.0) / 2.0 } else { w };
+        let forms = self.forms_of(k);
         if !forms.is_empty() {
-            section(gfx, "MEGA AND REGIONAL FORMS", x, yy);
-            yy += 22.0;
+            let open = self.forms_open;
+            let head = format!("MEGA AND REGIONAL FORMS ({})", forms.len());
+            if let Some(s) = fold_head(gfx, &head, open, self.focus == Focus::Detail(4), Hit::Item(FORMS, 0), x, yy, col_w) {
+                span = Some(s);
+            }
+            yy += 26.0;
+        }
+        if !forms.is_empty() && self.forms_open {
             let fs = 64.0;
             let fw = 112.0;
             let per = ((w / fw).floor() as usize).max(1);
@@ -1352,15 +1414,20 @@ impl DexView {
             yy += 6.0;
         }
 
-        // The evolution line, a stage at a time, each with how it evolves. Official facts,
-        // so not for a hack's or fan game's own Dex.
-        let line = if k < FAKEMON && self.which.as_deref().is_none_or(|t| self.is_official(t)) { dexdata::evolution_line(k as u16) } else { Vec::new() };
+        // The evolution line, a stage at a time, each with how it evolves.
+        let line = self.line_of(k);
         if !line.is_empty() {
-            section(gfx, "EVOLUTION", x, yy);
-            yy += 22.0;
+            let open = self.evos_open;
+            let stages = line.iter().map(|s| s.len()).sum::<usize>();
+            if let Some(s) = fold_head(gfx, &format!("EVOLUTION ({stages})"), open, self.focus == Focus::Detail(5), Hit::Item(EVOS, 0), x, yy, col_w) {
+                span = Some(s);
+            }
+            yy += 26.0;
+        }
+        if !line.is_empty() && self.evos_open {
             let (fs, tw, gap) = (56.0, 116.0, 26.0);
             // Opened out, it keeps to the left column.
-            let right = x + if full { (w - 40.0) / 2.0 } else { w };
+            let right = x + col_w;
             let lines_max = if full { 6 } else { 3 };
             let mut tx = x;
             let mut row_h: f32 = 0.0;
@@ -1539,15 +1606,9 @@ impl DexView {
         let (mgame, moves) = self.moves_for(k);
         if !moves.is_empty() {
             let hf = self.focus == Focus::Detail(1);
-            let arrow = if self.moves_open && full { "▾" } else { "▸" };
-            let head = format!("{arrow} LEVEL-UP MOVES · {} ({})", mgame.replace("Pokémon ", ""), moves.len());
-            if hf {
-                gfx.pill(rx - 8.0, ry - 4.0, cw + 16.0, 26.0, lighten(th.panel, 30));
-            }
-            gfx.text(&head, 13.0, true, rx, ry, if hf { WHITE } else { dim }, Align::Left);
-            gfx.hit(rx - 8.0, ry - 4.0, cw + 16.0, 26.0, Hit::Item(MOVES, 0));
-            if hf {
-                span = Some((ry - 4.0, ry + 22.0));
+            let head = format!("LEVEL-UP MOVES · {} ({})", mgame.replace("Pokémon ", ""), moves.len());
+            if let Some(s) = fold_head(gfx, &head, self.moves_open && full, hf, Hit::Item(MOVES, 0), rx, ry, cw) {
+                span = Some(s);
             }
             ry += 26.0;
             if self.moves_open && full {
@@ -1776,6 +1837,20 @@ impl DexView {
 
 fn section(gfx: &mut Gfx, t: &str, x: f32, y: f32) {
     gfx.text(t, 13.0, true, x, y, rgba(255, 255, 255, 120), Align::Left);
+}
+
+/// A header bar that folds its section: ▸ / ▾, lit when it has the focus, clickable.
+/// Returns the span to keep in view when focused.
+#[allow(clippy::too_many_arguments)]
+fn fold_head(gfx: &mut Gfx, t: &str, open: bool, focused: bool, hit: Hit, x: f32, y: f32, w: f32) -> Option<(f32, f32)> {
+    let arrow = if open { "▾" } else { "▸" };
+    let t = format!("{arrow} {t}");
+    // The bar fits its words (never past the column).
+    let bw = (gfx.measure(&t, 13.0, true).0 + 24.0).min(w + 16.0);
+    crate::skin::header_bar(gfx, x - 8.0, y - 4.0, bw, 26.0, focused);
+    gfx.text(&t, 13.0, true, x + 4.0, y, if focused { WHITE } else { rgba(255, 255, 255, 200) }, Align::Left);
+    gfx.hit(x - 8.0, y - 4.0, bw, 26.0, hit);
+    focused.then_some((y - 4.0, y + 22.0))
 }
 
 fn type_chip(gfx: &mut Gfx, t: usize, label: &str, x: f32, y: f32, w: f32) {
