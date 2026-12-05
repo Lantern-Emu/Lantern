@@ -1091,7 +1091,7 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "In battle the panel shows the foe's types, weaknesses and how moves land both ways (FireRed, LeafGreen, Emerald and every official DS and 3DS game)."),
     ("", "Settings → Discord status puts your game on your profile (needs an app ID: docs/DISCORD.md)."),
     ("Bank", ""),
-    ("", "{A} a Pokémon: copy, move or rename. {Start} or [S] filter · {View} or [V] list / tiles · {LB} or [F] search · {X} or [N] rescan · {Y} or [P] full rescan."),
+    ("", "{A} a Pokémon: copy, move, rename or evolve by trade. {Start} or [S] filter · {View} or [V] list / tiles · {LB} or [F] search · {X} or [N] rescan · {Y} or [P] full rescan."),
     ("", "→ on a Pokémon: its moves; {A} or a click shows a move's info (▲ ▼ other moves, {B} closes)."),
     ("", "Saves are backed up before every read and write."),
     ("Dex", ""),

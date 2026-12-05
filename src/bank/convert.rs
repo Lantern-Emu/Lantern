@@ -181,7 +181,7 @@ pub fn personal3() -> Result<&'static Personal3, String> {
     .ok_or_else(|| "converting between Gen 3 and Gen 4 needs a Gen 3 game (FireRed, Emerald…) in the library, to look up abilities".into())
 }
 
-fn national_to_internal(n: u16) -> Option<u16> {
+pub(crate) fn national_to_internal(n: u16) -> Option<u16> {
     static R: OnceLock<HashMap<u16, u16>> = OnceLock::new();
     let r = R.get_or_init(|| (1..=411u16).filter_map(|i| dex().gen3_national(i).map(|n| (n, i))).collect());
     r.get(&n).copied()
@@ -702,6 +702,12 @@ pub fn is_hidden_ability(species: u16, form: u8, ability: Option<&str>) -> bool 
         }
         _ => false,
     }
+}
+
+/// A species' (or form's) ability ids [first, second, hidden] in a generation's table
+/// (Gen 5's stands in for Gen 4, whose first two abilities it kept).
+pub fn ability_ids(gen: u8, species: u16, form: u8) -> Option<[u8; 3]> {
+    entry(gen.max(5), species, form).map(|e| [e[0x18], e[0x19], e[0x1A]])
 }
 
 /// (abilities [1, 2, hidden], base friendship) of a species in a generation's table.

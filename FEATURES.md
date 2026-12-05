@@ -96,6 +96,7 @@ Last updated: 2026-12-04
 | Games grouped (Lantern Bank, Official, ROM hacks, Fan & custom…), collapsible | ✅ | Closed sections show their Pokémon count and stay closed |
 | Filter (Start / S): game type, Pokémon type, IVs, EVs, level, nature, shiny, eggs | ✅ | Remembered; heading and counts follow it |
 | Search (LB / F or /), rename (written to the save) | ✅ | Rename: box Pokémon only; tested on Gen 3/4 copies |
+| Evolve by trade (A on a Pokémon) | ✅ | Box and bank Pokémon; uses up the held item; keeps nickname and ability slot; Pokédex not marked. Unit tests Gen 3/4/7, FireRed copy round trip. Karrablast / Shelmet evolve without the other |
 | List / tiles (View / V); draggable scroll bar | ✅ | |
 | Fakemon check: names matched against #1–#1025 | ✅ | Unofficial names get #??? |
 | Forms (Alolan, Rotom, Giratina, Unown…) | ✅ | Gen 4–7, with form types and icons |

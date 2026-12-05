@@ -55,6 +55,7 @@ move them between games from FireRed to Ultra Sun.
 - Reads every Pokémon in every save (official, ROM hacks, Essentials) and copies or moves them between FireRed, HeartGold, Black, Platinum, X/Y, Alpha Sapphire, Sun/Moon and Ultra Sun, converted like the official tools; Gen 7 saves re-signed.
 - Checks compatibility first and backs up every save it touches; works out unknown saves (`lantern --analyze-save`).
 - Search, filter (type, IVs, EVs, level, nature, shiny), rename into the save; list or tiles; sprites, forms, held items.
+- Evolve by trade: Haunter, Kadabra, Onix with a Metal Coat… evolve in their own save, no second console needed.
 - A Dex of all 1025 species, coloured in as you catch them (or all in colour), with stats, matchups, entries and moves read from your games, plus one per hack or fan game; hacks that change official species, types or stats stay out of the main one.
 - Move info for every move in the Dex and on your Pokémon: type, category, power, accuracy, PP, priority, effect and the game's own description, as in that generation (or the hack's ROM).
 

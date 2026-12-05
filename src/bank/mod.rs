@@ -7,6 +7,7 @@
 pub mod analyze;
 pub mod dex;
 pub mod essentials;
+pub mod evolve;
 pub mod gen3;
 pub mod convert;
 pub mod gen4;

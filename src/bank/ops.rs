@@ -26,6 +26,8 @@ pub enum Op {
     DeleteFromBank,
     /// Opens the rename box (the name is written by `rename`).
     Rename,
+    /// Evolves it as a trade would (Haunter → Gengar).
+    TradeEvolve,
 }
 
 #[derive(Clone)]
@@ -500,6 +502,7 @@ pub fn run(reports: &[GameReport], ri: usize, mi: usize, op: &Op) -> Result<Stri
             ))
         }
         Op::Rename => Err("rename is done with ops::rename".into()),
+        Op::TradeEvolve => return evolve(reports, ri, mi),
         Op::DeleteFromBank => {
             let Place::Bank(p) = &mon.place else { return Err("not in the bank".into()) };
             remove_from_bank(p);
@@ -511,6 +514,63 @@ pub fn run(reports: &[GameReport], ri: usize, mi: usize, op: &Op) -> Result<Stri
         Err(e) => log(&format!("FAIL {:?} {} from {}: {e}", op, mon.species, src.title)),
     }
     res
+}
+
+/// What reports[ri].mons[mi] becomes by trading, or why it can't evolve here.
+pub fn evolve_target(reports: &[GameReport], ri: usize, mi: usize) -> Result<(u16, Option<super::evolve::Item>), String> {
+    let r = &reports[ri];
+    let mon = &r.mons[mi];
+    match &mon.place {
+        Place::Party(_) => return Err("only Pokémon in the PC boxes can evolve here; deposit it first".into()),
+        Place::Box(..) if r.format.is_none() => return Err("Lantern can't write this game's saves".into()),
+        _ => {}
+    }
+    super::evolve::target(mon, if r.is_bank { None } else { r.dex_max })
+}
+
+/// Evolves a Pokémon that evolves by trading, as a trade would: in its game's save
+/// (backed up and checked like every write) or in Lantern's bank.
+pub fn evolve(reports: &[GameReport], ri: usize, mi: usize) -> Result<String, String> {
+    let src = &reports[ri];
+    let mon = &src.mons[mi];
+    let res = evolve_target(reports, ri, mi).and_then(|(into, used)| {
+        let raw = mon.raw.clone().ok_or("no data")?;
+        let new = super::evolve::evolved(mon, into, used)?;
+        write_slot(src, &mon.place, &raw, &new)?;
+        let into = super::dex::dex().name(into);
+        Ok(match used {
+            Some(it) => format!("{} evolved into {into} (its {} was used up)", mon.species, it.name),
+            None => format!("{} evolved into {into}", mon.species),
+        })
+    });
+    match &res {
+        Ok(m) => log(&format!("OK   {m}  [{} {} from {} {}]", mon.species, mon.level, src.title, mon.location)),
+        Err(e) => log(&format!("FAIL evolve {} from {}: {e}", mon.species, src.title)),
+    }
+    res
+}
+
+/// Replaces the Pokémon at `place` (which must still be `raw`) with `new`.
+fn write_slot(src: &GameReport, place: &Place, raw: &[u8], new: &[u8]) -> Result<(), String> {
+    match place {
+        Place::Bank(p) => write_atomic(p, new).map(|_| ()).map_err(|e| e.to_string()),
+        Place::Box(b, s) => {
+            let (b, s) = (*b, *s);
+            edit_save(src, |ed| {
+                let n = ed.size();
+                if ed.get(b, s) != raw[..n] {
+                    return Err("that box slot changed since the Bank read it; rescan the Bank".into());
+                }
+                ed.put(b, s, new);
+                if ed.get(b, s) != new[..n] {
+                    return Err("write check failed".into());
+                }
+                Ok(String::new())
+            })
+            .map(|_| ())
+        }
+        Place::Party(_) => Err("party Pokémon can't be changed here".into()),
+    }
 }
 
 /// Why this Pokémon can't be renamed, if it can't.
@@ -538,25 +598,7 @@ pub fn rename(reports: &[GameReport], ri: usize, mi: usize, nick: &str) -> Resul
     let mon = &src.mons[mi];
     let raw = mon.raw.clone().ok_or("no data")?;
     let new = super::convert::renamed(&raw, &mon.format, nick, &mon.species)?;
-    let res = match &mon.place {
-        Place::Bank(p) => write_atomic(p, &new).map(|_| ()).map_err(|e| e.to_string()),
-        Place::Box(b, s) => {
-            let (b, s) = (*b, *s);
-            edit_save(src, |ed| {
-                let n = ed.size();
-                if ed.get(b, s) != raw[..n] {
-                    return Err("that box slot changed since the Bank read it; rescan the Bank".into());
-                }
-                ed.put(b, s, &new);
-                if ed.get(b, s) != new[..n] {
-                    return Err("write check failed".into());
-                }
-                Ok(String::new())
-            })
-            .map(|_| ())
-        }
-        Place::Party(_) => unreachable!(),
-    };
+    let res = write_slot(src, &mon.place, &raw, &new);
     let shown = if nick.trim().is_empty() { mon.species.clone() } else { nick.trim().to_string() };
     let msg = res.map(|_| format!("Renamed {} to {shown}", mon.nickname.clone().unwrap_or_else(|| mon.species.clone())));
     match &msg {
@@ -815,6 +857,43 @@ mod rename_tests {
         }
         println!("formats tested: {done:?}");
         assert!(!done.is_empty());
+    }
+
+    /// Evolves one trade-evolution Pokémon per save format in a scratch copy of the
+    /// player's saves (never the real ones) and reads the new species back.
+    #[test]
+    #[ignore]
+    fn evolve_on_copies() {
+        let lib = crate::config::Library::load().unwrap();
+        let reports = crate::bank::scan(&lib);
+        let scratch = std::env::temp_dir().join("lantern-evolve-test");
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).unwrap();
+        let mut done = std::collections::HashSet::new();
+        for (ri, r) in reports.iter().enumerate() {
+            let (Some(format), Some(save)) = (r.format, r.save.as_ref()) else { continue };
+            if done.contains(format) || r.is_bank {
+                continue;
+            }
+            let Some(mi) = (0..r.mons.len()).find(|&mi| evolve_target(&reports, ri, mi).is_ok()) else { continue };
+            let copy = scratch.join(format!("{format}.sav"));
+            std::fs::copy(save, &copy).unwrap();
+            let mut rc = r.clone();
+            rc.save = Some(copy.clone());
+            let (into, _) = evolve_target(std::slice::from_ref(&rc), 0, mi).unwrap();
+            let Place::Box(b, s) = rc.mons[mi].place else { unreachable!() };
+            let msg = evolve(std::slice::from_ref(&rc), 0, mi).unwrap();
+            let slot = Ed::open_for(&rc, std::fs::read(&copy).unwrap()).unwrap().get(b, s);
+            let species = match format {
+                "pk3" => super::super::gen3::read_mon(&slot, false, String::new(), Place::Box(b, s)).and_then(|m| m.national),
+                "pk4" | "pk5" => super::super::convert::pk4_plain(&slot).map(|u| u16::from_le_bytes([u[8], u[9]])),
+                _ => super::super::gen67::decode(&slot).map(|u| u16::from_le_bytes([u[8], u[9]])),
+            };
+            println!("{format}: {msg} -> reads back as #{species:?} ({})", read_name(format, &slot));
+            assert_eq!(species, Some(into), "{format}");
+            done.insert(format);
+        }
+        println!("formats tested: {done:?}");
     }
 
     fn read_name(format: &str, slot: &[u8]) -> String {

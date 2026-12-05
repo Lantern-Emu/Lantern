@@ -790,6 +790,22 @@ impl BankView {
             sub: None,
             tag: String::new(),
         });
+        if crate::bank::evolve::evolves_by_trade(mon.national) {
+            let target = ops::evolve_target(&self.reports, ri, mi);
+            let d = crate::bank::dex::dex();
+            let (label, confirm) = match &target {
+                Ok((into, used)) => (
+                    format!("Evolve by trade → {}", d.name(*into)),
+                    format!(
+                        "Evolve {name} into {}, as a trade would?{}",
+                        d.name(*into),
+                        used.map(|it| format!(" Its {} is used up.", it.name)).unwrap_or_default()
+                    ),
+                ),
+                Err(_) => ("Evolve by trade".into(), String::new()),
+            };
+            items.push(Entry { plan: Plan { label, op: Op::TradeEvolve, blocked: target.err(), confirm }, sub: None, tag: String::new() });
+        }
         let sel = items.iter().position(|e| e.plan.blocked.is_none()).unwrap_or(0);
         Menu { items, sel, parent: None, heading: None }
     }
