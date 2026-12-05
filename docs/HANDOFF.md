@@ -359,14 +359,14 @@ Commit `6dc7379`. Not in a release yet.
 
 | Change | Where | Setting (`settings.toml`) |
 |---|---|---|
-| Library route guide: Y / P switches encounter icons to shiny colours; hint reads Shiny / Usual Colours | `route_ui.rs` (`toggle_shiny`, `draw_encounters`' `shiny`) | `route_shiny`, default off |
+| Library route guide: Y / P switches encounter icons to shiny colours (panel beside the game and Pause → Route guide follow it); hint reads Shiny / Usual Colours | `route_ui.rs` (`toggle_shiny`, `draw_encounters`' `shiny`) | `route_shiny`, default off |
 | Dex: Grey uncaught chip; off shows every species in colour (grid, carousel, forms) | `dex_ui.rs` (`Chip::Grey`) | `dex_grey`, default on |
 
 Tested: sandboxed screenshots (HeartGold route guide with shiny icons, Dex with grey off); `cargo test` passes.
 
 | Gap | Notes |
 |---|---|
-| Panel beside the game and Pause → Route guide | Always usual colours; no Y toggle there |
+| Panel beside the game and Pause → Route guide | Follow the setting; no Y toggle there (Y jumps back to your place) |
 | Hacks with their own species names (Unbound) | No icons in either mode, as before |
 
 ## Accounts and where things live

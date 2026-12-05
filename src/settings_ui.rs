@@ -1069,7 +1069,7 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "BIOS / firmware from your own consoles: Settings → Import console files…. 3DS games must be decrypted dumps (.3ds / .cci / .cxi)."),
     ("Library", ""),
     ("", "{A} or [Enter] game menu: Play, saves, route guide, gifts, artwork."),
-    ("", "Route guide: {Y} or [P] shiny icons on / off."),
+    ("", "Route guide: {Y} or [P] shiny icons on / off (the panel beside the game follows it)."),
     ("", "{Y} or [P] Bank · {View} or [V] Saves · {Start} or [S] Settings · {LB} {RB} or [[] []] switch save."),
     ("", "Game menu → Save → Start a new save… · Saves → Nickname… names a save."),
     ("", "Game menu → Misc. → Sync saves (Google Drive), or Settings → Google Drive saves: link a Drive account (a new one just for Lantern is best) with a code, then sync saves between devices."),

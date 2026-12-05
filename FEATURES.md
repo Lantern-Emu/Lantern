@@ -1,6 +1,6 @@
 # Lantern — features and how complete they are
 
-Last updated: 2026-12-04
+Last updated: 2026-12-05
 
 ✅ done and tested · 🟡 built, not yet tested in real use · 🟠 partly done · ❌ not started · ⏸ parked
 
@@ -57,7 +57,7 @@ Last updated: 2026-12-04
 | 3DS games | 🟡 | Place and party (level, HP) read live through Azahar's own memory functions. X / Y, OR / AS: the place name the game last showed (in the game's language; empty after loading a save state until the next place or battle). Sun / Moon, US / UM: the zone of the people around you, looked up in the game's zone table. Checked in Y (Route 2 → Aquacorde Town), Alpha Sapphire (Route 101), Sun and Ultra Sun (Route 1); X, Omega Ruby, Moon and Ultra Moon share their pair's layout |
 | Hacks from their own files: Blaze Black, Heartfelt Gold | ✅ | Hack-specific names included |
 | Unbound | 🟠 | All 165 areas read; place names need you in the game world (untested) |
-| Route guide from the library | ✅ | Official games, Black- and FireRed-based hacks; HGSS hacks need the in-game guide. Places panel with counts; detail panel with icons, levels, rate bars, notes; two columns when wide; Y shows shiny icons (kept in settings). Screenshotted in every style and at 900×700 |
+| Route guide from the library | ✅ | Official games, Black- and FireRed-based hacks; HGSS hacks need the in-game guide. Places panel with counts; detail panel with icons, levels, rate bars, notes; two columns when wide; Y shows shiny icons (kept in settings; the panel beside the game and Pause → Route guide follow it). Screenshotted in every style and at 900×700 |
 | Hide / show (H, R3, Settings) | ✅ | Place, area and method names in Title Case |
 | Same encounter list everywhere | ✅ | Library guide, panel beside the game and Pause → Route guide share it: icons, levels, rate bars, method counts; full guide uses two columns when the list needs them. Screenshotted in Platinum |
 

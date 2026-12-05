@@ -68,7 +68,7 @@ impl RouteView {
         }
     }
 
-    /// Y: shiny icons on / off, kept for next time.
+    /// Y: shiny icons on / off, kept for next time and used beside the game too.
     pub fn toggle_shiny(&mut self) {
         self.shiny = !self.shiny;
         let mut s = settings::get();

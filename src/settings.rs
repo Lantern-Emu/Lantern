@@ -87,7 +87,7 @@ pub struct Settings {
     /// uses for it, both ways (profiles.rs).
     #[serde(default = "d_true")]
     pub share_saves: bool,
-    /// Route guide: shiny icons (Y toggles it).
+    /// Route guide and the panel beside the game: shiny icons (Y in the library guide toggles it).
     #[serde(default)]
     pub route_shiny: bool,
     /// Dex: species not in any save drawn in grey (its Grey chip toggles it).

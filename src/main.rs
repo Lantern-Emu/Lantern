@@ -1712,7 +1712,7 @@ impl Session {
                 self.browse = Some((l, skip));
             }
             let bottom = if full { 940.0 } else { 1030.0 };
-            let hidden = route_ui::draw_encounters(gfx, &el, skip, x0, y, iw, bottom, !full, false);
+            let hidden = route_ui::draw_encounters(gfx, &el, skip, x0, y, iw, bottom, !full, settings::get().route_shiny);
             if full {
                 route_ui::more(gfx, skip, hidden, x0, bottom + 8.0);
                 hints(gfx, &[("A", "Show beside game"), ("B", "Back")], self.xbox);
