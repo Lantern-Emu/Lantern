@@ -3,7 +3,8 @@
 Written 2026-12-03 for Chris, so you can pick this up without asking. It covers everything done in
 this round: what changed, why, where every setting and account lives, what's tested, and what's left.
 Updated 2026-12-04 with the next rounds: [shiny pause, 3DS reading, adding games](#round-2-shiny-pause-3ds-reading-adding-games)
-and [3DS crash fix and 3DS shiny hunt](#round-3-3ds-crash-fix-and-3ds-shiny-hunt) (v0.1.10).
+[3DS crash fix and 3DS shiny hunt](#round-3-3ds-crash-fix-and-3ds-shiny-hunt) (v0.1.10)
+and [route guide shiny icons, Dex grey-out toggle](#round-4-route-guide-shiny-icons-dex-grey-out-toggle).
 
 Start with [At a glance](#at-a-glance), then jump to the part you need.
 
@@ -25,6 +26,7 @@ Start with [At a glance](#at-a-glance), then jump to the part you need.
 | Frame rate limit (default 60) | Built | [Round 2](#round-2-shiny-pause-3ds-reading-adding-games) |
 | 3DS games crashing mid-game on AMD (Steam Deck) | Fixed in v0.1.10 (Mesa glthread off); 77 s played without a crash | [Round 3](#round-3-3ds-crash-fix-and-3ds-shiny-hunt) |
 | Shiny hunt on 3DS (2 or 4 games); DS hunts show both screens | Built in v0.1.10; tested on Linux only | [Round 3](#round-3-3ds-crash-fix-and-3ds-shiny-hunt) |
+| Route guide shiny icons (Y); Dex Grey uncaught chip | Built; not yet released | [Round 4](#round-4-route-guide-shiny-icons-dex-grey-out-toggle) |
 
 Commits in this round, oldest first:
 
@@ -350,6 +352,22 @@ Gaps:
 | 3DS hunt on Windows / macOS | The DEEPBIND and unique-symbol fixes are Linux only; copies may hang there |
 | 3DS hunt on the Steam Deck | 4 games is likely too much for it |
 | DS both screens seen in a menu | Tile shape checked; Black's touch screen was blank in every test shot (intro) |
+
+## Round 4: route guide shiny icons, Dex grey-out toggle
+
+Commit `6dc7379`. Not in a release yet.
+
+| Change | Where | Setting (`settings.toml`) |
+|---|---|---|
+| Library route guide: Y / P switches encounter icons to shiny colours; hint reads Shiny / Usual Colours | `route_ui.rs` (`toggle_shiny`, `draw_encounters`' `shiny`) | `route_shiny`, default off |
+| Dex: Grey uncaught chip; off shows every species in colour (grid, carousel, forms) | `dex_ui.rs` (`Chip::Grey`) | `dex_grey`, default on |
+
+Tested: sandboxed screenshots (HeartGold route guide with shiny icons, Dex with grey off); `cargo test` passes.
+
+| Gap | Notes |
+|---|---|
+| Panel beside the game and Pause → Route guide | Always usual colours; no Y toggle there |
+| Hacks with their own species names (Unbound) | No icons in either mode, as before |
 
 ## Accounts and where things live
 
