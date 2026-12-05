@@ -32,6 +32,8 @@ pub struct RouteView {
     right: bool,
     /// Test hook: places to move down once the list has loaded.
     pending_down: usize,
+    /// Shiny icons (Y).
+    shiny: bool,
 }
 
 
@@ -43,7 +45,7 @@ impl RouteView {
         std::thread::spawn(move || {
             let _ = tx.send(routes::offline(&g));
         });
-        RouteView { title: game.title.clone(), rx: Some(rx), locs: &[], err: None, sel: 0, scroll: 0.0, skip: 0, right: false, pending_down: 0 }
+        RouteView { title: game.title.clone(), rx: Some(rx), locs: &[], err: None, sel: 0, scroll: 0.0, skip: 0, right: false, pending_down: 0, shiny: settings::get().route_shiny }
     }
 
     fn poll(&mut self) {
@@ -64,6 +66,14 @@ impl RouteView {
             self.skip = 0;
             self.right = false;
         }
+    }
+
+    /// Y: shiny icons on / off, kept for next time.
+    pub fn toggle_shiny(&mut self) {
+        self.shiny = !self.shiny;
+        let mut s = settings::get();
+        s.route_shiny = self.shiny;
+        settings::save(&s);
     }
 
     pub fn nav(&mut self, up: bool, down: bool, left: bool, right: bool, back: bool) -> Act {
@@ -211,9 +221,9 @@ impl RouteView {
 
         let lines = lines(loc);
         self.skip = self.skip.min(lines.len().saturating_sub(1));
-        let hidden = draw_encounters(gfx, &lines, self.skip, x0, y, iw, bottom - 34.0, false);
+        let hidden = draw_encounters(gfx, &lines, self.skip, x0, y, iw, bottom - 34.0, false, self.shiny);
         more(gfx, self.skip, hidden, x0, bottom - 26.0);
-        crate::hints(gfx, &[("B", "Back")], xbox);
+        crate::hints(gfx, &[("Y", if self.shiny { "Usual colours" } else { "Shiny" }), ("B", "Back")], xbox);
     }
 }
 
@@ -258,24 +268,24 @@ pub fn lines(loc: &Location) -> Vec<Line> {
 
 thread_local! {
     /// Pokémon icons by species and size (None: there's no icon).
-    static ICONS: std::cell::RefCell<std::collections::HashMap<(u16, u32), Option<(crate::gfx::Tex, f32, f32)>>> = Default::default();
+    static ICONS: std::cell::RefCell<std::collections::HashMap<(u16, u32, bool), Option<(crate::gfx::Tex, f32, f32)>>> = Default::default();
 }
 
 /// Draws a Pokémon's icon (PokéSprite or PKHeX) in a size × size box. False if there's none.
-fn icon(gfx: &mut Gfx, species: u16, x: f32, y: f32, size: f32) -> bool {
+fn icon(gfx: &mut Gfx, species: u16, shiny: bool, x: f32, y: f32, size: f32) -> bool {
     if species == 0 {
         return false;
     }
     ICONS.with(|m| {
         let mut m = m.borrow_mut();
-        if m.len() > 300 || matches!(m.get(&(species, size as u32)), Some(Some((t, _, _))) if !t.live()) {
+        if m.len() > 300 || matches!(m.get(&(species, size as u32, shiny)), Some(Some((t, _, _))) if !t.live()) {
             m.clear();
         }
-        if !m.contains_key(&(species, size as u32)) && !crate::bank_ui::decode_allowed() {
+        if !m.contains_key(&(species, size as u32, shiny)) && !crate::bank_ui::decode_allowed() {
             return false; // decoded over the next frames
         }
-        let t = m.entry((species, size as u32)).or_insert_with(|| {
-            let want = crate::sprites::Want { national: Some(species), species: routes::species_name(species), shiny: false, form: 0, female: false, gen: 0 };
+        let t = m.entry((species, size as u32, shiny)).or_insert_with(|| {
+            let want = crate::sprites::Want { national: Some(species), species: routes::species_name(species), shiny, form: 0, female: false, gen: 0 };
             crate::sprites::icon(&want).and_then(|p| crate::bank_ui::sprite_texture(gfx, &p, size, false))
         });
         match t {
@@ -302,8 +312,8 @@ pub fn more(gfx: &mut Gfx, above: usize, below: usize, x: f32, y: f32) {
 
 /// Draws encounter lines from `skip` in the box from (x0, y) to x0 + iw and `bottom`:
 /// icons, names, levels and rate bars, in two columns when there's room. `compact` is
-/// the narrow panel beside the game. Returns how many lines didn't fit.
-pub fn draw_encounters(gfx: &mut Gfx, lines: &[Line], skip: usize, x0: f32, y: f32, iw: f32, bottom: f32, compact: bool) -> usize {
+/// the narrow panel beside the game; `shiny` draws shiny icons. Returns how many lines didn't fit.
+pub fn draw_encounters(gfx: &mut Gfx, lines: &[Line], skip: usize, x0: f32, y: f32, iw: f32, bottom: f32, compact: bool, shiny: bool) -> usize {
     let th = settings::theme();
     let (fs, isz) = if compact { (18.0, 34.0) } else { (21.0, 44.0) };
     let height = |l: &Line| match l {
@@ -346,7 +356,7 @@ pub fn draw_encounters(gfx: &mut Gfx, lines: &[Line], skip: usize, x0: f32, y: f
                 gfx.fill(lx, cy + 12.0 + hs * 0.6, (cx + colw - lx).max(0.0), 1.0, with_alpha(WHITE, 30));
             }
             Line::Row(sp, name, lv, rate, frac, note) => {
-                let has = icon(gfx, *sp, cx - 4.0, cy - 2.0, isz);
+                let has = icon(gfx, *sp, shiny, cx - 4.0, cy - 2.0, isz);
                 let nx = cx + if has { isz + 8.0 } else { 0.0 };
                 let rw = if compact { 64.0 } else { 120.0f32.min(colw * 0.28) };
                 let lvx = cx + colw - rw - if compact { 14.0 } else { 20.0 };

@@ -43,7 +43,7 @@ move them between games from FireRed to Ultra Sun.
 - A shiny wild Pokémon, in your game or any shiny-hunt copy, pauses the game with a notice saying which game and turns fast-forward off (FireRed, LeafGreen, Emerald and every official DS and 3DS game).
 
 **🗺️ Route guide**
-- Every wild Pokémon in every official game, FireRed to Ultra Sun, offline; browsable from the library with icons, levels and encounter-rate bars, in two columns on wide screens.
+- Every wild Pokémon in every official game, FireRed to Ultra Sun, offline; browsable from the library with icons (Y for shiny ones), levels and encounter-rate bars, in two columns on wide screens.
 - A side panel follows your place and party live (FireRed, HeartGold, Black, Y, Sun and more), and reads hacks' own data (Blaze Black, Heartfelt Gold, Unbound).
 
 **⚔️ Nuzlocke, battles, Discord** ([Nuzlocke guide](docs/NUZLOCKE.md), [Discord guide](docs/DISCORD.md))
@@ -55,7 +55,7 @@ move them between games from FireRed to Ultra Sun.
 - Reads every Pokémon in every save (official, ROM hacks, Essentials) and copies or moves them between FireRed, HeartGold, Black, Platinum, X/Y, Alpha Sapphire, Sun/Moon and Ultra Sun, converted like the official tools; Gen 7 saves re-signed.
 - Checks compatibility first and backs up every save it touches; works out unknown saves (`lantern --analyze-save`).
 - Search, filter (type, IVs, EVs, level, nature, shiny), rename into the save; list or tiles; sprites, forms, held items.
-- A Dex of all 1025 species, coloured in as you catch them, with stats, matchups, entries and moves read from your games, plus one per hack or fan game; hacks that change official species, types or stats stay out of the main one.
+- A Dex of all 1025 species, coloured in as you catch them (or all in colour), with stats, matchups, entries and moves read from your games, plus one per hack or fan game; hacks that change official species, types or stats stay out of the main one.
 - Move info for every move in the Dex and on your Pokémon: type, category, power, accuracy, PP, priority, effect and the game's own description, as in that generation (or the hack's ROM).
 
 **🎁 Event gifts**

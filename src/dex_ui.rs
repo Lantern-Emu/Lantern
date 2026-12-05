@@ -9,7 +9,8 @@
 //! from the games themselves (see dexdata.rs); new games and changed saves are picked up
 //! while it's open.
 //!
-//! Species are greyed out until one is in a save right now (eggs don't count). The chips
+//! Species are greyed out until one is in a save right now (eggs don't count; the Grey
+//! chip turns that off). The chips
 //! above the grid filter it (View / V jumps to them). The grid shows a page at a time;
 //! the triggers (PageUp / PageDown) turn it. The details beside the grid open out with X:
 //! the usual and shiny sprite (Y turns them), megas and regional forms, one coloured tab
@@ -138,6 +139,8 @@ enum Chip {
     Caught,
     /// A toggle: only species with a shiny in a save.
     Shiny,
+    /// A toggle: species not in a save drawn in grey.
+    Grey,
     Clear,
 }
 
@@ -152,6 +155,7 @@ impl Chip {
             Chip::Gender => "Gender",
             Chip::Caught => "Caught",
             Chip::Shiny => "✦ Shiny",
+            Chip::Grey => "Grey uncaught",
             Chip::Clear => "Clear",
         }
     }
@@ -187,6 +191,8 @@ pub struct DexView {
     exclude: Vec<String>,
     /// Only species with a shiny in a save.
     shiny_only: bool,
+    /// Species not in a save drawn in grey (kept in settings).
+    grey: bool,
     /// When saves and games were last looked at again.
     refreshed: Instant,
     /// For each species key: (save, how many, how many shiny).
@@ -248,6 +254,7 @@ impl DexView {
             include: crate::settings::get().dex_include,
             exclude: crate::settings::get().dex_exclude,
             shiny_only: false,
+            grey: crate::settings::get().dex_grey,
             refreshed: Instant::now(),
             owned: HashMap::new(),
             shown: Vec::new(),
@@ -477,7 +484,7 @@ impl DexView {
         } else {
             v.push(Chip::Type);
         }
-        v.extend([Chip::Caught, Chip::Shiny]);
+        v.extend([Chip::Caught, Chip::Shiny, Chip::Grey]);
         if self.filtering() {
             v.push(Chip::Clear);
         }
@@ -803,6 +810,12 @@ impl DexView {
                 self.shiny_only = !self.shiny_only;
                 self.refilter();
             }
+            Chip::Grey => {
+                self.grey = !self.grey;
+                let mut s = crate::settings::get();
+                s.dex_grey = self.grey;
+                crate::settings::save(&s);
+            }
             Chip::Clear => {
                 self.query.clear();
                 self.pick.clear();
@@ -1015,7 +1028,7 @@ impl DexView {
             let value = match c {
                 Chip::Search if self.typing => format!("Search: {}▏", self.query),
                 Chip::Search if !self.query.is_empty() => format!("Search: {}", self.query),
-                Chip::Search | Chip::Clear | Chip::Shiny => c.label().to_string(),
+                Chip::Search | Chip::Clear | Chip::Shiny | Chip::Grey => c.label().to_string(),
                 Chip::Dex => match &self.which {
                     Some(t) => format!("{t} ▾"),
                     None => "Main Dex ▾".into(),
@@ -1035,6 +1048,7 @@ impl DexView {
                 Chip::Search => !self.query.is_empty(),
                 Chip::Dex => self.which.is_some(),
                 Chip::Shiny => self.shiny_only,
+                Chip::Grey => self.grey,
                 Chip::Games | Chip::Clear => false,
                 _ => self.picked(c) > 0,
             };
@@ -1094,7 +1108,7 @@ impl DexView {
                 let label = if k < FAKEMON { format!("{k:04}") } else { self.name(k).chars().take(10).collect() };
                 gfx.text(&label, 12.0, true, x + 7.0, y + 4.0, nc, Align::Left);
                 let s = (tile - 20.0).max(32.0);
-                if !self.sprite(gfx, k, shiny, !have, x + (cw - 8.0 - s) / 2.0, y + (ch - 8.0 - s) / 2.0 + 4.0, s, 255) {
+                if !self.sprite(gfx, k, shiny, self.grey && !have, x + (cw - 8.0 - s) / 2.0, y + (ch - 8.0 - s) / 2.0 + 4.0, s, 255) {
                     gfx.text("?", 28.0, true, x + (cw - 8.0) / 2.0, y + (ch - 8.0) / 2.0 - 16.0, rgba(255, 255, 255, if sel { 0 } else { 60 }), Align::Center);
                 }
                 if sel {
@@ -1268,7 +1282,7 @@ impl DexView {
             let side = if shiny { -1.0 } else { 1.0 };
             let sx = x + (ring - s) / 2.0 - 20.0 + a.sin() * side * 40.0 + 62.0 * (1.0 - front);
             let sy = yy + (size - s) / 2.0 + 6.0 - 30.0 * (1.0 - front);
-            let grey = if shiny { !have_shiny } else { !have };
+            let grey = self.grey && if shiny { !have_shiny } else { !have };
             let alpha = (170.0 + 85.0 * front) as u8;
             if !self.sprite(gfx, k, shiny, grey, sx, sy, s, alpha) && front > 0.5 {
                 gfx.text("No picture yet", 15.0, false, x + ring / 2.0, yy + size / 2.0 - 10.0, dim, Align::Center);
@@ -1319,8 +1333,8 @@ impl DexView {
                 let fx = x + (i % per) as f32 * fw;
                 let fy = yy + (i / per) as f32 * (fs + 30.0);
                 let (path, grey) = match (self.shiny, shiny) {
-                    (true, Some(p)) => (p.clone(), !have_shiny),
-                    _ => (usual.clone(), !have),
+                    (true, Some(p)) => (p.clone(), self.grey && !have_shiny),
+                    _ => (usual.clone(), self.grey && !have),
                 };
                 let key = (path.clone(), grey, fs as u32);
                 let tex = if self.tex.contains_key(&key) || crate::bank_ui::decode_allowed() { self.tex.entry(key).or_insert_with(|| sprite_texture(gfx, &path, fs, grey)).as_mut() } else { None };

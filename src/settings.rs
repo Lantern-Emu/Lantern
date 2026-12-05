@@ -87,6 +87,12 @@ pub struct Settings {
     /// uses for it, both ways (profiles.rs).
     #[serde(default = "d_true")]
     pub share_saves: bool,
+    /// Route guide: shiny icons (Y toggles it).
+    #[serde(default)]
+    pub route_shiny: bool,
+    /// Dex: species not in any save drawn in grey (its Grey chip toggles it).
+    #[serde(default = "d_true")]
+    pub dex_grey: bool,
 }
 
 fn d_ui_style() -> String {
@@ -128,7 +134,7 @@ fn d_fps() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: d_theme(), ff_speed: d_ff(), fps_cap: d_fps(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), icons_asked: false, icons_rest_asked: String::new(), dex_include: Vec::new(), dex_exclude: Vec::new(), backups_kept: d_backups(), chip_style: d_chips(), style: d_style(), menu_pictures: true, fx_select: String::new(), fx_title: String::new(), fx_chip: String::new(), fx_back: String::new(), fx_amount: String::new(), fx_motion: String::new(), discord_presence: d_off(), ui_style: d_ui_style(), game_dirs_added: Vec::new(), game_dirs_hidden: Vec::new(), share_saves: true }
+        Settings { theme: d_theme(), ff_speed: d_ff(), fps_cap: d_fps(), route_hud: true, bank_closed: Vec::new(), bank_filter: Vec::new(), bank_filter_open: Vec::new(), icons_asked: false, icons_rest_asked: String::new(), dex_include: Vec::new(), dex_exclude: Vec::new(), backups_kept: d_backups(), chip_style: d_chips(), style: d_style(), menu_pictures: true, fx_select: String::new(), fx_title: String::new(), fx_chip: String::new(), fx_back: String::new(), fx_amount: String::new(), fx_motion: String::new(), discord_presence: d_off(), ui_style: d_ui_style(), game_dirs_added: Vec::new(), game_dirs_hidden: Vec::new(), share_saves: true, route_shiny: false, dex_grey: true }
     }
 }
 

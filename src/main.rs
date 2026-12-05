@@ -1712,7 +1712,7 @@ impl Session {
                 self.browse = Some((l, skip));
             }
             let bottom = if full { 940.0 } else { 1030.0 };
-            let hidden = route_ui::draw_encounters(gfx, &el, skip, x0, y, iw, bottom, !full);
+            let hidden = route_ui::draw_encounters(gfx, &el, skip, x0, y, iw, bottom, !full, false);
             if full {
                 route_ui::more(gfx, skip, hidden, x0, bottom + 8.0);
                 hints(gfx, &[("A", "Show beside game"), ("B", "Back")], self.xbox);
@@ -4503,6 +4503,10 @@ fn run() -> Result<(), String> {
                 }
                 Mode::Route(v) => {
                     let act = match nav {
+                        Some(Nav::Alt) => {
+                            v.toggle_shiny();
+                            route_ui::Act::None
+                        }
                         Some(n) => v.nav(n == Nav::Up, n == Nav::Down, n == Nav::Left, n == Nav::Right, matches!(n, Nav::Back | Nav::Menu)),
                         None => route_ui::Act::None,
                     };

@@ -57,7 +57,7 @@ Last updated: 2026-12-04
 | 3DS games | 🟡 | Place and party (level, HP) read live through Azahar's own memory functions. X / Y, OR / AS: the place name the game last showed (in the game's language; empty after loading a save state until the next place or battle). Sun / Moon, US / UM: the zone of the people around you, looked up in the game's zone table. Checked in Y (Route 2 → Aquacorde Town), Alpha Sapphire (Route 101), Sun and Ultra Sun (Route 1); X, Omega Ruby, Moon and Ultra Moon share their pair's layout |
 | Hacks from their own files: Blaze Black, Heartfelt Gold | ✅ | Hack-specific names included |
 | Unbound | 🟠 | All 165 areas read; place names need you in the game world (untested) |
-| Route guide from the library | ✅ | Official games, Black- and FireRed-based hacks; HGSS hacks need the in-game guide. Places panel with counts; detail panel with icons, levels, rate bars, notes; two columns when wide. Screenshotted in every style and at 900×700 |
+| Route guide from the library | ✅ | Official games, Black- and FireRed-based hacks; HGSS hacks need the in-game guide. Places panel with counts; detail panel with icons, levels, rate bars, notes; two columns when wide; Y shows shiny icons (kept in settings). Screenshotted in every style and at 900×700 |
 | Hide / show (H, R3, Settings) | ✅ | Place, area and method names in Title Case |
 | Same encounter list everywhere | ✅ | Library guide, panel beside the game and Pause → Route guide share it: icons, levels, rate bars, method counts; full guide uses two columns when the list needs them. Screenshotted in Platinum |
 
@@ -107,7 +107,7 @@ Last updated: 2026-12-04
 | Feature | Status | Notes |
 |---|---|---|
 | All 1025 species, coloured in when one is in a save | ✅ | Number, types, generation, gender, growth, which saves hold it. A on a caught one shows them in the Bank |
-| Chips: Search, Dex, Games, Type, Generation, Gender, Caught, ✦ Shiny, Clear | ✅ | View / V jumps to them. Megas and regional forms with PokéSprite pictures |
+| Chips: Search, Dex, Games, Type, Generation, Gender, Caught, ✦ Shiny, Grey uncaught, Clear | ✅ | View / V jumps to them; Grey uncaught is on by default, kept in settings. Megas and regional forms with PokéSprite pictures |
 | Details (X): base stats, type matchups, entries from your games, your saves, where Gen 3–7 games have it | ✅ | ◀▶ previous / next; LB / RB game tabs; collapsible level-up moves (A on one: its info card). LT / RT turn pages |
 | Found In: a tab per game, sister games paired | ✅ | FireRed / LeafGreen, HeartGold / SoulSilver… share a tab (one list if they agree, else one per game); third versions, hacks and fan games get their own. One row of tabs that slides to keep the picked one in view; it sits joined on a box listing its places in two columns (the page scrolls if long). Details: Down to it, ◀▶ games; or click. Tested on Ditto (11 tabs) and Gloom |
 | Opened-out details: a page of its own | ✅ | Clicks on it don't close it (only Less / X / B); wheel and ▲▼ scroll it, following the focus; the whole move list and Found In box shown. Checked by screenshot (Charizard, Pikachu) |
