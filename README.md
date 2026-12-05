@@ -56,7 +56,7 @@ move them between games from FireRed to Ultra Sun.
 - Checks compatibility first and backs up every save it touches; works out unknown saves (`lantern --analyze-save`).
 - Search, filter (type, IVs, EVs, level, nature, shiny), rename into the save; list or tiles; sprites, forms, held items.
 - Evolve by trade: Haunter, Kadabra, Onix with a Metal Coat… evolve in their own save, no second console needed.
-- A Dex of all 1025 species, coloured in as you catch them (or all in colour), with stats, matchups, entries and moves read from your games, plus one per hack or fan game; hacks that change official species, types or stats stay out of the main one.
+- A Dex of all 1025 species, coloured in as you catch them (or all in colour), with evolution lines, stats, matchups, entries and moves read from your games, plus one per hack or fan game; hacks that change official species, types or stats stay out of the main one.
 - Move info for every move in the Dex and on your Pokémon: type, category, power, accuracy, PP, priority, effect and the game's own description, as in that generation (or the hack's ROM).
 
 **🎁 Event gifts**
@@ -369,7 +369,7 @@ tools/          scripts that regenerate data/
 Lantern stands on a lot of community work:
 
 - **[PKHeX](https://github.com/kwsch/PKHeX)** (GPL-3.0): save layouts, the event-gift database, the Gen 7 save-signing key, personal data and Sun / Moon's place names.
-- **[PokeAPI](https://github.com/PokeAPI/pokeapi)**: encounter tables and map names for the route guide.
+- **[PokeAPI](https://github.com/PokeAPI/pokeapi)**: encounter tables and map names for the route guide, and the Dex's evolution lines.
 - **[PokeReader](https://github.com/zaksabeast/PokeReader)** (GPL-3.0): memory locations in the 3DS games.
 - **[PokeDaisy](https://github.com/keewhi/pokedaisy-brick)** (GPL-3.0): memory locations for live tracking and Unbound's species table.
 - **[libretro](https://www.libretro.com)** cores: mGBA, melonDS, Azahar and others.

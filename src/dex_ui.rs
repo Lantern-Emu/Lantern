@@ -1352,6 +1352,56 @@ impl DexView {
             yy += 6.0;
         }
 
+        // The evolution line, a stage at a time, each with how it evolves. Official facts,
+        // so not for a hack's or fan game's own Dex.
+        let line = if k < FAKEMON && self.which.as_deref().is_none_or(|t| self.is_official(t)) { dexdata::evolution_line(k as u16) } else { Vec::new() };
+        if !line.is_empty() {
+            section(gfx, "EVOLUTION", x, yy);
+            yy += 22.0;
+            let (fs, tw, gap) = (56.0, 116.0, 26.0);
+            // Opened out, it keeps to the left column.
+            let right = x + if full { (w - 40.0) / 2.0 } else { w };
+            let lines_max = if full { 6 } else { 3 };
+            let mut tx = x;
+            let mut row_h: f32 = 0.0;
+            for (si, stage) in line.iter().enumerate() {
+                for (i, &(sp, how)) in stage.iter().enumerate() {
+                    let lead = if i == 0 && si > 0 { gap } else { 0.0 };
+                    if tx + lead + tw > right && tx > x {
+                        tx = x;
+                        yy += row_h + 10.0;
+                        row_h = 0.0;
+                    }
+                    if i == 0 && si > 0 {
+                        gfx.text("›", 26.0, true, tx + gap / 2.0 - 4.0, yy + fs / 2.0 - 16.0, dim, Align::Center);
+                        tx += gap;
+                    }
+                    let owned = self.owned.contains_key(&(sp as u32));
+                    self.sprite(gfx, sp as u32, self.shiny, self.grey && !owned, tx + (tw - 8.0 - fs) / 2.0, yy, fs, 255);
+                    let me = sp as u32 == k;
+                    let mut ty = yy + fs + 4.0;
+                    gfx.text(&dex.name(sp), 14.0, true, tx + (tw - 8.0) / 2.0, ty, if me { accent } else { WHITE }, Align::Center);
+                    ty += 18.0;
+                    if let Some(how) = how {
+                        let mut l = crate::wrap(gfx, how, 12.0, tw - 8.0);
+                        if l.len() > lines_max {
+                            l.truncate(lines_max);
+                            if let Some(last) = l.last_mut() {
+                                last.push('…');
+                            }
+                        }
+                        for s in &l {
+                            gfx.text(s, 12.0, false, tx + (tw - 8.0) / 2.0, ty, dim, Align::Center);
+                            ty += 15.0;
+                        }
+                    }
+                    row_h = row_h.max(ty - yy);
+                    tx += tw;
+                }
+            }
+            yy += row_h + 12.0;
+        }
+
         // Opened out: two columns (facts | entries and moves).
         let (cw, x2, y_right) = if full { ((w - 40.0) / 2.0, x + (w - 40.0) / 2.0 + 40.0, y + 48.0) } else { (w, x, 0.0) };
 

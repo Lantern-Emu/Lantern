@@ -2012,11 +2012,16 @@ impl BankView {
 impl BankView {
     /// Opens the Dex (RB / D), on the species the Bank has selected.
     pub fn open_dex(&mut self) {
+        self.open_dex_at(None);
+    }
+
+    /// Opens the Dex at species `at`, or at the selected Pokémon.
+    pub fn open_dex_at(&mut self, at: Option<u16>) {
         let _s = crate::diag::step("opening the Dex");
         if self.menu.is_some() || self.confirm.is_some() || self.filter_sel.is_some() || self.typing {
             return;
         }
-        let cur = self.rows().get(self.row).and_then(|&(ri, mi)| self.reports[ri].mons[mi].national).filter(|n| (1..=DEX_MAX).contains(n));
+        let cur = at.or_else(|| self.rows().get(self.row).and_then(|&(ri, mi)| self.reports[ri].mons[mi].national)).filter(|n| (1..=DEX_MAX).contains(n));
         self.dex = Some(Box::new(crate::dex_ui::DexView::new(&self.reports, &self.lib, cur)));
     }
 

@@ -1211,6 +1211,43 @@ pub fn found_in(n: u16) -> &'static [(&'static str, Vec<String>)] {
     m.get(&n).map(|v| v.as_slice()).unwrap_or(&[])
 }
 
+// ---- evolution lines (official games) ---------------------------------------------
+
+/// Species `n`'s whole evolution line from its first stage (data/evolutions.tsv), a
+/// stage at a time: each member with how it evolves from the stage before (None for
+/// the first). Empty when it doesn't evolve and nothing evolves into it.
+pub fn evolution_line(n: u16) -> Vec<Vec<(u16, Option<&'static str>)>> {
+    static M: OnceLock<HashMap<u16, (u16, &'static str)>> = OnceLock::new();
+    let m = M.get_or_init(|| {
+        include_str!("../data/evolutions.tsv")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let mut f = l.split('\t');
+                Some((f.next()?.parse().ok()?, (f.next()?.parse().ok()?, f.next()?)))
+            })
+            .collect()
+    });
+    let mut base = n;
+    while let Some(&(from, _)) = m.get(&base) {
+        base = from;
+    }
+    let mut stages = vec![vec![(base, None)]];
+    loop {
+        let last: Vec<u16> = stages.last().unwrap().iter().map(|e| e.0).collect();
+        let mut next: Vec<(u16, Option<&str>)> = m.iter().filter(|(_, (from, _))| last.contains(from)).map(|(&k, &(_, how))| (k, Some(how))).collect();
+        if next.is_empty() {
+            break;
+        }
+        next.sort_by_key(|e| e.0);
+        stages.push(next);
+    }
+    if stages.len() == 1 {
+        stages.clear();
+    }
+    stages
+}
+
 // ---- stats and type matchups -------------------------------------------------------
 
 /// Base stats in the usual order: HP, Attack, Defense, Sp. Atk, Sp. Def, Speed.

@@ -3808,9 +3808,9 @@ fn run() -> Result<(), String> {
                 for _ in 0..n { view.nav(false, true, false, false, false); }
                 if std::env::var("LANTERN_SHOT_BANK_CONFIRM").is_ok() { view.accept(); }
             }
-            // LANTERN_SHOT_BANK_DEX=1: the Dex.
-            if std::env::var_os("LANTERN_SHOT_BANK_DEX").is_some() {
-                view.open_dex();
+            // LANTERN_SHOT_BANK_DEX=1: the Dex (=n: at species #n).
+            if let Ok(v) = std::env::var("LANTERN_SHOT_BANK_DEX") {
+                view.open_dex_at(v.parse::<u16>().ok().filter(|&n| n > 1));
             }
             mode = Mode::Bank(Box::new(view));
         }
