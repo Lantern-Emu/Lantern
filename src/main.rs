@@ -1511,6 +1511,10 @@ impl Session {
             Nav::Left if n > 0 => ((loc + n - 1) % n, 0),
             Nav::Right if n > 0 => ((loc + 1) % n, 0),
             Nav::Alt => (self.guide_location().unwrap_or(loc), 0),
+            Nav::Add => {
+                route_ui::toggle_shiny();
+                (loc, scroll)
+            }
             Nav::Accept => {
                 // Pin this location for the panel (games Lantern can't follow live), and show it.
                 self.pinned = Some(loc);
@@ -1655,8 +1659,9 @@ impl Session {
                 cx += button_chip(gfx, "◀", "", cx, y - 3.0, 16.0, self.xbox, Some(Hit::Key(Keycode::Left))) + 8.0;
                 cx += button_chip(gfx, "▶", "Other places", cx, y - 3.0, 16.0, self.xbox, Some(Hit::Key(Keycode::Right))) + 24.0;
                 if self.guide.location.is_some() {
-                    button_chip(gfx, "Y", "Where I am", cx, y - 3.0, 16.0, self.xbox, None);
+                    cx += button_chip(gfx, "Y", "Where I am", cx, y - 3.0, 16.0, self.xbox, None) + 24.0;
                 }
+                button_chip(gfx, "X", if settings::get().route_shiny { "Usual colours" } else { "Shiny" }, cx, y - 3.0, 16.0, self.xbox, None);
                 y += 34.0;
             }
         }

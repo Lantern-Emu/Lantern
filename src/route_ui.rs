@@ -68,12 +68,9 @@ impl RouteView {
         }
     }
 
-    /// Y: shiny icons on / off, kept for next time and used beside the game too.
+    /// Y: shiny icons on / off.
     pub fn toggle_shiny(&mut self) {
-        self.shiny = !self.shiny;
-        let mut s = settings::get();
-        s.route_shiny = self.shiny;
-        settings::save(&s);
+        self.shiny = toggle_shiny();
     }
 
     pub fn nav(&mut self, up: bool, down: bool, left: bool, right: bool, back: bool) -> Act {
@@ -228,6 +225,14 @@ impl RouteView {
 }
 
 // ---- the encounter list, shared with the panel beside the game ---------------------
+
+/// Shiny icons on / off in every route guide, kept for next time. Returns the new value.
+pub fn toggle_shiny() -> bool {
+    let mut s = settings::get();
+    s.route_shiny = !s.route_shiny;
+    settings::save(&s);
+    s.route_shiny
+}
 
 /// One line of a place's encounter list.
 pub enum Line {
