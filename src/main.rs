@@ -1489,6 +1489,22 @@ impl Session {
         settings::save(&st);
     }
 
+    /// The route panel hotkey: shown, then shiny icons, then hidden (usual colours again).
+    fn cycle_hud(&mut self) {
+        if !self.guide.has_panel() {
+            return;
+        }
+        let shiny = settings::get().route_shiny;
+        if self.hud && !shiny {
+            route_ui::toggle_shiny();
+            return;
+        }
+        if shiny {
+            route_ui::toggle_shiny();
+        }
+        self.toggle_hud();
+    }
+
     /// The location the guide is about: where the player is, else the one picked.
     fn guide_location(&self) -> Option<usize> {
         self.guide.location.or(self.pinned)
@@ -5073,7 +5089,7 @@ fn run() -> Result<(), String> {
                                 let m = s.load_state(None);
                                 app.toast(m);
                             }
-                            "route_panel" => s.toggle_hud(),
+                            "route_panel" => s.cycle_hud(),
                             "swap_screens" => s.ds_swap = !s.ds_swap,
                             "fullscreen" => {
                                 let w = app.gfx.canvas.window_mut();

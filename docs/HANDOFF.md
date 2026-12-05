@@ -366,7 +366,7 @@ Tested: sandboxed screenshots (HeartGold route guide with shiny icons, Dex with 
 
 | Gap | Notes |
 |---|---|
-| Panel beside the game | Follows the setting; toggled from Pause → Route guide (X / N), since the game takes the buttons while playing |
+| Panel beside the game | Follows the setting; H / R3 cycles show → shiny → hide; also X / N in Pause → Route guide. Neither seen in a running game yet |
 | Hacks with their own species names (Unbound) | No icons in either mode, as before |
 
 ## Accounts and where things live

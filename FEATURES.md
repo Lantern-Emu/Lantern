@@ -58,7 +58,7 @@ Last updated: 2026-12-05
 | Hacks from their own files: Blaze Black, Heartfelt Gold | ✅ | Hack-specific names included |
 | Unbound | 🟠 | All 165 areas read; place names need you in the game world (untested) |
 | Route guide from the library | ✅ | Official games, Black- and FireRed-based hacks; HGSS hacks need the in-game guide. Places panel with counts; detail panel with icons, levels, rate bars, notes; two columns when wide; Y shows shiny icons (X in Pause → Route guide; kept in settings, the panel beside the game follows it). Screenshotted in every style and at 900×700 |
-| Hide / show (H, R3, Settings) | ✅ | Place, area and method names in Title Case |
+| Hide / show (H, R3, Settings) | ✅ | H / R3 cycle: show → shiny icons → hide (back to usual colours; not yet seen in a running game). Place, area and method names in Title Case |
 | Same encounter list everywhere | ✅ | Library guide, panel beside the game and Pause → Route guide share it: icons, levels, rate bars, method counts; full guide uses two columns when the list needs them. Screenshotted in Platinum |
 
 ## Nuzlocke, battle panel, Discord ([docs/NUZLOCKE.md](docs/NUZLOCKE.md), [docs/DISCORD.md](docs/DISCORD.md))

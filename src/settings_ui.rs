@@ -236,7 +236,7 @@ impl SettingsView {
             Item {
                 label: "Route guide panel".into(),
                 value: Some(if s.route_hud { "Shown".into() } else { "Hidden".into() }),
-                desc: "The panel beside the game: your place, party and its wild Pokémon. H or R3 toggles it while playing.".into(),
+                desc: "The panel beside the game: your place, party and its wild Pokémon. H or R3 while playing: show, shiny icons, hide.".into(),
             },
             Item {
                 label: "Bank pictures".into(),
@@ -1081,7 +1081,7 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "Small or narrow windows scale the whole screen down rather than crowding it."),
     ("Playing", ""),
     ("", "{Guide} or [Esc] pause menu (Steam Deck: both sticks)."),
-    ("", "[F11] (Mac: [Ctrl] [Cmd] [F]) full screen · {Guide} + {RB} or [F2] save state (pick a slot) · {Guide} + {LB} or [F4] load the newest state · hold [Tab] fast-forward · {R3} or [H] route panel."),
+    ("", "[F11] (Mac: [Ctrl] [Cmd] [F]) full screen · {Guide} + {RB} or [F2] save state (pick a slot) · {Guide} + {LB} or [F4] load the newest state · hold [Tab] fast-forward · {R3} or [H] route panel (again: shiny icons, again: hide)."),
     ("", "Pause → Shiny hunt: 2–9 copies side by side (3DS: 2 or 4); keep the one that hits."),
     ("", "A shiny wild Pokémon in any game (shiny-hunt copies too) pauses the game and turns fast-forward off (FireRed, LeafGreen, Emerald and every official DS and 3DS game)."),
     ("", "Rebind anything in Settings → Controls…"),

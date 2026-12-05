@@ -370,7 +370,7 @@ pub const HOTKEYS: [Action; 9] = [
     Action { id: "reset", name: "Soft reset", desc: "Restarts the game, like turning the console off and on. Unsaved progress is lost.", retro: None },
     Action { id: "save_state", name: "Save state", desc: "Opens the pause menu on Save state to pick a slot.", retro: None },
     Action { id: "load_state", name: "Load state", desc: "Goes back to the newest save state.", retro: None },
-    Action { id: "route_panel", name: "Route guide panel", desc: "Shows or hides the panel with where you are, your party and the wild Pokémon here.", retro: None },
+    Action { id: "route_panel", name: "Route guide panel", desc: "Shows the panel with where you are, your party and the wild Pokémon here; again for shiny icons, a third time hides it.", retro: None },
     Action { id: "swap_screens", name: "Swap DS screens", desc: "DS games shown side by side: swaps which screen is on the left.", retro: None },
     Action { id: "fullscreen", name: "Full screen", desc: "Switches between a window and full screen.", retro: None },
 ];

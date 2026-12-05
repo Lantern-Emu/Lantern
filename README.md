@@ -140,7 +140,7 @@ cargo build --release
 |---|---|
 | Pause menu | click **both sticks** (Steam keeps the Steam button) |
 | Fast-forward on / off | click the right stick |
-| Route guide panel | click the left stick |
+| Route guide panel (again: shiny icons, again: hide) | click the left stick |
 | Typing | Lantern's on-screen keyboard opens by itself |
 
 EmuDeck and RetroDECK users: Lantern finds RetroArch's Flatpak cores and your ROM folders (internal drive or SD card) on every start, and shares each game's save with RetroArch. Games on an SD card that's out stay listed as "SD card not inserted".
@@ -274,7 +274,7 @@ Everything can be changed in **Settings → Controls**, for all games or for one
 | Fast-forward on / off | ` | Click both sticks | Click right stick |
 | Save state (pick a slot) / Load newest state | F2 / F4 | Guide + RB / Guide + LB | Pause menu |
 | Soft reset | Ctrl + R | Guide + Start | Pause menu |
-| Route guide panel | H | Click right stick | Click left stick |
+| Route guide panel (again: shiny icons, again: hide) | H | Click right stick | Click left stick |
 | Swap DS screens | F3 | Click left stick | Set in Controls |
 | Full screen | F11 (Mac: Ctrl + Cmd + F, or Fn + F11) | | |
 
