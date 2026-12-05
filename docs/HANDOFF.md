@@ -195,13 +195,13 @@ points there too.
 | URLs | `/` home page; `/privacy/` privacy policy |
 | Hosting | GitHub Pages, built from `main`, live a minute after each push |
 | Linked from | the Lantern repo's homepage field, the README's top links and Guides table, and Google's consent screen |
-| Editing | clone the repo, edit `lantern/index.html` (one self-contained page: CSS inline, fonts from Google Fonts), push |
-| Images | `lantern/*.jpg`: real Lantern screenshots (library, bank, Dex, route guide); `icon.png` from `assets/icons` |
+| Editing | clone the repo, edit `index.html` (one self-contained page: CSS inline, fonts from Google Fonts), push |
+| Images | `*.jpg`: Lantern screenshots (library, Bank, Dex, route guide) with **no game artwork**: Lantern's own covers, no sprite cache (`sprites` / `pokesprite` blocked in a sandbox), Bank in list view; `icon.png` from `assets/icons` |
 
 The privacy policy is what Google's consent screen links to. **Keep it true:** if Lantern starts sending anything new
-anywhere (new sites, analytics, more Drive access), update `lantern/privacy/index.html` in the same change.
+anywhere (new sites, analytics, more Drive access), update `privacy/index.html` in the same change.
 
-The library screenshot shows official box art from the dev's library. Swap it if that's a concern.
+Retake screenshots the same way: separate `HOME` / XDG dirs, no `Game Art`, `sprites` and `pokesprite` made plain files so nothing is extracted, `--windowed` with `LANTERN_WINDOW=1600x900`. Older images with box art and sprites are still in the site repo's git history.
 
 ## GitHub repo settings
 
