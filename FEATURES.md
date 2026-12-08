@@ -1,6 +1,6 @@
 # Lantern — features and how complete they are
 
-Last updated: 2026-12-05
+Last updated: 2026-12-08
 
 ✅ done and tested · 🟡 built, not yet tested in real use · 🟠 partly done · ❌ not started · ⏸ parked
 
@@ -80,6 +80,7 @@ Last updated: 2026-12-05
 | Read: Black 2 | 🟡 | Black's format; no save yet |
 | Read + write: Platinum, Diamond / Pearl | 🟡 | Matches PKHeX; awaiting a real in-game save |
 | Read: Unbound | 🟠 | Party only |
+| Read + write: 3DS hacks (Y Legacy) | ✅ | Base game's layout (from the title, else the header's product code), the hack's own title ID for its save. Y Legacy: 4 Pokémon read in a sandbox |
 | Read: Gen 1/2 | ❌ | |
 | Unknown saves worked out (`lantern --analyze-save FILE [--import]`, and on every scan) | ✅ | Fingerprints the save family, tries every known layout, else scans for checksummed Pokémon. Matches the known readers on 7 games; finds Unbound's party with no ROM; nothing in random data. Read-only. Makes Y Legacy readable |
 | Transfer between FireRed, HeartGold, Heartfelt Gold, Black | ✅ | All 10 pairs round-trip; games accept the saves |
@@ -114,8 +115,8 @@ Last updated: 2026-12-05
 | Found In: a tab per game, sister games paired | ✅ | FireRed / LeafGreen, HeartGold / SoulSilver… share a tab (one list if they agree, else one per game); third versions, hacks and fan games get their own. One row of tabs that slides to keep the picked one in view; it sits joined on a box listing its places in two columns (the page scrolls if long). Details: Down to it, ◀▶ games; or click. Tested on Ditto (11 tabs) and Gloom |
 | Opened-out details: a page of its own | ✅ | Clicks on it don't close it (only Less / X / B); wheel and ▲▼ scroll it, following the focus; the whole move list and Found In box shown. Checked by screenshot (Charizard, Pikachu) |
 | Move info card (Dex moves, Bank Pokémon's moves) | ✅ | A or click. `data/move_details.tsv` (tools/gen_moves.py, PokeAPI's game-ripped data): stats per Gen 3 / 4 / 5 / today (Tackle 35 → 50 → 40 unit-tested), class by type in Gen 3, the game's own text; the game's ROM numbers win ("Numbers read from HeartGold"). Bank: → onto moves, ▲▼, A. Checked by screenshot |
-| Data read from your games | ✅ | Names, stats, types, learnsets, moves, entries and places from GBA, DS and Essentials games (incl. Lazarus, monomyth), cached in `~/.local/share/lantern/dex/`. Not: 3DS, Essentials without PBS, Heartfelt Gold's learnsets |
-| A Dex per hack / fan game; hacks in the main one | ✅ | Main one counts ticked games (official by default); hacks / fan games with species of their own or changed types / stats (vs. Gen 3–9 official data) are ✕, own Dex only. Checked on 17 cached games: all official ones and Boundless Black 2 agree. Essentials: add-on pokemon_*.txt read, metrics files skipped (Chaos Origins: 9 own species, was 43 with repeats) |
+| Data read from your games | ✅ | Names, stats, types, learnsets, moves, entries and places from GBA, DS, 3DS (X / Y, ORAS, Sun / Moon, USUM and hacks: their RomFS archives) and Essentials games (incl. Lazarus, monomyth), cached in `~/.local/share/lantern/dex/`. Read from X, Y, Y Legacy, Omega Ruby, Sun. Not: compressed .zcci, 3DS places, Sun / Moon entries, Essentials without PBS, Heartfelt Gold's learnsets |
+| A Dex per hack / fan game; hacks in the main one | ✅ | Made by itself for every hack or fan game added; one Lantern can't read takes its base game's official species (Light Platinum). Y Legacy's Dex checked by screenshot (4 of 721 caught). Main one counts ticked games (official by default); hacks / fan games with species of their own or changed types / stats (vs. Gen 3–9 official data) are ✕, own Dex only. Checked on 17 cached games: all official ones and Boundless Black 2 agree. Essentials: add-on pokemon_*.txt read, metrics files skipped (Chaos Origins: 9 own species, was 43 with repeats) |
 
 ## Event gifts
 

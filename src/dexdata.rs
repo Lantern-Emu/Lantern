@@ -5,8 +5,9 @@
 //!   Dex entries and where each species is found. GBA (Ruby / Sapphire / Emerald /
 //!   FireRed / LeafGreen and hacks such as Unbound, monomyth (its own species order)
 //!   and pokeemerald-expansion hacks such as Lazarus: the tables are found by their
-//!   shapes), Gen 4 and Gen 5 DS games and hacks (their archives), and Pokémon Essentials
-//!   fan games (PBS/pokemon*.txt, moves*.txt, encounters.txt). Each game is read once in
+//!   shapes), Gen 4 and Gen 5 DS games and hacks (their archives), 3DS games and hacks
+//!   (their RomFS archives), and Pokémon Essentials fan games (PBS/pokemon*.txt,
+//!   moves*.txt, encounters.txt). A hack Lantern can't read gets its base game's species. Each game is read once in
 //!   the background and cached in ~/.local/share/lantern/dex/ (re-read when it changes),
 //!   so a newly added game fills in by itself.
 //! - Where each species is found in the official games comes from the built-in
@@ -118,7 +119,7 @@ fn cache_path(title: &str) -> PathBuf {
 fn source_files(g: &Game) -> Vec<PathBuf> {
     let p = expand(&g.path);
     match g.system.as_str() {
-        "gba" | "nds" => vec![p],
+        "gba" | "nds" | "3ds" => vec![p],
         "wine" | "native" => {
             let Some(pbs) = p.parent().map(|d| d.join("PBS")) else { return Vec::new() };
             let mut v: Vec<PathBuf> = std::fs::read_dir(&pbs).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| {
@@ -134,7 +135,7 @@ fn source_files(g: &Game) -> Vec<PathBuf> {
 
 fn stamp(files: &[PathBuf]) -> String {
     // The version bumps when the reading changes, so old caches are read again.
-    let mut s = String::from("v5");
+    let mut s = String::from("v6");
     for p in files {
         let m = std::fs::metadata(p).ok();
         let size = m.as_ref().map(|m| m.len()).unwrap_or(0);
@@ -192,6 +193,11 @@ pub fn warm(lib: &Library) {
             };
             dex.title = g.title.clone();
             dex.kind = crate::game_kind(g).to_string();
+            // A hack or fan game always gets a Dex of its own: one Lantern can't read
+            // (compressed, or a layout it doesn't know) takes its base game's.
+            if dex.species.is_empty() && dex.kind != "official" {
+                dex.species = official_dex(g).map(|d| d.species).unwrap_or_default();
+            }
             // Placeholders in species tables (Egg, Black 2's Pokéstar props) aren't
             // species; official games have none of their own, so anything else unmatched
             // in theirs isn't one either.
@@ -259,6 +265,7 @@ fn read_game(g: &Game, files: &[PathBuf]) -> Option<GameDex> {
     let mut d = match g.system.as_str() {
         "gba" => gba_dex(&std::fs::read(&files[0]).ok()?),
         "nds" => nds_dex(&files[0]),
+        "3ds" => ctr_dex(&files[0]),
         _ => essentials_dex(files),
     }?;
     // Where each species is found, from the wild-encounter reader (GBA and Black /
@@ -1057,6 +1064,101 @@ fn nds_dex(path: &Path) -> Option<GameDex> {
                 d.moves.insert(name.clone(), mv);
             }
         }
+    }
+    Some(d)
+}
+
+// ---- 3DS: the RomFS archives of X / Y, ORAS, Sun / Moon, USUM and their hacks -------
+
+/// Reads a Gen 6 / 7 game (unencrypted .3ds / .cci / .cxi) from its archives: personal
+/// data, level-up moves, move data and the English text.
+fn ctr_dex(path: &Path) -> Option<GameDex> {
+    use crate::patchset::{ctr_text, garc_files, mini_files};
+    let mut img = crate::patchset::Image::open(path).ok()?;
+    // (personal, level-up moves, move data, English text archives)
+    const LAYOUTS: [(&str, &str, &str, &[&str]); 3] = [
+        ("a/2/1/8", "a/2/1/4", "a/2/1/2", &["a/0/7/4", "a/0/7/3", "a/0/7/2"]),
+        ("a/1/9/5", "a/1/9/1", "a/1/8/9", &["a/0/7/3", "a/0/7/2", "a/0/7/4"]),
+        ("a/0/1/7", "a/0/1/3", "a/0/1/1", &["a/0/3/2", "a/0/3/1", "a/0/3/3"]),
+    ];
+    let mut read = |p: &str| img.read(&format!("romfs/{p}"), None).ok();
+    let (personal, learn, moves, texts) = LAYOUTS.iter().find_map(|&(p, l, m, t)| {
+        let personal = read(p)?;
+        let n = garc_files(&personal)?.len();
+        (n > 700).then(|| (personal, read(l), read(m), t))
+    })?;
+    let personal = garc_files(&personal)?;
+    let learn = learn.as_deref().and_then(garc_files);
+    let moves_garc = moves.as_deref().and_then(garc_files);
+    // X / Y keep a move per member; ORAS on pack them all in one.
+    let moves: Option<Vec<&[u8]>> = moves_garc.and_then(|m| if m.len() == 1 { mini_files(m[0]) } else { Some(m) });
+
+    let (mut names, mut move_names, mut entries): (Vec<String>, Vec<String>, Vec<String>) = (Vec::new(), Vec::new(), Vec::new());
+    for t in texts {
+        let Some(raw) = read(t) else { continue };
+        let Some(files) = garc_files(&raw) else { continue };
+        for f in files {
+            let Some(ss) = ctr_text(f) else { continue };
+            let line = |i: usize| ss.get(i).map(|s| s.to_lowercase()).unwrap_or_default();
+            if line(1) == "bulbasaur" && line(2) == "ivysaur" && ss.len() > names.len() {
+                names = ss;
+            } else if line(1) == "pound" && line(2) == "karate chop" && ss.len() > move_names.len() {
+                move_names = ss;
+            } else if ss.len() > 700 && line(1).len() > 40 && line(1).contains("seed") && entries.is_empty() {
+                entries = ss;
+            }
+        }
+        if !names.is_empty() {
+            break;
+        }
+    }
+    if names.is_empty() {
+        return None;
+    }
+    let dexm = crate::bank::dex::dex();
+    let move_name = |id: u16| move_names.get(id as usize).filter(|s| !s.trim().is_empty()).cloned().unwrap_or_else(|| dexm.move_name(id));
+    let keys = keys_for(&names);
+    let mut d = GameDex::default();
+    for (i, k) in keys.iter().enumerate() {
+        let Some(k) = *k else { continue };
+        let mut sp = Species { name: names[i].clone(), ..Default::default() };
+        if let Some(e) = personal.get(i).and_then(|e| e.get(..8)) {
+            sp.stats = Some([e[0], e[1], e[2], e[4], e[5], e[3]]);
+            sp.types = pair(type_g5(e[6]), type_g5(e[7]));
+        }
+        // (move, level) pairs, ended by 0xFFFF.
+        if let Some(f) = learn.as_ref().and_then(|l| l.get(i)) {
+            sp.learnset = f
+                .chunks_exact(4)
+                .map(|c| (u16::from_le_bytes([c[0], c[1]]), u16::from_le_bytes([c[2], c[3]])))
+                .take_while(|&(m, _)| m != 0xFFFF)
+                .map(|(m, lv)| (lv.min(255) as u8, move_name(m)))
+                .collect();
+        }
+        if let Some(e) = entries.get(k as usize).filter(|e| k < FAKEMON && e.len() > 3) {
+            sp.entry = Some(tidy(e));
+        }
+        d.species.insert(k, sp);
+    }
+    if let Some(m) = moves {
+        for (id, name) in move_names.iter().enumerate().skip(1) {
+            let Some(e) = m.get(id).and_then(|e| e.get(..6)) else { break };
+            d.moves.insert(name.clone(), Move { ty: type_g5(e[0]), cat: Some(e[2]), power: e[3], acc: e[4], pp: e[5] });
+        }
+    }
+    Some(d)
+}
+
+/// A game Lantern can't read gets the Dex of the official game it is (or is built on):
+/// its species with their official types and stats.
+fn official_dex(g: &Game) -> Option<GameDex> {
+    let gen = crate::official::game(crate::routes::base_version(g)?)?.gen;
+    let last = crate::official::GENERATIONS.get(gen.checked_sub(1)? as usize)?.0;
+    let dex = crate::bank::dex::dex();
+    let mut d = GameDex::default();
+    for n in 1..=last {
+        let Some(s) = dex.species.get(&n) else { continue };
+        d.species.insert(n as u32, Species { name: s.name.clone(), types: crate::bank::convert::types_form(n, 0), stats: base_stats(n), ..Default::default() });
     }
     Some(d)
 }

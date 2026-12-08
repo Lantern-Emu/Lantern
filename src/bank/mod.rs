@@ -618,31 +618,32 @@ fn scan_known(lib: &Library, g: &Game) -> GameReport {
             r
         }
         "3ds" => {
-            let t = g.title.to_lowercase();
-            let (engine, dex) = if t.contains("ultra") {
-                ("Gen 7 · Ultra Sun/Ultra Moon", 807)
-            } else if t.contains("sun") || t.contains("moon") {
-                ("Gen 7 · Sun/Moon", 802)
-            } else {
-                ("Gen 6 · X/Y/ORAS", 721)
+            // A hack keeps its base game's save layout, under its own title ID.
+            let hack = crate::routes::is_hack(g);
+            let version = crate::routes::base_version(g);
+            let (engine, dex) = match version {
+                Some("ultra-sun" | "ultra-moon") => ("Gen 7 · Ultra Sun/Ultra Moon", 807),
+                Some("sun" | "moon") => ("Gen 7 · Sun/Moon", 802),
+                _ => ("Gen 6 · X/Y/ORAS", 721),
             };
-            let mut r = GameReport::new(g, Kind::Vanilla, engine);
-            r.dex_max = Some(dex);
-            let Some(l) = crate::routes::version_for(g).and_then(gen67::layout) else {
-                r.note = Some("Lantern doesn't know this 3DS game's save layout".into());
-                if ctr_save(g).is_none() {
-                    r.note = Some("Lantern couldn't find this 3DS game's title ID, so it can't find its save".into());
-                }
+            let engine = if hack { format!("{engine} hack") } else { engine.to_string() };
+            let mut r = GameReport::new(g, if hack { Kind::FanGame } else { Kind::Vanilla }, &engine);
+            r.dex_max = (!hack).then_some(dex);
+            let Some(l) = version.and_then(gen67::layout) else {
+                r.note = Some("Lantern can't tell which 3DS Pokémon game this is built on, so it can't read its save".into());
                 return r;
             };
-            let path = gen67::save_path(&l);
+            let Some(path) = ctr_save(g) else {
+                r.note = Some("Lantern couldn't find this 3DS game's title ID, so it can't find its save".into());
+                return r;
+            };
             let ok = read_file(&mut r, g, &path, |b| {
                 gen67::CtrFile::open(b.to_vec(), &l)?; // must check out to be written later
                 gen67::read(b, &l)
             });
             r.writable = ok;
             r.format = ok.then_some(l.format);
-            r.ctr_version = crate::routes::version_for(g);
+            r.ctr_version = version;
             r
         }
         "gb" | "gbc" => {
@@ -689,20 +690,21 @@ fn scan_known(lib: &Library, g: &Game) -> GameReport {
     }
 }
 
-/// The save of a 3DS game: from its known layout, else from the title ID in its header.
+/// The save of a 3DS game: from the title ID in its header (a hack has its own), else
+/// (a compressed official game) from its known layout.
 fn ctr_save(g: &Game) -> Option<PathBuf> {
-    if let Some(l) = crate::routes::version_for(g).and_then(gen67::layout) {
-        return Some(gen67::save_path(&l));
-    }
     use std::io::Read;
     let mut h = [0u8; 0x200];
-    std::fs::File::open(expand(&g.path)).ok()?.read_exact(&mut h).ok()?;
-    let id = match &h[0x100..0x104] {
-        b"NCSD" => u64::from_le_bytes(h[0x108..0x110].try_into().ok()?),
-        b"NCCH" => u64::from_le_bytes(h[0x118..0x120].try_into().ok()?),
-        _ => return None,
-    };
-    Some(gen67::save_path_for_title(id))
+    let header = std::fs::File::open(expand(&g.path)).ok().and_then(|mut f| f.read_exact(&mut h).ok());
+    let id = header.and_then(|_| match &h[0x100..0x104] {
+        b"NCSD" => h[0x108..0x110].try_into().ok().map(u64::from_le_bytes),
+        b"NCCH" => h[0x118..0x120].try_into().ok().map(u64::from_le_bytes),
+        _ => None,
+    });
+    match id {
+        Some(id) => Some(gen67::save_path_for_title(id)),
+        None => crate::routes::version_for(g).and_then(gen67::layout).map(|l| gen67::save_path(&l)),
+    }
 }
 
 /// Reads a save Lantern has no reader for by working it out from its contents
@@ -872,4 +874,18 @@ pub fn dump(path: &str, depth: usize) -> Result<(), String> {
         println!("--- value {i}\n{s}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod real_saves {
+    /// Reads the player's real saves and prints what each game gave. Run with
+    /// --ignored --nocapture (in a sandbox: it backs saves up as the Bank does).
+    #[test]
+    #[ignore]
+    fn every_game() {
+        let lib = crate::config::Library::load().unwrap();
+        for r in super::scan(&lib) {
+            println!("{:28} {:34} {:3} Pokémon writable {} · {}", r.title, r.engine, r.mons.len(), r.writable, r.note.as_deref().unwrap_or(""));
+        }
+    }
 }

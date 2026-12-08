@@ -252,6 +252,85 @@ impl Image {
 
 }
 
+/// The members of a GARC archive (each member's first copy). None if it isn't one.
+pub fn garc_files(b: &[u8]) -> Option<Vec<&[u8]>> {
+    let u32at = |o: usize| b.get(o..o + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
+    if b.get(..4)? != b"CRAG" {
+        return None;
+    }
+    let (fato, data) = (u32at(4)? as usize, u32at(0x10)? as usize);
+    if b.get(fato..fato + 4)? != b"OTAF" {
+        return None;
+    }
+    let count = u16::from_le_bytes(b.get(fato + 8..fato + 10)?.try_into().ok()?) as usize;
+    let fatb = fato + u32at(fato + 4)? as usize;
+    if b.get(fatb..fatb + 4)? != b"BTAF" {
+        return None;
+    }
+    (0..count)
+        .map(|i| {
+            let e = fatb + 12 + u32at(fato + 12 + 4 * i)? as usize;
+            let (start, len) = (u32at(e + 4)? as usize, u32at(e + 12)? as usize);
+            b.get(data + start..data + start + len)
+        })
+        .collect()
+}
+
+/// The pieces of a "WD" / "BM" mini archive (packed inside one GARC member). None if it isn't one.
+pub fn mini_files(b: &[u8]) -> Option<Vec<&[u8]>> {
+    if !matches!(b.get(..2)?, b"WD" | b"BM") {
+        return None;
+    }
+    let count = u16::from_le_bytes(b.get(2..4)?.try_into().ok()?) as usize;
+    let at = |i: usize| b.get(4 + 4 * i..8 + 4 * i).map(|x| u32::from_le_bytes(x.try_into().unwrap()) as usize);
+    (0..count).map(|i| b.get(at(i)?..at(i + 1)?)).collect()
+}
+
+/// The lines of a Gen 6 / 7 text file (decrypted). Text variables are dropped and page
+/// breaks become spaces; None if it isn't one.
+pub fn ctr_text(b: &[u8]) -> Option<Vec<String>> {
+    let u16at = |o: usize| b.get(o..o + 2).map(|x| u16::from_le_bytes([x[0], x[1]]));
+    let u32at = |o: usize| b.get(o..o + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
+    if u16at(0)? != 1 {
+        return None;
+    }
+    let lines = u16at(2)? as usize;
+    let section = u32at(0x0C)? as usize;
+    let mut key: u16 = 0x7C89;
+    let mut out = Vec::with_capacity(lines);
+    for i in 0..lines {
+        let (off, len) = (u32at(section + 4 + i * 8)? as usize, u16at(section + 8 + i * 8)? as usize);
+        let mut k = key;
+        let mut chars = Vec::with_capacity(len);
+        for j in 0..len {
+            chars.push(u16at(section + off + 2 * j)? ^ k);
+            k = k.rotate_left(3);
+        }
+        let mut s = String::new();
+        let mut j = 0;
+        while j < chars.len() && chars[j] != 0 {
+            match chars[j] {
+                // A variable: its length (in characters), then its code and arguments.
+                0x10 => {
+                    let n = chars.get(j + 1).copied().unwrap_or(0) as usize;
+                    if matches!(chars.get(j + 2), Some(0xBE00 | 0xBE01)) {
+                        s.push(' ');
+                    }
+                    j += 2 + n;
+                    continue;
+                }
+                0xE08E => s.push('♂'),
+                0xE08F => s.push('♀'),
+                c => s.extend(char::from_u32(c as u32).filter(|c| !c.is_control() || *c == '\n')),
+            }
+            j += 1;
+        }
+        out.push(s);
+        key = key.wrapping_add(0x2983);
+    }
+    Some(out)
+}
+
 /// 3DS code.bin "backwards LZ" decompression.
 pub fn blz_decompress(data: &[u8]) -> R<Vec<u8>> {
     if data.len() < 8 {

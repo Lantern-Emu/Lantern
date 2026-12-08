@@ -1002,6 +1002,7 @@ impl DexView {
             Some("gba") => 3,
             Some("nds") if self.game(title).is_some_and(|g| g.species.keys().any(|&k| (494..=649).contains(&k))) => 5,
             Some("nds") => 4,
+            Some("3ds") => self.lib.games.iter().find(|g| g.title == title).and_then(crate::routes::base_version).and_then(crate::official::game).map_or(6, |g| g.gen),
             _ => 0,
         }
     }

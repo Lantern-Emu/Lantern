@@ -320,6 +320,20 @@ fn rom_head(path: &std::path::Path) -> Vec<u8> {
     b
 }
 
+/// A 3DS image's product code ("CTR-P-EK2A"), from its NCCH header (.3ds / .cci / .cxi).
+fn ctr_product(path: &std::path::Path) -> Option<Vec<u8>> {
+    use std::io::{Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut h = [0u8; 0x200];
+    f.read_exact(&mut h).ok()?;
+    if &h[0x100..0x104] == b"NCSD" {
+        let base = u32::from_le_bytes(h[0x120..0x124].try_into().ok()?) as u64 * 0x200;
+        f.seek(SeekFrom::Start(base)).ok()?;
+        f.read_exact(&mut h).ok()?;
+    }
+    (&h[0x100..0x104] == b"NCCH").then(|| h[0x150..0x160].to_vec())
+}
+
 /// The PokeAPI version identifier for an official game, from its ROM header (GBA/DS)
 /// or its title (3DS). None for ROM hacks: they change their wild Pokémon.
 pub fn version_for(game: &Game) -> Option<&'static str> {
@@ -360,7 +374,8 @@ pub(crate) fn base_version(game: &Game) -> Option<&'static str> {
             } else if has("y") {
                 "y"
             } else {
-                return None;
+                // A hack named its own way: the product code it kept ("CTR-P-EK2A").
+                return crate::official::game_by_code("3ds", ctr_product(&expand(&game.path))?.get(6..9)?).map(|g| g.id);
             })
         }
         _ => None,

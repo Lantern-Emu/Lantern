@@ -14,8 +14,8 @@ pub struct Game {
     pub gen: u8,
     /// Lantern's system name: "gb", "gbc", "gba", "nds", "3ds" or "switch".
     pub system: &'static str,
-    /// The 3-letter game code in the ROM header (GBA 0xAC, DS 0x0C; region letter left
-    /// off). Empty for games Lantern doesn't identify by header.
+    /// The 3-letter game code in the ROM header (GBA 0xAC, DS 0x0C, 3DS product code
+    /// "CTR-P-EKJA"; region letter left off). Empty for games Lantern doesn't identify by header.
     pub code: &'static [u8],
     /// The id of the game it was released alongside ("" for third versions).
     pub sister: &'static str,
@@ -61,14 +61,14 @@ pub const GAMES: &[Game] = &[
     g("white", "White", 5, "nds", b"IRA", "black", 1, (220, 220, 225)),
     g("black-2", "Black 2", 5, "nds", b"IRE", "white-2", 8, (90, 92, 105)),
     g("white-2", "White 2", 5, "nds", b"IRD", "black-2", 4, (220, 220, 225)),
-    g("x", "X", 6, "3ds", b"", "y", 1, (40, 110, 200)),
-    g("y", "Y", 6, "3ds", b"", "x", 2, (210, 50, 70)),
-    g("omega-ruby", "Omega Ruby", 6, "3ds", b"", "alpha-sapphire", 8, (200, 40, 70)),
-    g("alpha-sapphire", "Alpha Sapphire", 6, "3ds", b"", "omega-ruby", 4, (50, 90, 200)),
-    g("sun", "Sun", 7, "3ds", b"", "moon", 1, (245, 150, 50)),
-    g("moon", "Moon", 7, "3ds", b"", "sun", 2, (120, 90, 200)),
-    g("ultra-sun", "Ultra Sun", 7, "3ds", b"", "ultra-moon", 4, (245, 150, 50)),
-    g("ultra-moon", "Ultra Moon", 7, "3ds", b"", "ultra-sun", 8, (120, 90, 200)),
+    g("x", "X", 6, "3ds", b"EKJ", "y", 1, (40, 110, 200)),
+    g("y", "Y", 6, "3ds", b"EK2", "x", 2, (210, 50, 70)),
+    g("omega-ruby", "Omega Ruby", 6, "3ds", b"ECR", "alpha-sapphire", 8, (200, 40, 70)),
+    g("alpha-sapphire", "Alpha Sapphire", 6, "3ds", b"ECL", "omega-ruby", 4, (50, 90, 200)),
+    g("sun", "Sun", 7, "3ds", b"BND", "moon", 1, (245, 150, 50)),
+    g("moon", "Moon", 7, "3ds", b"BNE", "sun", 2, (120, 90, 200)),
+    g("ultra-sun", "Ultra Sun", 7, "3ds", b"A2A", "ultra-moon", 4, (245, 150, 50)),
+    g("ultra-moon", "Ultra Moon", 7, "3ds", b"A2B", "ultra-sun", 8, (120, 90, 200)),
     g("lets-go-pikachu", "Let's Go, Pikachu!", 7, "switch", b"", "lets-go-eevee", 0, (240, 210, 60)),
     g("lets-go-eevee", "Let's Go, Eevee!", 7, "switch", b"", "lets-go-pikachu", 0, (190, 140, 90)),
     g("sword", "Sword", 8, "switch", b"", "shield", 0, (60, 160, 230)),
