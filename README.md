@@ -40,6 +40,7 @@ move them between games from FireRed to Ultra Sun.
 - Google Drive save sync (game menu → Misc., or Settings → Google Drive saves): carry saves between computers and a Steam Deck ([docs/SYNC.md](docs/SYNC.md)).
 - Saves → Import saves… takes a zip / 7z / rar, folder or file: .sav, .srm, DeSmuME .dsv / gzipped .dsz, .sa1, .rxdata; or a save from Google Drive (synced ones, or any file by its share link).
 - Shiny hunt: 2–9 copies of a GBA or DS game (2 or 4 of a 3DS game) side by side, each a few frames apart; keep the one that hits.
+- Pause → Hunt counter: several hunts per save, each counting soft resets (counted as you reset, the game's own reset buttons too) or wild encounters (counted where battles are read); = adds one by hand; the count shows over the game.
 - A shiny wild Pokémon, in your game or any shiny-hunt copy, pauses the game with a notice saying which game and turns fast-forward off (FireRed, LeafGreen, Emerald and every official DS and 3DS game).
 
 **🗺️ Route guide**
@@ -275,6 +276,7 @@ Everything can be changed in **Settings → Controls**, for all games or for one
 | Save state (pick a slot) / Load newest state | F2 / F4 | Guide + RB / Guide + LB | Pause menu |
 | Soft reset | Ctrl + R | Guide + Start | Pause menu |
 | Route guide panel (again: shiny icons, again: hide) | H | Click right stick | Click left stick |
+| Hunt counter +1 | = | Set in Controls | Set in Controls |
 | Swap DS screens | F3 | Click left stick | Set in Controls |
 | Full screen | F11 (Mac: Ctrl + Cmd + F, or Fn + F11) | | |
 
@@ -321,7 +323,7 @@ lantern --version
 | | Linux | Windows | macOS |
 |---|---|---|---|
 | Library, settings, controls, console files | `~/.config/lantern` | `%APPDATA%\lantern` | `~/Library/Application Support/lantern` |
-| Saves, states, profiles, play time, Nuzlocke runs, Dex cache, core options seen, log | `~/.local/share/lantern` | `%LOCALAPPDATA%\lantern` | `~/Library/Application Support/lantern` |
+| Saves, states, profiles, play time, Nuzlocke runs, hunt counters, Dex cache, core options seen, log | `~/.local/share/lantern` | `%LOCALAPPDATA%\lantern` | `~/Library/Application Support/lantern` |
 | Your games (ROMs, Fan Games), patches, gifts, art, console files, imports | `~/Games/Lantern` | `%USERPROFILE%\Games\Lantern` | `~/Games/Lantern` |
 | Games from zips in game folders (unpacked copies), games remembered from an SD card | `~/.local/share/lantern/unpacked`, `found-games.toml` | `%LOCALAPPDATA%\lantern\…` | `~/Library/Application Support/lantern/…` |
 | Google Drive sign-in | `~/.config/lantern/gdrive.toml` | `%APPDATA%\lantern\gdrive.toml` | `~/Library/Application Support/lantern/gdrive.toml` |

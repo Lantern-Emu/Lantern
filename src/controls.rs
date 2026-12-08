@@ -363,7 +363,7 @@ pub const GAME: [Action; 14] = [
     Action { id: "select", name: "Select", desc: "", retro: Some(2) },
 ];
 
-pub const HOTKEYS: [Action; 9] = [
+pub const HOTKEYS: [Action; 10] = [
     Action { id: "menu", name: "Pause menu", desc: "Opens Lantern's menu over the game (save states, speed, route guide, quit).", retro: None },
     Action { id: "ff_hold", name: "Fast-forward (hold)", desc: "Runs the game faster while held, at the speed set in Settings.", retro: None },
     Action { id: "ff_toggle", name: "Fast-forward on / off", desc: "Switches fast-forward on and leaves it on until pressed again.", retro: None },
@@ -371,6 +371,7 @@ pub const HOTKEYS: [Action; 9] = [
     Action { id: "save_state", name: "Save state", desc: "Opens the pause menu on Save state to pick a slot.", retro: None },
     Action { id: "load_state", name: "Load state", desc: "Goes back to the newest save state.", retro: None },
     Action { id: "route_panel", name: "Route guide panel", desc: "Shows the panel with where you are, your party and the wild Pokémon here; again for shiny icons, a third time hides it.", retro: None },
+    Action { id: "hunt_count", name: "Hunt counter +1", desc: "Adds one to the shiny hunt counter (Pause → Hunt counter).", retro: None },
     Action { id: "swap_screens", name: "Swap DS screens", desc: "DS games shown side by side: swaps which screen is on the left.", retro: None },
     Action { id: "fullscreen", name: "Full screen", desc: "Switches between a window and full screen.", retro: None },
 ];
@@ -448,6 +449,7 @@ fn defaults_for(id: &str, dev: Dev, letters: bool, deck: bool) -> Vec<Chord> {
             "save_state" => one(k(S::F2)),
             "load_state" => one(k(S::F4)),
             "route_panel" => one(k(S::H)),
+            "hunt_count" => one(k(S::Equals)),
             "swap_screens" => one(k(S::F3)),
             "fullscreen" => one(k(S::F11)),
             _ => vec![],

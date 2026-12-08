@@ -27,6 +27,7 @@ mod glctx;
 mod cutecharm;
 mod gifts;
 mod hunt;
+mod huntcount;
 mod nuzlocke;
 mod official;
 mod patch;
@@ -441,6 +442,12 @@ struct Session {
     nuz: Option<nuzlocke::Tracker>,
     /// Its key: the save file's name.
     nuz_key: String,
+    /// Shiny hunt counters for this game and save profile (huntcount.rs).
+    counter: huntcount::Hunts,
+    /// The game's system, for its soft-reset buttons.
+    system: String,
+    /// Those buttons were all held last frame.
+    reset_held: bool,
     /// Pause → Nuzlocke → Show the run is open: its scroll.
     nuz_view: Option<usize>,
     /// The Discord status (discord.rs), when switched on in Settings.
@@ -591,6 +598,9 @@ impl Session {
             wild_seen: None,
             shiny_alert: None,
             nuz: nuzlocke::Tracker::load(&nuz_key),
+            counter: huntcount::Hunts::load(&nuz_key),
+            system: game.system.clone(),
+            reset_held: false,
             presence: {
                 let level = settings::get().discord_presence;
                 match (level.as_str(), discord::app_id()) {
@@ -711,6 +721,13 @@ impl Session {
         if let Some(h) = &mut self.hunt {
             h.reset();
         }
+        self.count_reset();
+    }
+
+    /// A soft reset checks one Pokémon per game on screen.
+    fn count_reset(&mut self) {
+        let games = self.hunt.as_ref().map_or(1, |h| h.size());
+        self.counter.bump(huntcount::Method::Resets, games as u32);
     }
 
     /// Starts the shiny-hunt grid with `total` games on screen (this one included).
@@ -809,6 +826,11 @@ impl Session {
             h.analog = analog;
             h.pointer = pointer;
         });
+        let held = huntcount::reset_combo(&self.system, b);
+        if held && !self.reset_held {
+            self.count_reset();
+        }
+        self.reset_held = held;
         f.fired
     }
 
@@ -1005,6 +1027,13 @@ impl Session {
             let lw = gfx.lw();
             self.draw_guide(gfx, lw - HUD_W, HUD_W, false);
         }
+        if let (Some(h), true, None) = (self.counter.active(), self.counter.shown, self.menu) {
+            let right = gfx.lw() - if hud_on { HUD_W } else { 0.0 } - 16.0;
+            let label = h.method.count_label(h.count);
+            let (tw, _) = gfx.measure(&label, 22.0, true);
+            gfx.pill(right - tw - 32.0, 16.0, tw + 32.0, 38.0, rgba(0, 0, 0, 170));
+            gfx.text(&label, 22.0, true, right - 16.0, 22.0, WHITE, Align::Right);
+        }
         if self.nuz_view.is_some() {
             let lw = gfx.lw();
             gfx.fill_screen(rgba(5, 6, 10, 200));
@@ -1060,6 +1089,10 @@ impl Session {
                     },
                     "Shiny hunt" => match &self.hunt {
                         Some(h) => format!("{item}: {} games", h.size()),
+                        None => format!("{item}: off"),
+                    },
+                    "Hunt counter" => match self.counter.active() {
+                        Some(h) => format!("{item}: {}", h.method.count_label(h.count)),
                         None => format!("{item}: off"),
                     },
                     "Screens" => format!(
@@ -1185,6 +1218,7 @@ impl Session {
         if self.hunt_src.is_some() {
             v.push("Shiny hunt");
         }
+        v.push("Hunt counter");
         if !self.guide.locs().is_empty() || self.guide.has_panel() {
             v.push("Route guide");
         }
@@ -1262,6 +1296,20 @@ impl Session {
                     (o, 0)
                 }
             }),
+            "Hunt counter" => {
+                let c = &self.counter;
+                let mut o = Vec::new();
+                if c.active().is_some() {
+                    o.extend(["Add one".to_string(), "Take one off".into(), "Found it! (finish this hunt)".into()]);
+                    o.push(if c.shown { "Hide the count".into() } else { "Show the count over the game".into() });
+                }
+                o.extend(c.waiting().map(|(_, h)| format!("Go back to: {} ({})", h.name, h.count)));
+                o.extend(["New hunt: count soft resets".to_string(), "New hunt: count encounters".into()]);
+                if c.active().is_some() {
+                    o.push("Delete this hunt".into());
+                }
+                Some((o, 0))
+            }
             "Screens" => Some((
                 vec!["Side by side".into(), "Stacked".into(), "Swap the two screens".into()],
                 if self.ds_side_by_side == Some(true) { 0 } else { 1 },
@@ -1345,6 +1393,32 @@ impl Session {
             }
             ("Shiny hunt", "Stop (keep game 1)") => self.note = Some(self.stop_hunt(1)),
             ("Shiny hunt", _) => self.hunt_top_only = !self.hunt_top_only,
+            ("Hunt counter", "Add one") => self.counter.add(1),
+            ("Hunt counter", "Take one off") => self.counter.add(-1),
+            ("Hunt counter", c) if c.starts_with("Found it") => self.note = self.counter.found(),
+            ("Hunt counter", c) if c.ends_with("the count") || c.ends_with("over the game") => self.counter.toggle_shown(),
+            ("Hunt counter", c) if c.starts_with("Go back to: ") => {
+                let i = self.counter.waiting().find(|(_, h)| c == format!("Go back to: {} ({})", h.name, h.count)).map(|(i, _)| i);
+                if let Some(i) = i {
+                    self.counter.switch(i);
+                }
+            }
+            ("Hunt counter", c) if c.starts_with("New hunt") => {
+                let method = if c.ends_with("encounters") { huntcount::Method::Encounters } else { huntcount::Method::Resets };
+                let place = self.run_place();
+                self.counter.start(method, place.as_deref());
+            }
+            ("Hunt counter", "Delete this hunt") => {
+                // Losing a count can't be undone: ask first.
+                let i = self.menu.unwrap_or(0);
+                let mut p = ui::Popup::new(i, vec!["Delete it".into(), "Cancel".into()], 1);
+                p.title = self.counter.active().map(|h| format!("Delete {} ({})?", h.name, h.method.count_label(h.count)));
+                self.menu_popup = Some(p);
+            }
+            ("Hunt counter", "Delete it") => {
+                self.counter.delete();
+                self.note = Some("Hunt deleted".into());
+            }
             ("Screens", "Side by side") => self.ds_side_by_side = self.ds_side_by_side.map(|_| true),
             ("Screens", "Stacked") => self.ds_side_by_side = self.ds_side_by_side.map(|_| false),
             ("Screens", _) => self.ds_swap = !self.ds_swap,
@@ -1396,6 +1470,7 @@ impl Session {
         if let Some(m) = self.battle.as_ref().and_then(|b| b.wild_mon()) {
             if self.wild_seen != Some(m.pid) {
                 self.wild_seen = Some(m.pid);
+                self.counter.bump(huntcount::Method::Encounters, 1);
                 if m.shiny {
                     found.push((1, m.species));
                 }
@@ -1407,14 +1482,19 @@ impl Session {
         }
         let Some(&(game, species)) = found.first() else { return };
         let name = self.guide.species_label(species);
-        self.shiny_alert = Some(match (&self.hunt, found.len()) {
+        let mut alert = match (&self.hunt, found.len()) {
             (None, _) => format!("A shiny {name} appeared!"),
             (Some(_), 1) => format!("A shiny {name} appeared in game {game}!"),
             (Some(_), _) => {
                 let games: Vec<String> = found.iter().map(|(g, _)| g.to_string()).collect();
                 format!("Shinies appeared in games {}!", games.join(", "))
             }
-        });
+        };
+        if let Some(h) = self.counter.active() {
+            alert = format!("{alert} ({})", h.method.count_label(h.count));
+            self.counter.last_shiny = Some(species);
+        }
+        self.shiny_alert = Some(alert);
         self.ff = None;
         self.menu = Some(0);
         self.audio.pause();
@@ -2141,6 +2221,7 @@ fn describe_option(item: &str, era: &str) -> String {
         "Route guide" => "Every wild Pokémon in every place in this game: grass, caves, surfing, fishing, gifts and one-time encounters, with levels and how often each appears; it opens on where you are. The panel beside the game shows where you are, your party and what can appear there, and follows you as you walk in most GBA and DS games (and hacks built on them). Panel shortcut: H, or click the right stick (left stick on a Steam Deck). Works offline.".into(),
         "Screens" => "DS only: the two screens side by side (biggest on a wide monitor) or stacked like the console, and which one comes first. Swap shortcut: F3, or click the left stick.".into(),
         "Shiny hunt" => format!("Runs 2, 4, 6 or 9 copies of this game side by side, all following your buttons, so each soft reset checks several Pokémon at once. Each copy gets your input a few frames later than the one before, so it lands on a different random number and a different Pokémon. Best for soft-reset hunts (starters, legendaries, gifts): save in-game in front of the Pokémon, start the hunt, and Reset until one game shows a shiny. Then pick Keep game N here to carry that game into this one; save in-game to keep it. A shiny wild Pokémon in any game pauses the hunt and says which game (FireRed, LeafGreen, Emerald and every official DS and 3DS game). Only game 1 plays sound and writes your save. Copies can drift apart while walking around. Needs a fast computer for many DS games; 3DS hunts run 2 or 4 games, the copies at the console's own resolution.{}", rng_note),
+        "Hunt counter" => "Counts a shiny hunt's soft resets or wild encounters. Resets count by themselves (Reset, its hotkey, or the game's own reset buttons; each game in a Shiny hunt grid counts), as do encounters where Lantern reads battles (FireRed, LeafGreen, Emerald and every official DS and 3DS game). Add one by hand here or with = (Settings → Controls sets a button). Keep several hunts per save; Found it! files one away.".into(),
         "Reset" => format!("Restarts the game like turning the console off and on. Anything since your last in-game save is lost; your in-game save is kept. This is the classic soft reset for shiny hunting: save in-game right before the encounter, check it, Reset if it isn't shiny.{}", rng_note),
         "Quit to library" => "Leaves the game. Your in-game save is kept and written to disk; progress since your last in-game save is lost unless you made a Save state.".into(),
         _ => String::new(),
@@ -5114,6 +5195,10 @@ fn run() -> Result<(), String> {
                                 app.toast(m);
                             }
                             "route_panel" => s.cycle_hud(),
+                            "hunt_count" => match s.counter.active() {
+                                Some(_) => s.counter.add(1),
+                                None => app.toast("No hunt counter: start one in Pause → Hunt counter"),
+                            },
                             "swap_screens" => s.ds_swap = !s.ds_swap,
                             "fullscreen" => {
                                 let w = app.gfx.canvas.window_mut();
