@@ -47,6 +47,8 @@ pub const MOVE_ROW: u8 = 22;
 /// The forms and evolution headers (they fold their sections).
 pub const FORMS: u8 = 25;
 pub const EVOS: u8 = 26;
+/// A stage of the evolution line (goes to its entry).
+pub const EVO_STAGE: u8 = 27;
 
 const WHITE: Color = Color::RGBA(255, 255, 255, 255);
 const INK: Color = Color::RGBA(12, 14, 20, 255);
@@ -169,7 +171,8 @@ enum Focus {
     Grid,
     Bar(usize),
     /// Opened-out details: 0 the game tabs, 1 the moves header, 2 the move list,
-    /// 3 Found In, 4 the forms header, 5 the evolution header.
+    /// 3 Found In, 4 the forms header, 5 the evolution header, 6 a stage of the
+    /// evolution line (`stage`).
     Detail(u8),
 }
 
@@ -219,6 +222,8 @@ pub struct DexView {
     moves_open: bool,
     forms_open: bool,
     evos_open: bool,
+    /// The evolution line's stage picked (in line order, branches included).
+    stage: usize,
     moves_scroll: usize,
     panel_scroll: f32,
     /// Found In (opened out): the game tab picked, when it was picked (its box grows
@@ -279,6 +284,7 @@ impl DexView {
             moves_open: false,
             forms_open: crate::settings::get().dex_forms_open,
             evos_open: crate::settings::get().dex_evos_open,
+            stage: 0,
             moves_scroll: 0,
             panel_scroll: 0.0,
             found_tab: 0,
@@ -700,6 +706,13 @@ impl DexView {
                         self.expanded = false;
                         self.focus = Focus::Grid;
                     }
+                    (In::Left | In::Right, 6) => {
+                        let n = self.cur().map(|k| self.line_of(k).iter().map(|s| s.len()).sum::<usize>()).unwrap_or(0).max(1);
+                        self.stage = if i == In::Left { (self.stage + n - 1) % n } else { (self.stage + 1) % n };
+                    }
+                    (In::Up, 6) => self.focus = Focus::Detail(5),
+                    (In::Down, 6) => self.focus = Focus::Detail(0),
+                    (In::Accept, 6) => self.go_to_stage(self.stage),
                     (In::Left | In::Right, 0) => return self.input(if i == In::Left { In::TabPrev } else { In::TabNext }),
                     // Found In's tabs: Left / Right pick a game, Up / Down scroll its places.
                     (In::Left | In::Right, 3) => {
@@ -734,6 +747,10 @@ impl DexView {
                     (In::Up, 0) | (In::Up, 5) | (In::Down, 4) => {
                         let (forms, line) = self.cur().map(|k| (!self.forms_of(k).is_empty(), !self.line_of(k).is_empty())).unwrap_or_default();
                         let to = match (row, i) {
+                            (0, _) if line && self.evos_open => {
+                                self.stage = self.my_stage();
+                                6
+                            }
                             (0, _) if line => 5,
                             (0, _) | (5, _) if forms => 4,
                             (4, _) if line => 5,
@@ -741,6 +758,10 @@ impl DexView {
                             _ => row,
                         };
                         self.focus = Focus::Detail(to);
+                    }
+                    (In::Down, 5) if self.evos_open => {
+                        self.stage = self.my_stage();
+                        self.focus = Focus::Detail(6);
                     }
                     (In::Down, 5) => self.focus = Focus::Detail(0),
                     (In::Accept, 1) => self.moves_open = !self.moves_open,
@@ -790,6 +811,34 @@ impl DexView {
     /// Species `k`'s evolution line. Official facts, so not for a hack's or fan game's own Dex.
     fn line_of(&self, k: u32) -> Vec<Vec<(u16, Option<&'static str>)>> {
         if k < FAKEMON && self.which.as_deref().is_none_or(|t| self.is_official(t)) { dexdata::evolution_line(k as u16) } else { Vec::new() }
+    }
+
+    /// Where the species shown sits in its evolution line.
+    fn my_stage(&self) -> usize {
+        let Some(k) = self.cur() else { return 0 };
+        self.line_of(k).iter().flatten().position(|s| s.0 as u32 == k).unwrap_or(0)
+    }
+
+    /// Shows the entry of the evolution line's stage `i` (clearing the search and filters
+    /// when they hide it).
+    fn go_to_stage(&mut self, i: usize) {
+        let Some(k) = self.cur() else { return };
+        let Some(sp) = self.line_of(k).iter().flatten().nth(i).map(|s| s.0 as u32) else { return };
+        if sp == k {
+            return;
+        }
+        if !self.shown.contains(&sp) {
+            self.query.clear();
+            self.pick.clear();
+            self.shiny_only = false;
+            self.refilter();
+            self.toast = Some("Search and filters cleared to show it".into());
+        }
+        if let Some(p) = self.shown.iter().position(|&x| x == sp) {
+            self.sel = p;
+            self.reset_details();
+            self.stage = i;
+        }
     }
 
     /// Pokémon per grid page.
@@ -953,6 +1002,13 @@ impl DexView {
                 self.moves_scroll = i;
                 self.focus = Focus::Detail(2);
                 self.card = true;
+                false
+            }
+            EVO_STAGE => {
+                self.go_to_stage(i);
+                if self.expanded {
+                    self.focus = Focus::Detail(6);
+                }
                 false
             }
             FORMS | EVOS => {
@@ -1267,6 +1323,7 @@ impl DexView {
                 Focus::Detail(2) => Some("Move info"),
                 Focus::Detail(4) => Some(if self.forms_open { "Hide forms" } else { "Show forms" }),
                 Focus::Detail(5) => Some(if self.evos_open { "Hide evolution" } else { "Show evolution" }),
+                Focus::Detail(6) if self.stage != self.my_stage() => Some("Go to it"),
                 _ if caught => Some("Show in Bank"),
                 _ => None,
             };
@@ -1432,6 +1489,7 @@ impl DexView {
             let lines_max = if full { 6 } else { 3 };
             let mut tx = x;
             let mut row_h: f32 = 0.0;
+            let mut flat = 0;
             for (si, stage) in line.iter().enumerate() {
                 for (i, &(sp, how)) in stage.iter().enumerate() {
                     let lead = if i == 0 && si > 0 { gap } else { 0.0 };
@@ -1464,6 +1522,13 @@ impl DexView {
                         }
                     }
                     row_h = row_h.max(ty - yy);
+                    let (cx, cw) = (tx - 2.0, tw - 4.0);
+                    if self.focus == Focus::Detail(6) && self.stage == flat {
+                        gfx.rounded_outline(cx, yy - 4.0, cw, ty - yy + 8.0, 8.0, 2.0, accent);
+                        span = Some((yy - 4.0, ty + 4.0));
+                    }
+                    gfx.hit(cx, yy - 4.0, cw, ty - yy + 8.0, Hit::Item(EVO_STAGE, flat));
+                    flat += 1;
                     tx += tw;
                 }
             }

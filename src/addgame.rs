@@ -194,7 +194,7 @@ fn place(src: &Path, dir: PathBuf) -> PathBuf {
 }
 
 pub const ROM_EXTS: [&str; 10] = ["gba", "gb", "gbc", "nds", "3ds", "cci", "cxi", "zcci", "cia", "srl"];
-pub const PATCH_EXTS: [&str; 4] = ["xdelta", "vcdiff", "ips", "bps"];
+pub const PATCH_EXTS: [&str; 6] = ["xdelta", "vcdiff", "ips", "ups", "bps", "ebp"];
 pub const ARCHIVE_EXTS: [&str; 3] = ["zip", "7z", "rar"];
 
 /// Anything Add Game can do something with (used to filter the file browser).
@@ -300,7 +300,7 @@ pub fn detect(p: &Path, lib: &Library) -> Result<Detected, String> {
                 x.to_uppercase(),
                 match (&base, verified) {
                     (Some(b), true) => format!("verified against {}", b.file_name().unwrap_or_default().to_string_lossy()),
-                    (Some(b), false) if x == "ips" => format!("probably for {} (IPS patches carry no checksum)", b.file_name().unwrap_or_default().to_string_lossy()),
+                    (Some(b), false) if matches!(x, "ips" | "ebp") => format!("probably for {} (IPS patches carry no checksum)", b.file_name().unwrap_or_default().to_string_lossy()),
                     (Some(b), false) => format!("made for {} by name, but your copy isn't the exact dump it expects, so it's built without the checksum check", b.file_name().unwrap_or_default().to_string_lossy()),
                     (None, _) => "no matching clean ROM found in your library".into(),
                 }
@@ -355,6 +355,9 @@ fn detect_pc(dir: &Path, exe: Option<&Path>) -> Result<Detected, String> {
         }
         top = parent.to_path_buf();
     }
+    if let Some(name) = system_folder(&top) {
+        return Err(format!("{} sits in {name}, not a game folder of its own: put the game in its own folder, then add that folder", exe.file_name().unwrap_or_default().to_string_lossy()));
+    }
     let essentials = crate::bank::essentials::is_essentials(&game_dir);
     let ini_title = std::fs::read_to_string(game_dir.join("Game.ini"))
         .ok()
@@ -384,7 +387,85 @@ fn detect_pc(dir: &Path, exe: Option<&Path>) -> Result<Detected, String> {
 
 /// Is this folder (or one just inside it) a PC game? Cheap enough for the browser.
 pub fn folder_is_pc_game(dir: &Path) -> bool {
-    dir != home() && dir != home().join("Downloads") && dir != home().join("Games") && dir != games_dir() && dir != fan_games_dir() && find_exe(dir, 1).is_some()
+    system_folder(dir).is_none() && find_exe(dir, 1).is_some()
+}
+
+/// Folders that are never one game: home, its usual folders, Lantern's own, anything above
+/// home. Taking one whole would move everything in it. Returns what to call it.
+fn system_folder(dir: &Path) -> Option<String> {
+    let h = home();
+    if h.starts_with(dir) {
+        return Some(tilde(dir));
+    }
+    for name in ["Downloads", "Desktop", "Documents", "Music", "Pictures", "Videos", "Games", "Public", "Templates"] {
+        if dir == h.join(name) {
+            return Some(format!("your {name} folder"));
+        }
+    }
+    let g = games_dir();
+    if dir == g || dir == fan_games_dir() || dir == g.join("ROMs") || dir == g.join("Incoming") {
+        return Some("Lantern's games folder".into());
+    }
+    None
+}
+
+/// A PC game folder that looks like more than one game: why, to show before it's moved or
+/// copied whole. None when it looks like a single game.
+pub fn folder_warning(d: &Detected, copy: bool) -> Option<String> {
+    if d.what != What::PcGame || d.src == d.dest {
+        return None;
+    }
+    struct Tally {
+        files: u64,
+        bytes: u64,
+        others: u64,
+        exe_dirs: std::collections::HashSet<PathBuf>,
+    }
+    fn walk(dir: &Path, t: &mut Tally) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            let p = e.path();
+            if m.is_dir() {
+                walk(&p, t);
+                continue;
+            }
+            t.files += 1;
+            t.bytes += m.len();
+            let x = ext(&p);
+            if ROM_EXTS.contains(&x.as_str()) || ARCHIVE_EXTS.contains(&x.as_str()) {
+                t.others += 1;
+            }
+            let n = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+            if n == "game.exe" || x == "appimage" {
+                t.exe_dirs.insert(dir.to_path_buf());
+            }
+        }
+    }
+    let mut t = Tally { files: 0, bytes: 0, others: 0, exe_dirs: Default::default() };
+    walk(&d.src, &mut t);
+    let mut why = Vec::new();
+    if t.exe_dirs.len() > 1 {
+        why.push(format!("{} games", t.exe_dirs.len()));
+    }
+    if t.others > 1 {
+        why.push(format!("{} game files or archives", t.others));
+    }
+    if t.bytes > 10 << 30 {
+        why.push(crate::unpack::size_label(t.bytes));
+    }
+    if why.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "⚠ {} looks like more than one game: it holds {}.\nAdding it {} the whole folder ({} files, {}) into {}. Make sure it holds only this game.",
+        tilde(&d.src),
+        why.join(", "),
+        if copy { "copies" } else { "moves" },
+        t.files,
+        crate::unpack::size_label(t.bytes),
+        tilde(d.dest.parent().unwrap_or(&d.dest)),
+    ))
 }
 
 fn find_exe(dir: &Path, depth: u32) -> Option<PathBuf> {
@@ -428,16 +509,8 @@ fn find_base(patch: &Path, lib: &Library) -> (Option<PathBuf>, bool) {
     cands.retain(|c| c.exists());
     let Ok(pbytes) = std::fs::read(patch) else { return (None, false) };
     for c in &cands {
-        if pbytes.starts_with(b"BPS1") {
-            if crate::patch::bps_source_matches(&pbytes, c) {
-                return (Some(c.clone()), true);
-            }
-        } else if pbytes.starts_with(&[0xD6, 0xC3, 0xC4]) {
-            if let Ok(src) = std::fs::read(c) {
-                if crate::vcdiff::decode(&pbytes, &src, true).is_ok() {
-                    return (Some(c.clone()), true);
-                }
-            }
+        if crate::patch::fits(&pbytes, c) == Some(true) {
+            return (Some(c.clone()), true);
         }
     }
     // Unverifiable (IPS) or no checksum match: guess by name. xdelta patches usually
@@ -865,15 +938,7 @@ pub fn patch_fits(patch: &Path, rom: &Path) -> Option<bool> {
         let set = crate::patchset::PatchSet::open(patch).ok()?;
         return crate::patchset::quick_match(&set, rom).ok();
     }
-    let p = std::fs::read(patch).ok()?;
-    if p.starts_with(b"BPS1") {
-        Some(crate::patch::bps_source_matches(&p, rom))
-    } else if p.starts_with(&[0xD6, 0xC3, 0xC4]) {
-        let src = std::fs::read(rom).ok()?;
-        Some(crate::vcdiff::decode(&p, &src, true).is_ok())
-    } else {
-        None
-    }
+    crate::patch::fits(&std::fs::read(patch).ok()?, rom)
 }
 
 /// The clean ROM for a library game: a ROM hack's own base, else the game file itself.

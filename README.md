@@ -56,7 +56,7 @@ move them between games from FireRed to Ultra Sun.
 - Checks compatibility first and backs up every save it touches; works out unknown saves (`lantern --analyze-save`).
 - Search, filter (type, IVs, EVs, level, nature, shiny), rename into the save; list or tiles; sprites, forms, held items.
 - Evolve by trade: Haunter, Kadabra, Onix with a Metal Coat… evolve in their own save, no second console needed.
-- A Dex of all 1025 species, coloured in as you catch them (or all in colour), with evolution lines, stats, matchups, entries and moves read from your games, plus one made by itself for every hack or fan game you add; hacks that change official species, types or stats stay out of the main one.
+- A Dex of all 1025 species, coloured in as you catch them (or all in colour), with evolution lines (click or press A on a stage to go to it), stats, matchups, entries and moves read from your games, plus one made by itself for every hack or fan game you add; hacks that change official species, types or stats stay out of the main one.
 - Move info for every move in the Dex and on your Pokémon: type, category, power, accuracy, PP, priority, effect and the game's own description, as in that generation (or the hack's ROM).
 
 **🎁 Event gifts**
@@ -72,7 +72,7 @@ move them between games from FireRed to Ultra Sun.
 
 **🧰 Library that sets itself up**
 - Drop in a ROM, patch or zip / 7z / rar: Lantern recognises it and says what's ready. 3DS games must be decrypted dumps of your own cartridges (.3ds / .cci / .cxi); Lantern doesn't decrypt games or remove copy protection.
-- Native IPS, BPS and xdelta patching, including 3DS patch sets like Y Legacy.
+- Native IPS, UPS, BPS and xdelta patching, including 3DS patch sets like Y Legacy.
 - Art from libretro-thumbnails, SteamGridDB, TheGamesDB and the Bulbagarden Archives, or the ROM's own icon.
 - Your games can stay where they are: EmuDeck's and RetroDECK's folders (SD card too) and any you add in **Settings → Game folders**, zipped games included. Lantern's own things live in `~/Games/Lantern` (`lantern --tidy`).
 - Saves are shared with RetroArch both ways (EmuDeck, RetroDECK, PokeDaisy): play anywhere, newest save wins, the other is backed up first.
@@ -196,9 +196,9 @@ On first launch Lantern finds installed cores and writes `library.toml`; EmuDeck
 <details>
 <summary><b>6. Add your games</b></summary>
 
-- **Add Game** (X / N) in the library: pick a ROM, patch, zip / 7z / rar, 3DS package or fan-game folder. Lantern recognises it, sets it up and says what's ready. To add several, tick them in the file list (X / Space, or Y / P for the whole folder) and pick **Add the ticked files** or press A on any of them. Archives unpack with 7-Zip, unrar, bsdtar or unzip if your computer has one (much faster for big 3DS games), else with Lantern's own; a bar shows progress and B cancels. Lantern warns first when it'll take over a minute.
+- **Add Game** (X / N) in the library: pick a ROM, patch, zip / 7z / rar, 3DS package or fan-game folder. Lantern recognises it, sets it up and says what's ready. To add several, tick them in the file list (X / Space, or Y / P for the whole folder) and pick **Add the ticked files** or press A on any of them. Archives unpack with 7-Zip, unrar, bsdtar or unzip if your computer has one (much faster for big 3DS games), else with Lantern's own; a bar shows progress and B cancels. Lantern warns first when it'll take over a minute. You can also drag files or folders from your file manager onto the window. Lantern won't take your Downloads, Desktop or home folder as a game, and asks first before taking a folder that looks like more than one game.
 - Or keep them where they are: **Settings → Game folders…** lists the folders games come from (Lantern's `~/Games/Lantern/ROMs`, EmuDeck's, RetroDECK's, `rom_dirs` in `library.toml`) and **Add a folder…** adds any other. Other programs' folders are searched three levels down; a zip or 7z with one game in it is unpacked once into Lantern's cache. A hides a folder's games (nothing is deleted).
-- **ROM hacks:** add the clean ROM and the patch (IPS, BPS, xdelta, 3DS patch sets); Lantern patches it.
+- **ROM hacks:** add the clean ROM and the patch (IPS, UPS, BPS, xdelta, 3DS patch sets); Lantern patches it.
 - **PC fan games (Essentials / RPG Maker):** add the folder or zip; they run natively or through Wine.
 - **Artwork:** game menu → Manage → Find artwork… (SteamGridDB and TheGamesDB need a free key in Settings).
 - `lantern --setup` lists what's ready per game and which save it will use.

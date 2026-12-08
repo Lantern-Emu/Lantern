@@ -3803,6 +3803,8 @@ fn run() -> Result<(), String> {
     let shot = std::env::var("LANTERN_SHOT").ok();
     let shot_secs: f32 = std::env::var("LANTERN_SHOT_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(1.5);
     let t0 = Instant::now();
+    // Test hook: LANTERN_TEST_DROP=<path>[:<path>…] drops those files on the window after a second.
+    let mut test_drop: Option<Vec<String>> = std::env::var("LANTERN_TEST_DROP").ok().map(|v| v.split(':').map(String::from).collect());
     if let Some(i) = std::env::var("LANTERN_SHOT_GAME").ok().and_then(|v| v.parse::<usize>().ok()) {
         app.select_game(i);
         if let Ok(spec) = std::env::var("LANTERN_SHOT_BANK") {
@@ -4214,7 +4216,7 @@ fn run() -> Result<(), String> {
                 (Hit::Item(route_ui::LIST, i), Mode::Route(v)) => v.hover(i),
                 (Hit::Item(0, i), Mode::Bank(v)) => v.click_game(i),
                 (Hit::Item(4, o), Mode::Bank(v)) => v.click_head(o),
-                (Hit::Item(l @ (dex_ui::GRID | dex_ui::BAR | dex_ui::PANEL | dex_ui::TABS | dex_ui::MOVES | dex_ui::FOUND | dex_ui::MOVE_ROW | dex_ui::FORMS | dex_ui::EVOS), i), Mode::Bank(v)) if v.dex.is_some() => {
+                (Hit::Item(l @ (dex_ui::GRID | dex_ui::BAR | dex_ui::PANEL | dex_ui::TABS | dex_ui::MOVES | dex_ui::FOUND | dex_ui::MOVE_ROW | dex_ui::FORMS | dex_ui::EVOS | dex_ui::EVO_STAGE), i), Mode::Bank(v)) if v.dex.is_some() => {
                     if v.dex.as_mut().is_some_and(|d| d.click(l, i)) {
                         extra.push(key(Keycode::Return, false));
                     }
@@ -4308,10 +4310,20 @@ fn run() -> Result<(), String> {
             }
         }
         evs.extend(extra);
+        if t0.elapsed() > Duration::from_secs(1) {
+            for filename in test_drop.take().unwrap_or_default() {
+                evs.push(Event::DropFile { timestamp: 0, window_id: 0, filename });
+            }
+        }
+        let mut dropped: Vec<PathBuf> = Vec::new();
         let input_step = diag::step("handling input");
         for ev in evs {
             match &ev {
                 Event::Quit { .. } => break 'main,
+                Event::DropFile { filename, .. } => {
+                    dropped.push(PathBuf::from(filename));
+                    continue;
+                }
                 Event::ControllerDeviceAdded { which, .. } => {
                     if let Ok(p) = gc.open(*which) {
                         eprintln!("lantern: controller {} ({})", p.name(), controls::family(&p).name());
@@ -4894,6 +4906,18 @@ fn run() -> Result<(), String> {
             if t0.elapsed().as_secs_f32() >= t.parse::<f32>().unwrap_or(f32::MAX) && next.is_none() {
                 eprintln!("lantern: test quitting to library");
                 next = Some(Mode::Library);
+            }
+        }
+        if !dropped.is_empty() && next.is_none() {
+            let ready = match &mode {
+                Mode::Library => true,
+                Mode::Add(v) => v.at_home() && !v.from_settings,
+                _ => false,
+            };
+            if ready {
+                next = Some(Mode::Add(Box::new(add_ui::AddView::dropped(app.lib.clone(), dropped))));
+            } else {
+                app.toast("Go back to the library to add games");
             }
         }
         if let Some(m) = next {

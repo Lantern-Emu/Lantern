@@ -1061,6 +1061,7 @@ fn update_label() -> &'static str {
 const GUIDE: &[(&str, &str)] = &[
     ("Getting started", ""),
     ("", "{X} or [N] Add Game: a ROM, fan game folder or zip. Lantern sets it up and keeps it in ~/Games/Lantern."),
+    ("", "Or drag game files or folders onto the window: one is checked first, several are added together."),
     ("", "Adding several: in the file list {X} or [Space] ticks a file, {Y} or [P] the whole folder; then Add the ticked files, or {A} on any game file."),
     ("", "Unpacking shows a progress bar; {B} or [Backspace] cancels. Installing 7-Zip makes big .7z downloads much faster."),
     ("", "Settings → Frame rate limit caps how often Lantern draws (60 by default)."),
@@ -1099,6 +1100,7 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "Opened-out details stay open until {X} (Less) or {B}; the wheel or ▲ ▼ scrolls the page."),
     ("", "In details, Down to Found In: ◀ ▶ picks a game (sister games share a tab)."),
     ("", "Forms, Evolution and Level-up moves fold: {A} on the header or a click; Up from the tabs reaches Forms and Evolution."),
+    ("", "Evolution line: ◀ ▶ picks a stage, {A} or a click goes to its entry."),
     ("", "Move list: {A} or a click shows a move's info: type, power, accuracy, PP, effect, the game's text."),
     ("", "Grey uncaught chip: species not in a save drawn in grey, or in colour."),
     ("", "Main Dex: official facts; Games ticks what counts. A hack that changes species, types or stats (✕) has only its own Dex."),

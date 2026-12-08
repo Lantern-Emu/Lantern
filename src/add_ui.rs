@@ -76,6 +76,8 @@ enum Job {
     Saved(Result<(), String>, String),
     /// Several files added at once: (summary, last title added)
     Batch((String, Option<String>)),
+    /// A PC game folder looked over before it's moved: a warning if it holds more than one game.
+    FolderCheck(Detected, bool, Option<String>),
     /// Ticked files sized up before adding: the files, their folder, a warning if slow.
     BatchCheck(Vec<PathBuf>, PathBuf, Option<String>),
     /// Library games a patch could go onto.
@@ -115,6 +117,9 @@ fn add_many(files: Vec<PathBuf>, lib: &Library, p: &Progress) -> (String, Option
                 return Err(format!("already in your library as {dup}"));
             }
             let copy = !d.src.starts_with(home().join("Downloads")) && d.src != d.dest;
+            if addgame::folder_warning(&d, copy).is_some() {
+                return Err("its folder looks like more than one game; add it on its own".into());
+            }
             addgame::install(&d, copy, &lib)
         });
         match r {
@@ -169,7 +174,7 @@ fn kind_of(p: &Path) -> String {
         "nds" | "srl" => "DS game".into(),
         "3ds" | "cci" | "cxi" | "zcci" => "3DS game".into(),
         "cia" => "3DS package".into(),
-        "ips" | "bps" | "xdelta" | "vcdiff" | "ups" => format!("Patch ({})", e.to_uppercase()),
+        "ips" | "bps" | "xdelta" | "vcdiff" | "ups" | "ebp" => format!("Patch ({})", e.to_uppercase()),
         "zip" | "7z" | "rar" => "Archive".into(),
         "png" | "jpg" | "jpeg" | "apng" | "webp" => "Image".into(),
         "exe" => "Windows program".into(),
@@ -231,6 +236,8 @@ enum Page {
     /// Ticked files that take a while to add: go ahead? (`dir`: the folder to go back to)
     BatchAsk { files: Vec<PathBuf>, dir: PathBuf, text: String },
     Confirm { det: Detected, copy: bool },
+    /// The game folder looks like more than one game: add it anyway?
+    FolderAsk { det: Detected, copy: bool, text: String },
     /// Several patches came in one archive: which one?
     PatchPick { patches: Vec<PathBuf> },
     /// Patch chosen: where does it go?
@@ -345,6 +352,20 @@ impl AddView {
         v
     }
 
+    /// Files dropped on the window: one gets the usual check and confirm, several are
+    /// added together, as if ticked in the explorer.
+    pub fn dropped(lib: Library, mut files: Vec<PathBuf>) -> Self {
+        let mut v = AddView::new(lib, None);
+        v.direct = true;
+        if files.len() == 1 {
+            v.detect(files.remove(0));
+        } else {
+            let dir = files[0].parent().map(Path::to_path_buf).unwrap_or_else(home);
+            v.add_ticked(files, dir, false);
+        }
+        v
+    }
+
     pub fn at_home(&self) -> bool {
         matches!(self.page, Page::Home)
     }
@@ -426,6 +447,18 @@ impl AddView {
             return;
         }
         self.work_stoppable("Adding your games…", move |p| Job::Batch(add_many(files, &lib, p)));
+    }
+
+    /// Adds the game, then says what's ready (route data, Bank).
+    fn install(&mut self, det: Detected, copy: bool) {
+        let lib = self.lib.clone();
+        self.work("Adding…", move || {
+            let r = addgame::install(&det, copy, &lib).map(|t| {
+                let s = crate::auto::after_add(&t);
+                (t, s)
+            });
+            Job::Installed(r, det)
+        });
     }
 
     fn start_browse(&mut self, want: Want, dir: PathBuf) {
@@ -559,6 +592,7 @@ impl AddView {
             }
             Page::Working { .. } => vec![],
             Page::BatchAsk { .. } => vec![("Add them".into(), String::new(), true), ("Cancel".into(), String::new(), true)],
+            Page::FolderAsk { .. } => vec![("Go back".into(), String::new(), true), ("Add the whole folder".into(), String::new(), true)],
             Page::Confirm { det, copy } => {
                 let mut v = vec![(
                     match det.what {
@@ -1109,16 +1143,13 @@ impl AddView {
                 if sel == 0 {
                     if det.what == What::Archive {
                         self.work_stoppable("Unpacking…", move |p| Job::Unpacked(addgame::unpack(&det, p)));
-                    } else {
-                        let lib = self.lib.clone();
-                        self.work("Adding…", move || {
-                            // Install, then say what's ready (route data, Bank).
-                            let r = addgame::install(&det, copy, &lib).map(|t| {
-                                let s = crate::auto::after_add(&t);
-                                (t, s)
-                            });
-                            Job::Installed(r, det)
+                    } else if det.what == What::PcGame {
+                        self.work("Looking over the folder…", move || {
+                            let w = addgame::folder_warning(&det, copy);
+                            Job::FolderCheck(det, copy, w)
                         });
+                    } else {
+                        self.install(det, copy);
                     }
                     return Act::None;
                 } else if label.starts_with("Title:") {
@@ -1269,6 +1300,13 @@ impl AddView {
                 None => self.go(Page::Home),
             },
             p @ Page::Working { .. } => self.page = p,
+            Page::FolderAsk { det, copy, .. } => {
+                if sel == 1 {
+                    self.install(det, copy);
+                } else {
+                    self.go(Page::Confirm { det, copy });
+                }
+            }
             Page::BatchAsk { files, dir, .. } => {
                 if sel == 0 {
                     self.add_ticked(files, dir, true);
@@ -1434,6 +1472,8 @@ impl AddView {
             Job::Saved(Err(e), _) => self.go(Page::Msg { text: e, then_art: None }),
             Job::BatchCheck(files, dir, Some(text)) => self.go(Page::BatchAsk { files, dir, text }),
             Job::BatchCheck(files, dir, None) => self.add_ticked(files, dir, true),
+            Job::FolderCheck(det, copy, Some(text)) => self.go(Page::FolderAsk { det, copy, text }),
+            Job::FolderCheck(det, copy, None) => self.install(det, copy),
             Job::Batch((text, last)) => {
                 if let Some(t) = &last {
                     self.reload = Some(t.clone());
@@ -1468,6 +1508,7 @@ impl AddView {
             Page::Working { progress: Some(p), .. } if p.cancelled() => ("Stopping…".into(), String::new()),
             Page::Working { label, .. } => (label.clone(), String::new()),
             Page::BatchAsk { text, .. } => ("This Will Take a While".into(), text.clone()),
+            Page::FolderAsk { text, .. } => ("Add This Whole Folder?".into(), text.clone()),
             Page::Confirm { det, .. } => (det.title.clone(), det.summary.clone()),
             Page::PatchPick { patches } => (
                 "Which Patch?".into(),
