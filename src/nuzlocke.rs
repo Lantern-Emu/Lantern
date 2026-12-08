@@ -320,7 +320,7 @@ mod tests {
     use super::*;
 
     fn pm(species: u16, pid: u32, hp: u16) -> PartyMon {
-        PartyMon { species, level: 5, hp, max_hp: 20, shiny: false, egg: false, pid, moves: [0; 4], ot: 0 }
+        PartyMon { species, level: 5, hp, max_hp: 20, shiny: false, egg: false, pid, moves: [0; 4], ot: 0, met: [0; 3] }
     }
 
     fn wild(foe: PartyMon) -> Battle {

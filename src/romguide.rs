@@ -71,7 +71,7 @@ fn rows(slots: &[Slot], names: &dyn Fn(u16) -> String) -> Vec<Enc> {
         } else if normal.iter().all(|c| mine.contains(c)) || normal.len() <= 1 {
             String::new()
         } else {
-            mine.iter().filter(|c| !c.starts_with('!')).copied().collect::<Vec<_>>().join(" / ")
+            mine.iter().filter(|c| !c.starts_with('!') && !c.is_empty()).copied().collect::<Vec<_>>().join(" / ")
         };
         let rate = if rmax == 0 { String::new() } else if rmin == rmax { rmin.to_string() } else { format!("{rmin}-{rmax}") };
         out.push((
@@ -140,6 +140,83 @@ fn assemble(mut areas: Vec<(String, String, Vec<Enc>)>) -> &'static [Location] {
     }
     crate::routes::sort_locations(&mut locs);
     Box::leak(locs.into_boxed_slice())
+}
+
+// ---- Pokémon Essentials (PC fan games) -------------------------------------------
+
+/// An Essentials encounter type as the guide's (method, condition): "LandNight" is
+/// walking at night, "BugContest" a special of walking's own.
+fn essentials_method(t: &str) -> (&'static str, &'static str) {
+    const TIMES: [&str; 5] = ["Morning", "Afternoon", "Evening", "Day", "Night"];
+    let (base, time) = TIMES.iter().find_map(|tm| t.strip_suffix(tm).filter(|b| !b.is_empty()).map(|b| (b, *tm))).unwrap_or((t, ""));
+    let method = match base {
+        "Land" | "Cave" | "Grass" => "walk",
+        "Water" | "Surf" => "surf",
+        "RockSmash" => "rock-smash",
+        "OldRod" => "old-rod",
+        "GoodRod" => "good-rod",
+        "SuperRod" => "super-rod",
+        "HeadbuttLow" | "HeadbuttHigh" | "Headbutt" => "headbutt",
+        "BugContest" => return ("walk", "!Bug Contest"),
+        "PokeRadar" => return ("walk", "!Poké Radar"),
+        other => leak(crate::pchook::method_words(other)),
+    };
+    (method, time)
+}
+
+/// The guide for an Essentials game: every map with wild Pokémon, by the name the game
+/// gives it. None when the game has no encounter data Lantern can read.
+pub fn essentials_guide(game_dir: &Path) -> Option<&'static [Location]> {
+    use crate::bank::essentials_data::{encounters, map_names, Messages, SpeciesNames};
+    let maps = encounters(game_dir);
+    if maps.is_empty() {
+        return None;
+    }
+    let msgs = Messages::load(game_dir);
+    let names = SpeciesNames::load(game_dir, &msgs);
+    let place_of = map_names(game_dir, &msgs);
+    let dex = crate::bank::dex::dex();
+    // The guide's species numbers: the National Dex number for official species (their
+    // icons), else one past the Dex for each of the game's own (named, no icon).
+    let mut local: Vec<String> = Vec::new();
+    fn id_of(local: &mut Vec<String>, name: String) -> u16 {
+        match local.iter().position(|n| *n == name) {
+            Some(i) => i as u16 + 1,
+            None => {
+                local.push(name);
+                local.len() as u16
+            }
+        }
+    }
+    let mut areas = Vec::new();
+    for (map, slots) in maps {
+        // Percentages per encounter type (v19+ weights needn't add up to 100).
+        let mut total: HashMap<&str, u32> = HashMap::new();
+        for s in &slots {
+            *total.entry(s.method.as_str()).or_default() += s.weight;
+        }
+        let rows_in: Vec<Slot> = slots
+            .iter()
+            .map(|s| {
+                let (method, cond) = essentials_method(&s.method);
+                let t = total[s.method.as_str()].max(1);
+                (method, id_of(&mut local, names.name(&s.species)), s.min, s.max, (s.weight * 100 + t / 2) / t, cond)
+            })
+            .collect();
+        let mut encs = rows(&rows_in, &|n| local[n as usize - 1].clone());
+        for e in &mut encs {
+            match dex.official(e.name) {
+                Some(n) => {
+                    e.species = n;
+                    e.name = "";
+                }
+                None => e.species = 2000 + e.species,
+            }
+        }
+        let place = place_of.get(&map).cloned().unwrap_or_else(|| format!("Map {map}"));
+        areas.push((place, String::new(), encs));
+    }
+    Some(assemble(areas))
 }
 
 // ---- Nintendo DS file system ---------------------------------------------------

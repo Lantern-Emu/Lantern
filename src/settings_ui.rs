@@ -1086,6 +1086,8 @@ const GUIDE: &[(&str, &str)] = &[
     ("", "Pause → Shiny hunt: 2–9 copies side by side (3DS: 2 or 4); keep the one that hits."),
     ("", "Pause → Hunt counter counts a hunt's soft resets or wild encounters, several hunts per save; [=] adds one."),
     ("", "A shiny wild Pokémon in any game (shiny-hunt copies too) pauses the game and turns fast-forward off (FireRed, LeafGreen, Emerald and every official DS and 3DS game)."),
+    ("", "So does a shiny starter or gift, as soon as the game makes it (every official game). In HeartGold / SoulSilver that's when the starter choice opens, so you can still pick it."),
+    ("", "PC fan games: {Guide} or [F10] opens Lantern's menu over the game, paused: speed-up and Soft reset (Essentials games on mkxp-z; their own reset key is off while Lantern runs them)."),
     ("", "Rebind anything in Settings → Controls…"),
     ("", "Settings → Emulator cores… changes a core's own options (layout, resolution, BIOS, PokéDaisy HUD…) from the next game."),
     ("Nuzlocke, battles and Discord", ""),

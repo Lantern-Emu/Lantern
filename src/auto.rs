@@ -16,8 +16,18 @@ pub fn describe(g: &Game) -> Vec<String> {
             if tracker.live { ", following you as you play" } else { " (pick places in the pause menu)" }
         )),
         (None, true, _) if tracker.has_panel() => v.push("✓ Route guide: read from this hack's own game files".into()),
-        (None, _, true) if crate::pchook::supported(g) => v.push("✓ Route guide, pause and speed-up: Lantern's hook loads with the game".into()),
-        (None, _, true) => v.push("– Route guide: this PC game's engine can't be hooked (Lantern's menu can still close it)".into()),
+        (None, _, true) => {
+            if crate::routes::offline(g).is_ok() {
+                v.push("✓ Route guide: read from this game's own files".into());
+            }
+            v.push(if crate::pchook::supported(g) {
+                "✓ Pause, speed-up and live place, party and wild Pokémon: Lantern's hook loads with the game".into()
+            } else if crate::pchook::is_rgss_player(&expand(&g.path)) {
+                "– Live tracking: this game runs on RPG Maker XP's own player, which can't load Lantern's hook (Lantern's menu can still close it)".into()
+            } else {
+                "– Live tracking: this PC game's engine can't be hooked (Lantern's menu can still close it)".into()
+            });
+        }
         _ => v.push("– Route guide: no wild Pokémon data for this game".into()),
     }
     // Bank.

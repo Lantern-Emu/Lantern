@@ -10,28 +10,91 @@ use super::{Mon, Place};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// Where an Essentials game keeps its save, from Game.ini's Title.
-pub fn save_candidates(game_dir: &Path, wine_prefix: Option<&Path>) -> Vec<PathBuf> {
-    let title = std::fs::read_to_string(game_dir.join("Game.ini"))
-        .ok()
-        .and_then(|t| {
-            t.lines()
-                .find_map(|l| l.strip_prefix("Title=").map(|s| s.trim().to_string()))
-        });
-    let mut v = Vec::new();
-    let home = crate::config::home();
-    if let Some(title) = &title {
-        v.push(home.join(".local/share").join(title).join("Game.rxdata"));
-        if let Some(pfx) = wine_prefix {
-            let user = std::env::var("USER").unwrap_or_default();
-            let u = pfx.join("drive_c/users").join(user);
-            v.push(u.join("AppData/Roaming").join(title).join("Game.rxdata"));
-            v.push(u.join("Saved Games").join(title).join("Game.rxdata"));
+/// The game's Title from Game.ini (older games write it in Windows-1252: "Pokémon" as
+/// one byte).
+pub fn game_title(game_dir: &Path) -> Option<String> {
+    let b = std::fs::read(game_dir.join("Game.ini")).ok()?;
+    let text = String::from_utf8(b.clone()).unwrap_or_else(|_| b.iter().map(|&c| c as char).collect());
+    text.lines().find_map(|l| l.trim().strip_prefix("Title=").map(|s| s.trim().to_string())).filter(|t| !t.is_empty())
+}
+
+/// The names a game's save folder may have: its title, and the title without a
+/// trailing version ("Pokemon Rejuvenation 14.0" saves in "Pokemon Rejuvenation").
+fn save_folder_names(title: &str) -> Vec<String> {
+    let mut v = vec![title.to_string()];
+    let mut words: Vec<&str> = title.split_whitespace().collect();
+    let versionish = |w: &str| {
+        let w = w.trim_start_matches(['v', 'V']).trim_matches(['(', ')', '[', ']']);
+        !w.is_empty() && w.chars().all(|c| c.is_ascii_digit() || c == '.') && w.chars().any(|c| c.is_ascii_digit())
+    };
+    while words.len() > 1 && words.last().is_some_and(|w| versionish(w) || ["beta", "alpha", "demo"].contains(&w.to_lowercase().as_str())) {
+        words.pop();
+    }
+    let short = words.join(" ");
+    if short != title {
+        v.push(short);
+    }
+    v
+}
+
+/// Wine prefixes an Essentials game may have saved in: the one Lantern starts it with,
+/// and every Steam Proton prefix (games added to Steam as shortcuts).
+fn wine_prefixes(wine_prefix: Option<&Path>) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = wine_prefix.map(Path::to_path_buf).into_iter().collect();
+    for root in crate::config::steam_roots() {
+        for e in std::fs::read_dir(root.join("steamapps/compatdata")).into_iter().flatten().flatten() {
+            let p = e.path().join("pfx");
+            if p.join("drive_c").is_dir() && !v.iter().any(|q| same(q, &p)) {
+                v.push(p);
+            }
         }
     }
-    v.push(game_dir.join("Game.rxdata"));
-    v.push(game_dir.join("Save").join("Game.rxdata"));
     v
+}
+
+fn same(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
+}
+
+/// Is this file name an Essentials save? Game.rxdata, Game_2.rxdata, "Game - 1 - Name -
+/// … .rxdata" (Reborn / Rejuvenation), "Save A.rxdata", "File B.rxdata"; not the game's
+/// own data or a backup copy.
+fn is_save_name(name: &str) -> bool {
+    let n = name.to_lowercase();
+    let Some(stem) = n.strip_suffix(".rxdata") else { return false };
+    !stem.contains("backup") && ["game", "save", "file", "partida"].iter().any(|p| stem.starts_with(p))
+}
+
+/// An Essentials game's saves, newest first. Found by Game.ini's Title (with or without
+/// its version) in mkxp-z's folder (~/.local/share), Windows' AppData / Saved Games in
+/// Lantern's Wine prefix and Steam's, and the game's own folder.
+pub fn save_candidates(game_dir: &Path, wine_prefix: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(title) = game_title(game_dir) {
+        let names = save_folder_names(&title);
+        let share = crate::config::home().join(".local/share");
+        dirs.extend(names.iter().map(|n| share.join(n)));
+        for pfx in wine_prefixes(wine_prefix) {
+            for u in std::fs::read_dir(pfx.join("drive_c/users")).into_iter().flatten().flatten() {
+                for sub in ["AppData/Roaming", "AppData/Local", "Saved Games", "Documents/Saved Games"] {
+                    dirs.extend(names.iter().map(|n| u.path().join(sub).join(n)));
+                }
+            }
+        }
+    }
+    dirs.extend([game_dir.to_path_buf(), game_dir.join("Save"), game_dir.join("Saves"), game_dir.join("Save Data")]);
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for d in dirs {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_file() && m.len() > 0 && is_save_name(&e.file_name().to_string_lossy()) {
+                found.push((m.modified().unwrap_or(std::time::UNIX_EPOCH), e.path()));
+            }
+        }
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.dedup_by(|a, b| a.1 == b.1);
+    found.into_iter().map(|f| f.1).collect()
 }
 
 pub fn is_essentials(game_dir: &Path) -> bool {
@@ -92,11 +155,13 @@ pub fn pbs_species_files(pbs: &Path) -> Vec<PathBuf> {
     v
 }
 
-/// Number -> internal name maps from the game's PBS text files, if it ships them.
+/// Number -> name maps for older saves, which store numbers: from the game's PBS text
+/// files, else its compiled data (see `essentials_data`).
 struct Pbs {
     species: HashMap<i64, String>,
     moves: HashMap<i64, String>,
     items: HashMap<i64, String>,
+    abilities: HashMap<i64, String>,
 }
 
 /// The game's own species numbers -> internal names (old-style numbered sections).
@@ -128,7 +193,19 @@ fn load_pbs(game_dir: &Path) -> Pbs {
         }
         m
     };
-    Pbs { species: pbs_species(game_dir), moves: csv_map("moves.txt"), items: csv_map("items.txt") }
+    use super::essentials_data::{Messages, SpeciesNames, ABILITIES, ITEMS, MOVES};
+    let msgs = Messages::load(game_dir);
+    let or_msgs = |pbs: HashMap<i64, String>, list: usize| -> HashMap<i64, String> {
+        if !pbs.is_empty() {
+            return pbs;
+        }
+        msgs.list(list).iter().enumerate().filter_map(|(i, n)| Some((i as i64, n.clone()?))).collect()
+    };
+    let mut species = pbs_species(game_dir);
+    if species.is_empty() {
+        species = SpeciesNames::load(game_dir, &msgs).by_number;
+    }
+    Pbs { species, moves: or_msgs(csv_map("moves.txt"), MOVES), items: or_msgs(csv_map("items.txt"), ITEMS), abilities: or_msgs(csv_map("abilities.txt"), ABILITIES) }
 }
 
 /// The game's own species numbers by internal name (ident form), from PBS/pokemon.txt;
@@ -251,7 +328,8 @@ fn read_mon(p: &Value, location: String, place: Place, pbs: &Pbs, trainer_id: i6
         .and_then(|v| v.array())
         .map(|ms| {
             ms.iter()
-                .filter_map(|m| named(m.ivar("@id").or(Some(m)), &pbs.moves))
+                // @id (Essentials), @move (Reborn / Rejuvenation), or the move itself.
+                .filter_map(|m| named(m.ivar("@id").or(m.ivar("@move")).or(Some(m)), &pbs.moves))
                 .map(|m| d.move_from_ident(&m).unwrap_or_else(|| humanize(&m)))
                 .collect()
         })
@@ -265,12 +343,14 @@ fn read_mon(p: &Value, location: String, place: Place, pbs: &Pbs, trainer_id: i6
     };
     let nick = iv("@name").and_then(|v| v.str()).filter(|n| !n.is_empty() && *n != species);
     // Its ability: newer Essentials saves name it (:INTIMIDATE); older ones keep a slot
-    // (0, 1, or 2 for the hidden one) into the species' abilities.
+    // (0, 1, or 2 for the hidden one) into the species' abilities, or none, when the
+    // personality value's lowest bit picks between the first two.
     let slots = national.and_then(|n| super::convert::species_abilities(n, 0));
-    let flag = iv("@abilityflag").and_then(|v| v.int());
+    let flag = iv("@abilityflag").and_then(|v| v.int()).or(Some((pid & 1) as i64));
     let ability = match iv("@ability") {
         Some(Value::Sym(s)) => Some(d.ability_named(s)),
         Some(v @ Value::Str(_)) => v.str().map(|s| d.ability_named(&s)),
+        Some(Value::Int(n)) if *n > 0 && pbs.abilities.contains_key(n) => Some(d.ability_named(&pbs.abilities[n])),
         _ => flag.and_then(|f| slots.as_ref().and_then(|a| a.get(f.clamp(0, 2) as usize).cloned().flatten())),
     };
     let hidden_ability = match flag {

@@ -399,14 +399,17 @@ pub struct PartyMon {
     /// Trainer ID and secret ID (SID in the high half). A wild Pokémon in battle has
     /// the player's, a trainer's Pokémon its trainer's.
     pub ot: u32,
+    /// 3DS games: the day it was met (year - 2000, month, day); zeros elsewhere.
+    pub met: [u8; 3],
 }
 
 #[derive(Clone, Copy)]
 enum Reader {
-    /// gMapHeader (region map section at +0x14), gPlayerParty, gPlayerPartyCount.
-    Gen3 { map_header: u32, party: u32, count: u32 },
-    /// sSaveDataPtr, the save body's offset, the Location and Party inside it.
-    Gen4 { save_ptr: u32, body: u32, location: u32, party: u32 },
+    /// gMapHeader (region map section at +0x14), gPlayerParty, gPlayerPartyCount, and
+    /// SaveBlock2 (trainer ID at +0xA): a pointer to it, or (Ruby / Sapphire) itself.
+    Gen3 { map_header: u32, party: u32, count: u32, sb2: u32, sb2_ptr: bool },
+    /// sSaveDataPtr, the save body's offset, the Location, Party and trainer ID inside it.
+    Gen4 { save_ptr: u32, body: u32, location: u32, party: u32, tid: u32 },
     /// The GameSystem pointer (live zone) and SaveControl pointer (party).
     Gen5 { game_system: u32, save_control: u32 },
     /// A GBA hack: SaveBlock1 pointer (map group / number at +4 / +5) and gMapHeader.
@@ -443,6 +446,10 @@ pub struct Tracker {
     /// Index into `locations(version)` for `place`.
     pub location: Option<usize>,
     pub party: Vec<PartyMon>,
+    /// GBA and DS games: the player's Trainer ID and Secret ID (SID in the high half), and
+    /// (DS) where the save sits in memory (giftshiny.rs).
+    pub player: Option<u32>,
+    pub save_at: Option<u32>,
     /// Whether Lantern can follow the player in this game at all.
     pub live: bool,
     last: Instant,
@@ -466,15 +473,15 @@ impl Tracker {
         let hack = version.is_none() && base_any.is_some();
         let base = base_any.filter(|_| version.is_some() || matches!(game.system.as_str(), "nds" | "3ds"));
         let (mut reader, places) = match base {
-            Some("firered" | "leafgreen") => (Reader::Gen3 { map_header: 0x02036DFC, party: 0x02024284, count: 0x02024029 }, table(GEN3_MAPSEC)),
-            Some("emerald") => (Reader::Gen3 { map_header: 0x02037318, party: 0x020244EC, count: 0x020244E9 }, table(GEN3_MAPSEC)),
-            Some("ruby" | "sapphire") => (Reader::Gen3 { map_header: 0x0202E828, party: 0x03004360, count: 0x03004350 }, table(GEN3_MAPSEC)),
-            Some("platinum") => (Reader::Gen4 { save_ptr: 0x021C0794, body: 0x14, location: 0x1280, party: 0x98 }, table(PLACES_PT)),
+            Some("firered" | "leafgreen") => (Reader::Gen3 { map_header: 0x02036DFC, party: 0x02024284, count: 0x02024029, sb2: 0x0300500C, sb2_ptr: true }, table(GEN3_MAPSEC)),
+            Some("emerald") => (Reader::Gen3 { map_header: 0x02037318, party: 0x020244EC, count: 0x020244E9, sb2: 0x03005D90, sb2_ptr: true }, table(GEN3_MAPSEC)),
+            Some("ruby" | "sapphire") => (Reader::Gen3 { map_header: 0x0202E828, party: 0x03004360, count: 0x03004350, sb2: 0x02024EA4, sb2_ptr: false }, table(GEN3_MAPSEC)),
+            Some("platinum") => (Reader::Gen4 { save_ptr: 0x021C0794, body: 0x14, location: 0x1280, party: 0x98, tid: 0x78 }, table(PLACES_PT)),
             // Heartfelt Gold grew the bag, moving the Location 0x1F0 further in (PokeDaisy's notes).
             Some("heartgold" | "soulsilver") if game.title.to_lowercase().contains("heartfelt") => {
-                (Reader::Gen4 { save_ptr: 0x021D2228, body: 0x10, location: 0x1424, party: 0x90 }, table(PLACES_HG))
+                (Reader::Gen4 { save_ptr: 0x021D2228, body: 0x10, location: 0x1424, party: 0x90, tid: 0x74 }, table(PLACES_HG))
             }
-            Some("heartgold" | "soulsilver") => (Reader::Gen4 { save_ptr: 0x021D2228, body: 0x10, location: 0x1234, party: 0x90 }, table(PLACES_HG)),
+            Some("heartgold" | "soulsilver") => (Reader::Gen4 { save_ptr: 0x021D2228, body: 0x10, location: 0x1234, party: 0x90, tid: 0x74 }, table(PLACES_HG)),
             Some("black") => (Reader::Gen5 { game_system: 0x02146248, save_control: 0x020A7298 }, table(PLACES_BW)),
             Some("white") => (Reader::Gen5 { game_system: 0x02146268, save_control: 0x020A72B8 }, table(PLACES_BW)),
             Some("black-2") => (Reader::Gen5 { game_system: 0x021410F4, save_control: 0x0209A338 }, table(PLACES_B2)),
@@ -527,6 +534,8 @@ impl Tracker {
             place: None,
             location: None,
             party: Vec::new(),
+            player: None,
+            save_at: None,
             last: Instant::now() - Duration::from_secs(5),
             last_try_groups: Instant::now(),
         }
@@ -535,6 +544,17 @@ impl Tracker {
     /// Whether Lantern reads the party in this game (for the Nuzlocke run).
     pub fn reads_party(&self) -> bool {
         !matches!(self.reader, Reader::None | Reader::Gen3Hack { .. })
+    }
+
+    /// How shiny starters and gifts are looked for in this game (giftshiny.rs).
+    pub fn gift_watch(&self) -> Option<crate::giftshiny::Watch> {
+        use crate::giftshiny::{Format, Watch};
+        match self.reader {
+            Reader::Gen3 { .. } => Some(Watch::Memory(Format::Gba)),
+            Reader::Gen4 { .. } | Reader::Gen5 { .. } => Some(Watch::Memory(Format::Nds)),
+            Reader::Ctr { .. } => Some(Watch::Party),
+            Reader::Gen3Hack { .. } | Reader::None => None,
+        }
     }
 
     /// Whether there's anything to show beside the game.
@@ -638,7 +658,9 @@ impl Tracker {
         self.last = Instant::now();
         self.build_rom_guide(core);
         let (place, party): (Option<String>, Vec<PartyMon>) = match self.reader {
-            Reader::Gen3 { map_header, party, count } => {
+            Reader::Gen3 { map_header, party, count, sb2, sb2_ptr } => {
+                let sb2 = if sb2_ptr { core.read_u32(sb2).filter(|p| (0x0200_0000..0x0204_0000).contains(p)) } else { Some(sb2) };
+                self.player = sb2.and_then(|a| core.read_u32(a + 0xA));
                 let mut sec = [0u8; 1];
                 let place = core
                     .read_mem(map_header + 0x14, &mut sec)
@@ -654,8 +676,10 @@ impl Tracker {
                 };
                 (place, Vec::new())
             }
-            Reader::Gen4 { save_ptr, body, location, party } => match core.read_u32(save_ptr).filter(|p| MAIN_RAM.contains(p)) {
+            Reader::Gen4 { save_ptr, body, location, party, tid } => match core.read_u32(save_ptr).filter(|p| MAIN_RAM.contains(p)) {
                 Some(p) => {
+                    self.save_at = Some(p + body);
+                    self.player = core.read_u32(p + body + tid);
                     let header = core.read_u32(p + body + location).unwrap_or(u32::MAX);
                     (self.places.get(&header).map(|s| s.to_string()), read_nds_party(core, p + body + party, 236, self.max_species(493)))
                 }
@@ -668,6 +692,8 @@ impl Tracker {
                     .and_then(|gd| core.read_u16(gd + 0x114));
                 let img = ptr(core, save_control).and_then(|sc| ptr(core, sc + 0x10)).and_then(|bs| ptr(core, bs + 0x34));
                 let max = self.max_species(649);
+                self.save_at = img;
+                self.player = img.and_then(|img| core.read_u32(img + 0x19414));
                 let party = img.map(|img| read_nds_party(core, img + 0x18E00, 220, max)).unwrap_or_default();
                 (zone.and_then(|z| self.places.get(&(z as u32)).map(|s| s.to_string())), party)
             }
@@ -775,6 +801,7 @@ pub(crate) fn decode_pk67(b: &[u8], max_species: u16) -> Option<PartyMon> {
         pid,
         moves: [0x5A, 0x5C, 0x5E, 0x60].map(w16),
         ot,
+        met: [u[0xD4], u[0xD5], u[0xD6]],
     })
 }
 
@@ -809,6 +836,7 @@ pub(crate) fn read_gen3_party_n(core: &mut Core, party: u32, n: u8) -> Vec<Party
                 pid: u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
                 moves: gen3_moves(b),
                 ot: u32::from_le_bytes([b[4], b[5], b[6], b[7]]),
+                met: [0; 3],
             })
         })
         .collect()
@@ -827,12 +855,12 @@ pub(crate) fn read_nds_party(core: &mut Core, addr: u32, size: usize, max_specie
     raw.chunks(size).filter_map(|b| decode_pk45(b, max_species)).collect()
 }
 
-const BLOCKS: [&str; 24] = [
+pub(crate) const BLOCKS: [&str; 24] = [
     "ABCD", "ABDC", "ACBD", "ACDB", "ADBC", "ADCB", "BACD", "BADC", "BCAD", "BCDA", "BDAC", "BDCA",
     "CABD", "CADB", "CBAD", "CBDA", "CDAB", "CDBA", "DABC", "DACB", "DBAC", "DBCA", "DCAB", "DCBA",
 ];
 
-fn crypt(data: &mut [u8], seed: u32) {
+pub(crate) fn crypt(data: &mut [u8], seed: u32) {
     let mut s = seed;
     for w in data.chunks_exact_mut(2) {
         s = s.wrapping_mul(0x41C6_4E6D).wrapping_add(0x6073);
@@ -843,7 +871,7 @@ fn crypt(data: &mut [u8], seed: u32) {
 
 /// One party Pokémon in the DS games' format (PK4 / PK5).
 pub(crate) fn decode_pk45(b: &[u8], max_species: u16) -> Option<PartyMon> {
-    if b.len() < 0x94 {
+    if b.len() < 0x88 {
         return None;
     }
     let pid = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
@@ -868,8 +896,12 @@ pub(crate) fn decode_pk45(b: &[u8], max_species: u16) -> Option<PartyMon> {
     let bb = block(b'B');
     let ivw = u32::from_le_bytes([bb[0x10], bb[0x11], bb[0x12], bb[0x13]]);
     let moves = [0, 2, 4, 6].map(|o| u16::from_le_bytes([bb[o], bb[o + 1]]));
-    let mut stats = b[0x88..b.len().min(0xEC)].to_vec();
-    crypt(&mut stats, pid);
+    // Box-format Pokémon (no battle stats) read as level 0, 0 HP.
+    let mut stats = vec![0u8; 10];
+    if b.len() >= 0x94 {
+        stats = b[0x88..b.len().min(0xEC)].to_vec();
+        crypt(&mut stats, pid);
+    }
     let shiny = ((otid & 0xFFFF) ^ (otid >> 16) ^ (pid & 0xFFFF) ^ (pid >> 16)) < 8;
     Some(PartyMon {
         species,
@@ -881,6 +913,7 @@ pub(crate) fn decode_pk45(b: &[u8], max_species: u16) -> Option<PartyMon> {
         pid,
         moves,
         ot: otid,
+        met: [0; 3],
     })
 }
 
@@ -953,7 +986,16 @@ pub fn offline(game: &Game) -> Result<&'static [Location], String> {
         return Ok(locations(v));
     }
     if matches!(game.system.as_str(), "wine" | "native") {
-        return Err("PC fan games have no list Lantern can read ahead of time. Start the game and open Lantern's menu (Guide, Back + Start, or click both sticks): it shows where you are and, for Essentials games, what can appear there.".into());
+        // Read once per game folder: the guide and the Dex both ask.
+        static CACHE: OnceLock<Mutex<HashMap<std::path::PathBuf, Option<&'static [Location]>>>> = OnceLock::new();
+        let dir = expand(&game.path).parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        let found = if crate::bank::essentials::is_essentials(&dir) {
+            let mut c = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+            *c.entry(dir.clone()).or_insert_with(|| crate::romguide::essentials_guide(&dir))
+        } else {
+            None
+        };
+        return found.ok_or_else(|| "This game's wild Pokémon aren't in files Lantern can read. Start the game and open Lantern's menu (Guide, Back + Start, or click both sticks): it shows where you are and, for Essentials games, what can appear there.".into());
     }
     let path = expand(&game.path);
     match base_version(game) {

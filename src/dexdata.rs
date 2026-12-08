@@ -121,13 +121,18 @@ fn source_files(g: &Game) -> Vec<PathBuf> {
     match g.system.as_str() {
         "gba" | "nds" | "3ds" => vec![p],
         "wine" | "native" => {
-            let Some(pbs) = p.parent().map(|d| d.join("PBS")) else { return Vec::new() };
-            let mut v: Vec<PathBuf> = std::fs::read_dir(&pbs).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| {
+            let Some(dir) = p.parent() else { return Vec::new() };
+            let mut v: Vec<PathBuf> = std::fs::read_dir(dir.join("PBS")).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| {
                 let n = f.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-                n.ends_with(".txt") && (n.starts_with("pokemon") || n.starts_with("moves") || n == "encounters.txt")
+                n.ends_with(".txt") && (n.starts_with("pokemon") || n.starts_with("moves") || n == "encounters.txt" || n == "map_metadata.txt")
             }).collect();
             v.sort();
-            if v.iter().any(|f| f.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("pokemon"))) { v } else { Vec::new() }
+            let species_pbs = v.iter().any(|f| f.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("pokemon")));
+            // The compiled data, for games without PBS files (and their places and names).
+            const DATA: [&str; 7] = ["messages.dat", "english.dat", "dexdata.dat", "species.dat", "mons.dat", "MapInfos.rxdata", "encounters.dat"];
+            v.extend(DATA.iter().map(|f| dir.join("Data").join(f)).filter(|f| f.exists()));
+            let species_data = ["dexdata.dat", "species.dat", "mons.dat"].iter().any(|f| dir.join("Data").join(f).exists());
+            if species_pbs || species_data { v } else { Vec::new() }
         }
         _ => Vec::new(),
     }
@@ -266,11 +271,11 @@ fn read_game(g: &Game, files: &[PathBuf]) -> Option<GameDex> {
         "gba" => gba_dex(&std::fs::read(&files[0]).ok()?),
         "nds" => nds_dex(&files[0]),
         "3ds" => ctr_dex(&files[0]),
-        _ => essentials_dex(files),
+        _ => essentials_dex(files).or_else(|| compiled_dex(&expand(&g.path).parent()?.to_path_buf())),
     }?;
     // Where each species is found, from the wild-encounter reader (GBA and Black /
-    // White games and hacks; Essentials games read their own encounters.txt).
-    if matches!(g.system.as_str(), "gba" | "nds") {
+    // White games and hacks, Essentials games).
+    if matches!(g.system.as_str(), "gba" | "nds" | "wine" | "native") {
         if let Ok(locs) = crate::routes::offline(g) {
             let by_name = name_index(&d);
             for l in locs {
@@ -1163,7 +1168,7 @@ fn official_dex(g: &Game) -> Option<GameDex> {
     Some(d)
 }
 
-// ---- Essentials: PBS/pokemon*.txt, moves*.txt and encounters.txt -------------------
+// ---- Essentials: PBS/pokemon*.txt and moves*.txt, else the compiled data -------------------
 
 fn type_named(s: &str) -> Option<u8> {
     let s = s.trim().to_uppercase();
@@ -1209,9 +1214,9 @@ fn essentials_dex(files: &[PathBuf]) -> Option<GameDex> {
     let dexm = crate::bank::dex::dex();
     let move_name = |i: &str| move_names.get(i.trim()).cloned().or_else(|| dexm.move_from_ident(i)).unwrap_or_else(|| crate::bank::dex::humanize(i.trim()));
 
-    // Species, in file order: (internal name, species). Old style sections are numbers
-    // with an InternalName line; new style sections are the internal name.
-    let mut list: Vec<(String, Species)> = Vec::new();
+    // Species, in file order. Old style sections are numbers with an InternalName line;
+    // new style sections are the internal name.
+    let mut list: Vec<Species> = Vec::new();
     for text in read(&crate::bank::essentials::is_species_file) {
         for sec in crate::bank::essentials::pbs_sections(&text) {
             let internal = sec.get("InternalName").map(str::to_string).unwrap_or_else(|| if sec.head.parse::<u32>().is_ok() { String::new() } else { sec.head.clone() });
@@ -1238,41 +1243,46 @@ fn essentials_dex(files: &[PathBuf]) -> Option<GameDex> {
                 s.learnset = f.chunks_exact(2).filter_map(|c| Some((c[0].trim().parse().ok()?, move_name(c[1])))).collect();
             }
             s.entry = sec.get("Pokedex").map(tidy);
-            list.push((internal, s));
+            list.push(s);
         }
     }
     if list.is_empty() {
         return None;
     }
-    let names: Vec<String> = list.iter().map(|(_, s)| s.name.clone()).collect();
+    let names: Vec<String> = list.iter().map(|s| s.name.clone()).collect();
     let keys = keys_for(&names);
     let mut d = GameDex { moves, ..Default::default() };
-    let mut by_internal: HashMap<String, u32> = HashMap::new();
-    for ((i, s), k) in list.into_iter().zip(keys) {
+    for (s, k) in list.into_iter().zip(keys) {
         let Some(k) = k else { continue };
-        by_internal.insert(i.to_uppercase(), k);
         d.species.insert(k, s);
     }
-    // encounters.txt: a map line ("003 # Pueblo Lienzo" / "[166] # Sunshine Fields"),
-    // then lines naming species by their internal names.
-    for text in read(&|n: &str| n == "encounters.txt") {
-        let mut place = String::new();
-        for l in text.lines() {
-            let l = l.trim().trim_start_matches('\u{feff}');
-            let head = l.trim_start_matches('[');
-            if head.chars().next().is_some_and(|c| c.is_ascii_digit()) && l.contains('#') && !l.contains(',') {
-                place = l.split_once('#').map(|(_, n)| n.trim().to_string()).unwrap_or_default();
-                continue;
-            }
-            for tok in l.split(',') {
-                if let Some(&k) = by_internal.get(&tok.trim().to_uppercase()) {
-                    let sp = d.species.get_mut(&k).unwrap();
-                    if !place.is_empty() && !sp.places.contains(&place) {
-                        sp.places.push(place.clone());
-                    }
-                }
-            }
-        }
+    Some(d)
+}
+
+/// An Essentials game's Dex from its compiled data (no PBS files: GS Vitro, Reborn,
+/// Rejuvenation); see `bank::essentials_data::species`.
+fn compiled_dex(dir: &Path) -> Option<GameDex> {
+    use crate::bank::essentials_data::{species, Messages};
+    let list = species(dir, &Messages::load(dir));
+    if list.is_empty() {
+        return None;
+    }
+    let dexm = crate::bank::dex::dex();
+    let move_name = |i: &str| dexm.move_from_ident(i).unwrap_or_else(|| crate::bank::dex::humanize(i));
+    let names: Vec<String> = list.iter().map(|s| s.name.clone()).collect();
+    let mut d = GameDex::default();
+    for (s, k) in list.into_iter().zip(keys_for(&names)) {
+        let Some(k) = k else { continue };
+        let mut it = s.types.iter().filter_map(|t| type_named(t));
+        let types = it.next().map(|a| (a, it.next().unwrap_or(a)));
+        d.species.insert(k, Species {
+            name: s.name,
+            entry: s.entry.as_deref().map(tidy),
+            stats: s.stats,
+            types,
+            learnset: s.learnset.iter().map(|(l, m)| (*l, move_name(m))).collect(),
+            places: Vec::new(),
+        });
     }
     Some(d)
 }

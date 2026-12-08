@@ -148,9 +148,8 @@ fn steam_running() -> bool {
 
 /// Every Steam shortcuts.vdf on this machine.
 fn shortcut_files() -> Vec<PathBuf> {
-    let h = home();
     let mut out: Vec<PathBuf> = Vec::new();
-    for root in [h.join(".steam/steam"), h.join(".local/share/Steam"), h.join(".var/app/com.valvesoftware.Steam/.local/share/Steam")] {
+    for root in crate::config::steam_roots() {
         for u in std::fs::read_dir(root.join("userdata")).into_iter().flatten().flatten() {
             let f = u.path().join("config/shortcuts.vdf");
             if let Ok(c) = f.canonicalize() {

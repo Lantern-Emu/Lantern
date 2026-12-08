@@ -1,16 +1,22 @@
 //! Lantern's features for PC fan games built on RPG Maker XP + mkxp-z (Pokémon Essentials):
-//! speed-up, pausing behind Lantern's menu, and live map / party / wild Pokémon.
+//! speed-up, pausing behind Lantern's menu, soft reset from it, and live map / party / wild Pokémon.
 //!
 //! mkxp-z runs any "preloadScript" from mkxp.json before the game's own scripts, so
 //! Lantern drops `lantern_hook.rb` next to the game and adds it there (mkxp.json is backed
-//! up to mkxp.json.lantern-bak first; `lantern --pc-unhook` puts it back). The script wraps
+//! up to mkxp.json.lantern-bak first; `lantern --pc-unhook` puts it back). It also turns off
+//! mkxp-z's own reset key there, because builds like Rejuvenation's reset on the controller's
+//! Guide button, which is Lantern's menu button; Lantern's menu has Soft reset instead. The script wraps
 //! Graphics.update and talks to Lantern through two small files in
-//! ~/.local/share/lantern/live/: `<game>.cmd` (speed / pause, written by Lantern) and
+//! ~/.local/share/lantern/live/: `<game>.cmd` (speed / pause / reset, written by Lantern) and
 //! `<game>.state` (map, party, wild Pokémon, written by the game). It does nothing unless
 //! Lantern started the game (LANTERN_LIVE is set), and every part of it fails quietly.
 
 use crate::config::{data_dir, expand, write_atomic, Game};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Soft resets asked for since the game started; the hook resets when this changes.
+static RESETS: AtomicU32 = AtomicU32::new(0);
 
 pub const HOOK_RB: &str = r#"# Added by Lantern: speed-up, pause and live map / party / wild Pokemon for Lantern's menu.
 # It only runs when Lantern starts the game. Remove it with `lantern --pc-unhook`.
@@ -18,6 +24,8 @@ module LanternHook
   @dir = (ENV['LANTERN_LIVE'] || '').to_s
   @speed = 1
   @paused = false
+  @resets = nil
+  @reset = false
   @n = 0
   @menu = 0
   @last = nil
@@ -35,6 +43,9 @@ module LanternHook
         case k
         when 'speed' then @speed = [[v.to_i, 1].max, 16].min
         when 'pause' then @paused = (v == '1')
+        when 'reset'
+          @reset = true if @resets && v.to_i != @resets
+          @resets = v.to_i
         end
       end
     rescue StandardError
@@ -144,6 +155,10 @@ module LanternHook
         end
         (Graphics.frame_count = fc) rescue nil if fc
       end
+      if @reset && defined?(Reset)
+        @reset = false
+        raise Reset
+      end
       if @speed > 1 && @n % @speed != 0
         (Graphics.frame_count += 1) rescue nil
         return
@@ -182,14 +197,58 @@ end
 "#;
 
 const BACKUP: &str = "mkxp.json.lantern-bak";
+/// Turns off mkxp-z's reset key (F12, and Guide in some builds).
+const NO_RESET: &str = "\"enableReset\": false,";
+
+fn is_active(l: &str) -> bool {
+    !l.trim_start().starts_with("//")
+}
+
+fn active_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().filter(|l| is_active(l))
+}
+
+/// Adds a line at the top of mkxp.json's settings block.
+fn insert_setting(text: &str, line: &str) -> Result<String, String> {
+    let at = text.find('{').ok_or("mkxp.json has no settings block")?;
+    Ok(format!("{}\n    {line}{}", &text[..=at], &text[at + 1..]))
+}
 
 fn game_dir(g: &Game) -> Option<PathBuf> {
     expand(&g.path).parent().map(Path::to_path_buf)
 }
 
-/// Can Lantern hook this game (an mkxp-z game: it has an mkxp.json)?
+/// RPG Maker XP's own player ("RGSS Player", under 1 MB): it runs the game's scripts as
+/// they are and reads no mkxp.json, so the hook can't load in it.
+pub fn is_rgss_player(exe: &Path) -> bool {
+    std::fs::metadata(exe).is_ok_and(|m| m.len() < 1 << 20) && std::fs::read(exe).is_ok_and(|b| b.windows(11).any(|w| w == b"RGSS Player"))
+}
+
+/// The program to start a PC game with. Essentials games often ship RPG Maker XP's
+/// player next to an mkxp-z build (GameOld.exe / Game_Vanilla.exe beside Game.exe, the
+/// latter even on Ruby 1.8): when the library points at the player, the mkxp-z build in
+/// the same folder runs instead, so the hook loads.
+pub fn launch_exe(g: &Game) -> PathBuf {
+    let exe = expand(&g.path);
+    let Some(dir) = exe.parent().filter(|d| d.join("mkxp.json").exists()) else { return exe };
+    if !is_rgss_player(&exe) {
+        return exe;
+    }
+    let mut others: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| *p != exe && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) && !is_rgss_player(p))
+        .collect();
+    others.sort();
+    others.into_iter().find(|p| std::fs::read(p).is_ok_and(|b| b.windows(9).any(|w| w == b"mkxp.json"))).unwrap_or(exe)
+}
+
+/// Can Lantern hook this game (it runs on mkxp-z: an mkxp.json, and not RPG Maker XP's
+/// own player)?
 pub fn supported(g: &Game) -> bool {
-    matches!(g.system.as_str(), "wine" | "native") && game_dir(g).map(|d| d.join("mkxp.json").exists()).unwrap_or(false)
+    matches!(g.system.as_str(), "wine" | "native") && game_dir(g).is_some_and(|d| d.join("mkxp.json").exists()) && !is_rgss_player(&launch_exe(g))
 }
 
 fn safe(s: &str) -> String {
@@ -201,6 +260,24 @@ pub fn live_base(g: &Game) -> PathBuf {
     data_dir().join("live").join(safe(&g.title))
 }
 
+/// mkxp.json with Lantern's hook added and mkxp-z's reset key off.
+fn hooked_json(text: &str) -> Result<String, String> {
+    let mut new = text.to_string();
+    if !new.contains("lantern_hook.rb") {
+        // Another active preloadScript line: don't fight the game's own setup.
+        if active_lines(&new).any(|l| l.contains("\"preloadScript\"")) {
+            return Err("this game already uses its own preload script, so Lantern left it alone".into());
+        }
+        new = insert_setting(&new, "\"preloadScript\": [\"lantern_hook.rb\"],")?;
+    }
+    if !new.contains(NO_RESET) {
+        // The game's own setting would win over ours, so comment it out.
+        new = new.lines().map(|l| if is_active(l) && l.contains("\"enableReset\"") { format!("//{l}") } else { l.to_string() }).collect::<Vec<_>>().join("\n");
+        new = insert_setting(&new, NO_RESET)?;
+    }
+    Ok(new)
+}
+
 /// Puts the hook in place (idempotent). Returns the value for LANTERN_LIVE.
 pub fn install(g: &Game) -> Result<String, String> {
     let dir = game_dir(g).ok_or("no game folder")?;
@@ -210,22 +287,18 @@ pub fn install(g: &Game) -> Result<String, String> {
     if std::fs::read_to_string(&rb).ok().as_deref() != Some(HOOK_RB) {
         write_atomic(&rb, HOOK_RB.as_bytes()).map_err(|e| format!("couldn't add lantern_hook.rb: {e}"))?;
     }
-    if !text.contains("lantern_hook.rb") {
-        // Another active preloadScript line: don't fight the game's own setup.
-        if text.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("\"preloadScript\"")) {
-            return Err("this game already uses its own preload script, so Lantern left it alone".into());
-        }
+    let new = hooked_json(&text)?;
+    if new != text {
         if !dir.join(BACKUP).exists() {
             write_atomic(&dir.join(BACKUP), text.as_bytes()).map_err(|e| e.to_string())?;
         }
-        let at = text.find('{').ok_or("mkxp.json has no settings block")?;
-        let new = format!("{}\n    \"preloadScript\": [\"lantern_hook.rb\"],{}", &text[..=at], &text[at + 1..]);
         write_atomic(&json, new.as_bytes()).map_err(|e| e.to_string())?;
     }
     let base = live_base(g);
     std::fs::create_dir_all(base.parent().unwrap()).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(base.with_extension("state"));
-    write_atomic(&base.with_extension("cmd"), b"speed 1\npause 0\n").map_err(|e| e.to_string())?;
+    RESETS.store(0, Ordering::Relaxed);
+    send(g, 1, false);
     let s = base.to_string_lossy().into_owned();
     // Wine sees the Linux file system as drive Z:.
     Ok(if g.system == "wine" { format!("Z:{s}") } else { s })
@@ -285,7 +358,14 @@ pub fn read_state(g: &Game) -> Option<LiveState> {
 }
 
 pub fn send(g: &Game, speed: u32, paused: bool) {
-    let _ = write_atomic(&live_base(g).with_extension("cmd"), format!("speed {speed}\npause {}\n", paused as u8).as_bytes());
+    let resets = RESETS.load(Ordering::Relaxed);
+    let _ = write_atomic(&live_base(g).with_extension("cmd"), format!("speed {speed}\npause {}\nreset {resets}\n", paused as u8).as_bytes());
+}
+
+/// Resumes the game with a soft reset (back to its title screen).
+pub fn soft_reset(g: &Game, speed: u32) {
+    RESETS.fetch_add(1, Ordering::Relaxed);
+    send(g, speed, false);
 }
 
 /// "Land" / :LandMorning / "OldRod" -> words for the menu.
@@ -314,5 +394,50 @@ pub fn method_words(m: &str) -> String {
             }
             out
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hooked_json_adds_hook_and_turns_reset_off_once() {
+        let orig = "{\n  \"rgssVersion\": 1,\n  \"enableReset\": true,\n  // \"preloadScript\": [],\n}\n";
+        let once = hooked_json(orig).unwrap();
+        assert!(once.contains("\"preloadScript\": [\"lantern_hook.rb\"],"));
+        assert!(once.contains(NO_RESET));
+        assert!(once.contains("//  \"enableReset\": true,"));
+        assert_eq!(hooked_json(&once).unwrap(), once);
+        assert!(hooked_json("{\n \"preloadScript\": [\"x.rb\"],\n}").is_err());
+    }
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+
+    #[test]
+    fn rgss_player_gives_way_to_the_mkxp_build_beside_it() {
+        let d = std::env::temp_dir().join(format!("lantern-pchook-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("GameOld.exe"), b"MZ...RGSS Player...").unwrap();
+        std::fs::write(d.join("Game.exe"), b"MZ...reads mkxp.json...").unwrap();
+        std::fs::write(d.join("Setup.exe"), b"MZ...").unwrap();
+        let g = |exe: &str| Game { system: "wine".into(), path: d.join(exe).to_string_lossy().into_owned(), ..Default::default() };
+        // No mkxp.json: the game is left as it is.
+        assert_eq!(launch_exe(&g("GameOld.exe")), d.join("GameOld.exe"));
+        assert!(!supported(&g("GameOld.exe")));
+        std::fs::write(d.join("mkxp.json"), b"{}").unwrap();
+        assert!(is_rgss_player(&d.join("GameOld.exe")) && !is_rgss_player(&d.join("Game.exe")));
+        assert_eq!(launch_exe(&g("GameOld.exe")), d.join("Game.exe"));
+        assert_eq!(launch_exe(&g("Game.exe")), d.join("Game.exe"));
+        assert!(supported(&g("GameOld.exe")));
+        // Only the player: nothing to switch to, so no hook.
+        std::fs::remove_file(d.join("Game.exe")).unwrap();
+        assert_eq!(launch_exe(&g("GameOld.exe")), d.join("GameOld.exe"));
+        assert!(!supported(&g("GameOld.exe")));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

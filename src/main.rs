@@ -26,7 +26,9 @@ mod gfx;
 mod glctx;
 mod cutecharm;
 mod gifts;
+mod giftshiny;
 mod hunt;
+mod hypr;
 mod huntcount;
 mod nuzlocke;
 mod official;
@@ -436,6 +438,8 @@ struct Session {
     battle_check: Instant,
     /// The wild Pokémon last checked for shininess (its personality value).
     wild_seen: Option<u32>,
+    /// Shiny starters and gifts (giftshiny.rs).
+    gift_watch: giftshiny::GiftWatch,
     /// Why the pause menu opened by itself: a shiny appeared.
     shiny_alert: Option<String>,
     /// The Nuzlocke run for this game and save profile (nuzlocke.rs).
@@ -596,6 +600,7 @@ impl Session {
             battle: None,
             battle_check: Instant::now(),
             wild_seen: None,
+            gift_watch: giftshiny::GiftWatch::default(),
             shiny_alert: None,
             nuz: nuzlocke::Tracker::load(&nuz_key),
             counter: huntcount::Hunts::load(&nuz_key),
@@ -1471,11 +1476,20 @@ impl Session {
             if self.wild_seen != Some(m.pid) {
                 self.wild_seen = Some(m.pid);
                 self.counter.bump(huntcount::Method::Encounters, 1);
-                if m.shiny {
+                if m.shiny && self.gift_watch.claim(m.pid) {
                     found.push((1, m.species));
                 }
             }
         }
+        let gifts = match self.guide.gift_watch() {
+            Some(giftshiny::Watch::Memory(f)) => {
+                let max = if self.guide.version.is_some() { 649 } else { 2047 };
+                self.gift_watch.poll(&mut self.core, f, self.guide.player, self.guide.save_at, max)
+            }
+            Some(giftshiny::Watch::Party) => self.gift_watch.party(&self.guide.party),
+            None => Vec::new(),
+        };
+        found.extend(gifts.iter().map(|m| (1, m.species)));
         if let Some(h) = &mut self.hunt {
             h.set_party(&self.guide.party);
             found.extend(h.take_shinies().into_iter().map(|(game, m)| (game, m.species)));
@@ -2389,6 +2403,10 @@ enum Mode {
         /// The game's menu-key counter last seen (F10 in a hooked game opens the menu).
         menu_seen: u32,
         checked: Instant,
+        /// The game's window on Hyprland while the menu is over it (hypr.rs).
+        wm: Option<hypr::GameWindow>,
+        /// Frames until the menu's window is brought to the front (once it's on screen).
+        raise_in: u8,
     },
     Bank(Box<bank_ui::BankView>),
     Add(Box<add_ui::AddView>),
@@ -2905,6 +2923,7 @@ impl App {
                     self.toast(format!("Missing: {}", path.display()));
                     return None;
                 }
+                let path = pchook::launch_exe(&game);
                 let dir = path.parent().map(Path::to_path_buf).unwrap_or_else(|| ".".into());
                 // Windows runs .exe games directly; elsewhere they go through Wine.
                 let mut cmd = if game.system == "wine" && !cfg!(windows) {
@@ -2944,7 +2963,7 @@ impl App {
                 match cmd.spawn() {
                     Ok(child) => {
                         self.gfx.canvas.window_mut().hide();
-                        Some(Mode::External { child, idx, started: Instant::now(), hooked, overlay: None, speed: 1, menu_seen: 0, checked: Instant::now() })
+                        Some(Mode::External { child, idx, started: Instant::now(), hooked, overlay: None, speed: 1, menu_seen: 0, checked: Instant::now(), wm: None, raise_in: 0 })
                     }
                     Err(e) => {
                         self.toast(format!("Could not start {}: {e}", game.title));
@@ -3381,7 +3400,7 @@ fn build_missing(lib: &Library, verbose: bool) -> Result<(), String> {
 
 /// Lantern's menu over a PC game.
 fn pc_menu_items(hooked: bool) -> Vec<&'static str> {
-    if hooked { vec!["Resume", "Speed", "Quit game"] } else { vec!["Resume", "Quit game"] }
+    if hooked { vec!["Resume", "Speed", "Soft reset", "Quit game"] } else { vec!["Resume", "Quit game"] }
 }
 
 fn draw_pc_overlay(gfx: &mut Gfx, game: &Game, sel: usize, speed: u32, hooked: bool, st: Option<&pchook::LiveState>, xbox: bool) {
@@ -3414,6 +3433,7 @@ fn draw_pc_overlay(gfx: &mut Gfx, game: &Game, sel: usize, speed: u32, hooked: b
     let note = match (hooked, pc_menu_items(hooked).get(sel).copied()) {
         (_, Some("Resume")) => "Back to the game. The game is paused while this menu is open.".to_string(),
         (_, Some("Speed")) => "Runs the game faster: Normal → 2× → 3× → 4× → 8×. It stays on until you change it here.".to_string(),
+        (_, Some("Soft reset")) => "Goes back to the game's title screen. Anything since your last in-game save is lost.".to_string(),
         (_, Some("Quit game")) => "Closes the game. Anything since your last in-game save is lost.".to_string(),
         _ => String::new(),
     };
@@ -3983,7 +4003,7 @@ fn run() -> Result<(), String> {
             if let Some(cmd) = test_ext.take() {
                 if let Ok(child) = Command::new("sh").arg("-c").arg(&cmd).spawn() {
                     app.gfx.canvas.window_mut().hide();
-                    mode = Mode::External { child, idx: app.sel, started: Instant::now(), hooked: false, overlay: None, speed: 1, menu_seen: 0, checked: Instant::now() };
+                    mode = Mode::External { child, idx: app.sel, started: Instant::now(), hooked: false, overlay: None, speed: 1, menu_seen: 0, checked: Instant::now(), wm: None, raise_in: 0 };
                 }
             }
         }
@@ -3995,7 +4015,7 @@ fn run() -> Result<(), String> {
         last = now;
 
         // External game: wait for it, then come back.
-        if let Mode::External { child, idx, started, hooked, overlay, speed, menu_seen, checked } = &mut mode {
+        if let Mode::External { child, idx, started, hooked, overlay, speed, menu_seen, checked, wm, raise_in } = &mut mode {
             let game = app.lib.games[*idx].clone();
             let mut open = false;
             let mut navs = Vec::new();
@@ -4039,12 +4059,17 @@ fn run() -> Result<(), String> {
                 if *hooked {
                     pchook::send(&game, *speed, true);
                 }
+                *wm = hypr::game_window();
+                if let Some(g) = wm {
+                    hypr::before_menu(g);
+                }
                 let fullscreen = !windowed;
                 match make_gfx(&video, !fullscreen) {
                     Ok(g) => {
                         drop(std::mem::replace(&mut app.gfx, g));
                         app.arts = load_arts(&app.gfx, &app.lib.games);
                         *overlay = Some(0);
+                        *raise_in = 3;
                     }
                     Err(e) => eprintln!("lantern: couldn't open the menu over the game ({e})"),
                 }
@@ -4068,6 +4093,10 @@ fn run() -> Result<(), String> {
                                 };
                                 pchook::send(&game, *speed, true);
                             }
+                            "Soft reset" => {
+                                pchook::soft_reset(&game, *speed);
+                                resume = true;
+                            }
                             "Quit game" => {
                                 if game.system == "wine" && !cfg!(windows) {
                                     let prefix = expand(game.prefix.as_deref().unwrap_or(&app.lib.wine_prefix));
@@ -4087,6 +4116,9 @@ fn run() -> Result<(), String> {
                     }
                     *overlay = None;
                     app.gfx.canvas.window_mut().hide();
+                    if let Some(g) = wm.take() {
+                        hypr::back_to_game(&g);
+                    }
                 } else {
                     let st = if *hooked { pchook::read_state(&game) } else { None };
                     app.gfx.update_scale(); // the window may have just gone fullscreen
@@ -4100,6 +4132,12 @@ fn run() -> Result<(), String> {
                         }
                     }
                     app.gfx.present();
+                    if *raise_in > 0 {
+                        *raise_in -= 1;
+                        if *raise_in == 0 {
+                            hypr::raise_menu();
+                        }
+                    }
                     std::thread::sleep(Duration::from_millis(16));
                     continue;
                 }

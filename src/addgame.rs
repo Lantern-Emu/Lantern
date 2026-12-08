@@ -359,9 +359,7 @@ fn detect_pc(dir: &Path, exe: Option<&Path>) -> Result<Detected, String> {
         return Err(format!("{} sits in {name}, not a game folder of its own: put the game in its own folder, then add that folder", exe.file_name().unwrap_or_default().to_string_lossy()));
     }
     let essentials = crate::bank::essentials::is_essentials(&game_dir);
-    let ini_title = std::fs::read_to_string(game_dir.join("Game.ini"))
-        .ok()
-        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("Title=").map(|s| s.trim().to_string())));
+    let ini_title = crate::bank::essentials::game_title(&game_dir);
     let native = ext(&exe) == "appimage" || read_head(&exe, 4) == b"\x7fELF";
     let title = ini_title.unwrap_or_else(|| clean_title(&top.file_name().unwrap_or_default().to_string_lossy()));
     let dest = if top.starts_with(games_dir()) { top.clone() } else { fan_games_dir().join(top.file_name().unwrap_or_default()) };

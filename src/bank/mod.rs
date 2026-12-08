@@ -7,6 +7,7 @@
 pub mod analyze;
 pub mod dex;
 pub mod essentials;
+pub mod essentials_data;
 pub mod evolve;
 pub mod gen3;
 pub mod convert;
@@ -249,7 +250,7 @@ fn save_file(lib: &Library, g: &Game) -> Option<PathBuf> {
             let prefix = (g.system == "wine").then(|| expand(g.prefix.as_deref().unwrap_or(&lib.wine_prefix)));
             essentials::save_candidates(&dir, prefix.as_deref())
                 .into_iter()
-                .find(|p| p.exists())
+                .next()
                 .or_else(|| pc_save_candidates(lib, g).into_iter().next())
         }
         _ => None,
@@ -662,7 +663,7 @@ fn scan_known(lib: &Library, g: &Game) -> GameReport {
             let mut r = GameReport::new(g, Kind::FanGame, "Essentials");
             let prefix = (g.system == "wine")
                 .then(|| expand(g.prefix.as_deref().unwrap_or(&lib.wine_prefix)));
-            let found = essentials::save_candidates(&dir, prefix.as_deref()).into_iter().find(|p| p.exists());
+            let found = essentials::save_candidates(&dir, prefix.as_deref()).into_iter().next();
             let Some(save) = found else {
                 r.note = Some("no save yet".into());
                 return r;

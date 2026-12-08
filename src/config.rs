@@ -8,6 +8,12 @@ pub fn home() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| "/".into())
 }
 
+/// Steam's install folders on this machine (native, the ~/.steam link, Flatpak).
+pub fn steam_roots() -> Vec<PathBuf> {
+    let h = home();
+    vec![h.join(".steam/steam"), h.join(".local/share/Steam"), h.join(".var/app/com.valvesoftware.Steam/.local/share/Steam")]
+}
+
 pub fn expand(p: &str) -> PathBuf {
     if let Some(rest) = p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
         home().join(rest)

@@ -34,7 +34,7 @@ move them between games from FireRed to Ultra Sun.
 ## Highlights
 
 **🎮 Play**
-- GBA, DS and 3DS games inside Lantern (mGBA, melonDS, Azahar); PC fan games (RPG Maker / Essentials) natively or through Wine, with Lantern's menu and a 2×–8× speed-up over them.
+- GBA, DS and 3DS games inside Lantern (mGBA, melonDS, Azahar); PC fan games (RPG Maker / Essentials) natively or through Wine, with Lantern's menu, a 2×–8× speed-up and Soft reset over them (on Hyprland too).
 - Save states (5 slots per save, asks before replacing one), fast-forward (2×–8×, Max), soft reset, DS screens side by side or stacked.
 - Several saves per game (★ the one you play): start a new one from the game menu and nickname each.
 - Google Drive save sync (game menu → Misc., or Settings → Google Drive saves): carry saves between computers and a Steam Deck ([docs/SYNC.md](docs/SYNC.md)).
@@ -42,9 +42,10 @@ move them between games from FireRed to Ultra Sun.
 - Shiny hunt: 2–9 copies of a GBA or DS game (2 or 4 of a 3DS game) side by side, each a few frames apart; keep the one that hits.
 - Pause → Hunt counter: several hunts per save, each counting soft resets (counted as you reset, the game's own reset buttons too) or wild encounters (counted where battles are read); = adds one by hand; the count shows over the game.
 - A shiny wild Pokémon, in your game or any shiny-hunt copy, pauses the game with a notice saying which game and turns fast-forward off (FireRed, LeafGreen, Emerald and every official DS and 3DS game).
+- A shiny starter or gift does the same the moment the game makes it, in every official game: HeartGold / SoulSilver make all three starters when the choice opens, so a shiny one you weren't hunting can still be picked.
 
 **🗺️ Route guide**
-- Every wild Pokémon in every official game, FireRed to Ultra Sun, offline; browsable from the library with icons (Y for shiny ones), levels and encounter-rate bars, in two columns on wide screens.
+- Every wild Pokémon in every official game, FireRed to Ultra Sun, and in Essentials fan games (read from their own files), offline; browsable from the library with icons (Y for shiny ones), levels and encounter-rate bars, in two columns on wide screens.
 - A side panel follows your place and party live (FireRed, HeartGold, Black, Y, Sun and more), and reads hacks' own data (Blaze Black, Heartfelt Gold, Unbound).
 
 **⚔️ Nuzlocke, battles, Discord** ([Nuzlocke guide](docs/NUZLOCKE.md), [Discord guide](docs/DISCORD.md))
