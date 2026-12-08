@@ -106,6 +106,8 @@ pub fn is_essentials(game_dir: &Path) -> bool {
 /// "[PIKACHU,1]") and its Key = Value lines, in order.
 pub struct PbsSection {
     pub head: String,
+    /// What follows the head's comma ("[VULPIX,1]": "1"), if anything.
+    pub sub: Option<String>,
     pub fields: Vec<(String, String)>,
 }
 
@@ -119,7 +121,11 @@ pub fn pbs_sections(text: &str) -> Vec<PbsSection> {
             continue;
         }
         if let Some(h) = l.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
-            out.push(PbsSection { head: h.split(',').next().unwrap_or(h).trim().to_string(), fields: Vec::new() });
+            let (head, sub) = match h.split_once(',') {
+                Some((a, b)) => (a, Some(b.trim().to_string())),
+                None => (h, None),
+            };
+            out.push(PbsSection { head: head.trim().to_string(), sub, fields: Vec::new() });
         } else if let (Some(sec), Some((k, v))) = (out.last_mut(), l.split_once('=')) {
             sec.fields.push((k.trim().to_string(), v.trim().to_string()));
         }
@@ -131,6 +137,21 @@ impl PbsSection {
     pub fn get(&self, key: &str) -> Option<&str> {
         self.fields.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
     }
+
+    /// A forms file's section: (species' internal name, form number), from "[VULPIX,1]"
+    /// or older games' "[VULPIX-1]".
+    pub fn form_of(&self) -> Option<(&str, u16)> {
+        match &self.sub {
+            Some(n) => Some((self.head.as_str(), n.parse().ok()?)),
+            None => self.head.rsplit_once('-').and_then(|(a, n)| Some((a, n.trim().parse().ok()?))),
+        }
+    }
+}
+
+/// Is this PBS file (lower-case name) one of alternate forms? pokemonforms.txt,
+/// pokemon_forms.txt and add-ons like pokemon_forms_Gen_9_Pack.txt.
+pub fn is_forms_file(name: &str) -> bool {
+    name.starts_with("pokemon") && name.ends_with(".txt") && name.contains("form") && !name.contains("metrics")
 }
 
 /// Is this PBS file (lower-case name) one of species? pokemon.txt and add-ons like

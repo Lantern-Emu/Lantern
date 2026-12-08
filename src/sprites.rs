@@ -55,15 +55,23 @@ fn cached(title: &str, w: &Want) -> PathBuf {
     game_dir(title).join(format!("{}.png", w.key()))
 }
 
-/// An Essentials game's sprites cached before battlers followed its own numbering
-/// (wrong past #905 in Pokémon Z, Axon…): dropped once, to be read again.
-fn forget_national_numbering(title: &str) {
-    let mark = game_dir(title).join("pbs-numbers");
-    if !mark.exists() {
-        let _ = std::fs::remove_dir_all(game_dir(title));
-        let _ = std::fs::create_dir_all(game_dir(title));
-        let _ = std::fs::write(mark, b"");
+/// Drops a game's cached sprites once per `mark`, to be read again: Essentials sprites
+/// cached before battlers followed the game's own numbering ("pbs-numbers": wrong past
+/// #905 in Pokémon Z, Axon…) or before sheets were cut to their front ("sheet-quarters":
+/// Rejuvenation's showed all four views).
+fn forget_cached(title: &str, mark: &str) {
+    let mark = game_dir(title).join(mark);
+    if mark.exists() {
+        return;
     }
+    // Pictures and missing marks have an extension; the other marks don't, and stay.
+    for e in std::fs::read_dir(game_dir(title)).into_iter().flatten().flatten() {
+        if e.path().extension().is_some() {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    let _ = std::fs::create_dir_all(game_dir(title));
+    let _ = std::fs::write(mark, b"");
 }
 
 /// Forgets, once per `mark`, which sprites a game turned out not to have, so a reader
@@ -735,7 +743,10 @@ fn warm_from(lib: &Library, wants: Vec<(String, Want)>, official_only: bool) -> 
     Some(std::thread::spawn(move || {
         for (title, wants) in jobs {
             match games.iter().find(|g| g.title == title).and_then(source) {
-                Some(Source::Essentials(_)) => forget_national_numbering(&title),
+                Some(Source::Essentials(_)) => {
+                    forget_cached(&title, "pbs-numbers");
+                    forget_cached(&title, "sheet-quarters");
+                }
                 Some(Source::Gen5(_)) => retry_missing(&title, "gen5-added-species"),
                 _ => {}
             }
@@ -1201,7 +1212,8 @@ fn lookup(dir: &Path, name: &str) -> Option<PathBuf> {
 /// The species' front sprite from an Essentials game's Graphics folder. Newer games keep
 /// Graphics/Pokemon/Front/SPECIES.png (shinies in "Front shiny"); older ones
 /// Graphics/Battlers/025.png and 025s.png, numbered as the game's PBS numbers them
-/// (`nums`; the National Dex without one); Rejuvenation a folder per species.
+/// (`nums`; the National Dex without one); Rejuvenation a folder per species. Form n
+/// (`w.form`) is SPECIES_n.png, 025_n.png, 025s_n.png, or n.png in the species' folder.
 fn essentials_sprite(dir: &Path, nums: Option<&HashMap<String, u16>>, w: &Want) -> Option<RgbaImage> {
     let g = dir.join("Graphics");
     let sym = match w.national {
@@ -1209,11 +1221,12 @@ fn essentials_sprite(dir: &Path, nums: Option<&HashMap<String, u16>>, w: &Want) 
         Some(32) => "NIDORANmA".to_string(),
         _ => ident(&w.species).to_uppercase(),
     };
+    let f = if w.form > 0 { format!("_{}", w.form) } else { String::new() };
     let mut tries: Vec<PathBuf> = Vec::new();
     let pk = g.join("Pokemon");
     let front = if w.shiny { lookup(&pk, "Front shiny") } else { lookup(&pk, "Front") };
-    if let Some(f) = front {
-        tries.extend(lookup(&f, &format!("{sym}.png")));
+    if let Some(d) = front {
+        tries.extend(lookup(&d, &format!("{sym}{f}.png")));
     }
     let bat = g.join("Battlers");
     let own = match nums {
@@ -1222,21 +1235,62 @@ fn essentials_sprite(dir: &Path, nums: Option<&HashMap<String, u16>>, w: &Want) 
     };
     if let Some(n) = own {
         let s = if w.shiny { "s" } else { "" };
-        tries.extend(lookup(&bat, &format!("{n:03}{s}.png")));
+        tries.extend(lookup(&bat, &format!("{n:03}{s}{f}.png")));
         let sub = if w.shiny { "FrontShiny" } else { "Front" };
-        if let Some(f) = lookup(&bat, sub) {
-            tries.extend(lookup(&f, &format!("{n:03}.png")));
-            tries.extend(lookup(&f, &format!("{sym}.png")));
+        if let Some(d) = lookup(&bat, sub) {
+            tries.extend(lookup(&d, &format!("{n:03}{f}.png")));
+            tries.extend(lookup(&d, &format!("{sym}{f}.png")));
         }
     }
-    if let Some(f) = lookup(&bat, &ident(&w.species)) {
-        tries.extend(lookup(&f, if w.shiny { "0s.png" } else { "0.png" }));
-        if !w.shiny {
-            tries.extend(lookup(&f, "000.png"));
+    let mut sheet = None;
+    if let Some(d) = lookup(&bat, &ident(&w.species)) {
+        if w.shiny {
+            tries.extend(lookup(&d, &format!("{}s.png", w.form)));
+        }
+        sheet = lookup(&d, &format!("{}.png", w.form)).or_else(|| lookup(&d, &format!("{:03}.png", w.form)));
+    }
+    if let Some(img) = tries.iter().find_map(|p| image::open(p).ok()) {
+        return Some(first_frame(img.to_rgba8()));
+    }
+    // Rejuvenation keeps one 2×2 sheet per form: front and shiny front on top, their
+    // backs below.
+    let img = image::open(sheet?).ok()?.to_rgba8();
+    Some(sheet_quarter(img, w.shiny))
+}
+
+/// A fan game's own picture of form `w.form` (an Essentials game's battler), decoded
+/// once into the sprite cache.
+pub fn game_form_picture(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
+    let base = Want { female: false, gen: 0, ..w.clone() };
+    let path = game_dir(title).join(format!("{}-form{}.png", base.key(), w.form));
+    let none = path.with_extension("none");
+    if path.exists() {
+        return Some(path);
+    }
+    if none.exists() {
+        return None;
+    }
+    let Some(Source::Essentials(d)) = lib.games.iter().find(|g| g.title == title).and_then(source) else { return None };
+    let nums = crate::bank::essentials::species_numbers(&d);
+    let _ = std::fs::create_dir_all(game_dir(title));
+    match essentials_sprite(&d, nums.as_ref(), &base) {
+        Some(img) => img.save(&path).ok().map(|_| path),
+        None => {
+            let _ = std::fs::write(&none, b"");
+            None
         }
     }
-    let img = tries.iter().find_map(|p| image::open(p).ok())?.to_rgba8();
-    Some(first_frame(img))
+}
+
+/// The front (or shiny front) quarter of a square 2×2 sprite sheet; other pictures as
+/// they are.
+fn sheet_quarter(img: RgbaImage, shiny: bool) -> RgbaImage {
+    let (w, h) = img.dimensions();
+    if w != h || w < 128 {
+        return first_frame(img);
+    }
+    let half = w / 2;
+    image::imageops::crop_imm(&img, if shiny { half } else { 0 }, 0, half, half).to_image()
 }
 
 /// Animated sprites are strips of (nearly) square frames; keep the first. A strip isn't
@@ -1276,6 +1330,18 @@ mod tests {
         assert_eq!(dims(96, 96), (96, 96));
         assert_eq!(dims(100, 70), (100, 70));
         assert_eq!(dims(300, 100 + 40), (300, 140));
+    }
+
+    #[test]
+    fn sheet_quarter_takes_the_front() {
+        let mut img = RgbaImage::new(384, 384);
+        img.put_pixel(0, 0, Rgba([1, 0, 0, 255]));
+        img.put_pixel(192, 0, Rgba([2, 0, 0, 255]));
+        let front = sheet_quarter(img.clone(), false);
+        assert_eq!(front.dimensions(), (192, 192));
+        assert_eq!(front.get_pixel(0, 0)[0], 1);
+        assert_eq!(sheet_quarter(img, true).get_pixel(0, 0)[0], 2);
+        assert_eq!(sheet_quarter(RgbaImage::new(192, 64), false).dimensions(), (64, 64));
     }
 
     #[test]

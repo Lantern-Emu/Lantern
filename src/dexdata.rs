@@ -45,6 +45,24 @@ pub struct Species {
     /// Places it's found in this game.
     #[serde(default)]
     pub places: Vec<String>,
+    /// Alternate forms the game has (megas, regional forms…), read from its own data.
+    #[serde(default)]
+    pub forms: Vec<Form>,
+}
+
+/// One of a species' alternate forms in a game.
+#[derive(Serialize, Deserialize, Default, Clone)]
+pub struct Form {
+    /// The game's form number (its sprites are numbered by it).
+    pub index: u16,
+    /// As the game names it ("Alolan", "Mega Charizard X", "Aevian Form").
+    pub name: String,
+    #[serde(default)]
+    pub entry: Option<String>,
+    #[serde(default)]
+    pub stats: Option<[u8; 6]>,
+    #[serde(default)]
+    pub types: Option<(u8, u8)>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -140,7 +158,7 @@ fn source_files(g: &Game) -> Vec<PathBuf> {
 
 fn stamp(files: &[PathBuf]) -> String {
     // The version bumps when the reading changes, so old caches are read again.
-    let mut s = String::from("v6");
+    let mut s = String::from("v7");
     for p in files {
         let m = std::fs::metadata(p).ok();
         let size = m.as_ref().map(|m| m.len()).unwrap_or(0);
@@ -1216,7 +1234,21 @@ fn essentials_dex(files: &[PathBuf]) -> Option<GameDex> {
 
     // Species, in file order. Old style sections are numbers with an InternalName line;
     // new style sections are the internal name.
+    let types_of = |sec: &crate::bank::essentials::PbsSection| match sec.get("Types") {
+        Some(v) => {
+            let mut it = v.split(',').filter_map(type_named);
+            it.next().map(|a| (a, it.next().unwrap_or(a)))
+        }
+        None => sec.get("Type1").and_then(type_named).map(|a| (a, sec.get("Type2").and_then(type_named).unwrap_or(a))),
+    };
+    let stats_of = |sec: &crate::bank::essentials::PbsSection| {
+        let b: Vec<u8> = sec.get("BaseStats")?.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        // HP, Atk, Def, Speed, Sp. Atk, Sp. Def.
+        (b.len() == 6).then(|| [b[0], b[1], b[2], b[4], b[5], b[3]])
+    };
     let mut list: Vec<Species> = Vec::new();
+    // Each species' internal name (upper case), for its forms.
+    let mut internals: HashMap<String, usize> = HashMap::new();
     for text in read(&crate::bank::essentials::is_species_file) {
         for sec in crate::bank::essentials::pbs_sections(&text) {
             let internal = sec.get("InternalName").map(str::to_string).unwrap_or_else(|| if sec.head.parse::<u32>().is_ok() { String::new() } else { sec.head.clone() });
@@ -1224,30 +1256,37 @@ fn essentials_dex(files: &[PathBuf]) -> Option<GameDex> {
             if s.name.is_empty() {
                 s.name = crate::bank::dex::humanize(&internal);
             }
-            s.types = match sec.get("Types") {
-                Some(v) => {
-                    let mut it = v.split(',').filter_map(type_named);
-                    it.next().map(|a| (a, it.next().unwrap_or(a)))
-                }
-                None => sec.get("Type1").and_then(type_named).map(|a| (a, sec.get("Type2").and_then(type_named).unwrap_or(a))),
-            };
-            if let Some(v) = sec.get("BaseStats") {
-                let b: Vec<u8> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-                if b.len() == 6 {
-                    // HP, Atk, Def, Speed, Sp. Atk, Sp. Def.
-                    s.stats = Some([b[0], b[1], b[2], b[4], b[5], b[3]]);
-                }
-            }
+            s.types = types_of(&sec);
+            s.stats = stats_of(&sec);
             if let Some(v) = sec.get("Moves") {
                 let f: Vec<&str> = v.split(',').collect();
                 s.learnset = f.chunks_exact(2).filter_map(|c| Some((c[0].trim().parse().ok()?, move_name(c[1])))).collect();
             }
             s.entry = sec.get("Pokedex").map(tidy);
+            if !internal.is_empty() {
+                internals.entry(internal.to_uppercase()).or_insert(list.len());
+            }
             list.push(s);
         }
     }
     if list.is_empty() {
         return None;
+    }
+    // Forms say only what differs from the species (types, stats, entry).
+    for text in read(&crate::bank::essentials::is_forms_file) {
+        for sec in crate::bank::essentials::pbs_sections(&text) {
+            let Some((base, n)) = sec.form_of() else { continue };
+            let Some(&i) = internals.get(&base.trim().to_uppercase()) else { continue };
+            let s = &mut list[i];
+            if n == 0 || s.forms.iter().any(|f| f.index == n) {
+                continue;
+            }
+            let name = sec.get("FormName").or_else(|| sec.get("Name")).map(str::to_string).unwrap_or_else(|| format!("Form {n}"));
+            s.forms.push(Form { index: n, name, entry: sec.get("Pokedex").map(tidy), stats: stats_of(&sec).or(s.stats), types: types_of(&sec).or(s.types) });
+        }
+    }
+    for s in &mut list {
+        s.forms.sort_by_key(|f| f.index);
     }
     let names: Vec<String> = list.iter().map(|s| s.name.clone()).collect();
     let keys = keys_for(&names);
@@ -1275,6 +1314,11 @@ fn compiled_dex(dir: &Path) -> Option<GameDex> {
         let Some(k) = k else { continue };
         let mut it = s.types.iter().filter_map(|t| type_named(t));
         let types = it.next().map(|a| (a, it.next().unwrap_or(a)));
+        let pair_of = |t: &[String]| {
+            let mut it = t.iter().filter_map(|t| type_named(t));
+            it.next().map(|a| (a, it.next().unwrap_or(a)))
+        };
+        let forms = s.forms.iter().map(|f| Form { index: f.index, name: f.name.clone(), entry: f.entry.as_deref().map(tidy), stats: f.stats, types: pair_of(&f.types) }).collect();
         d.species.insert(k, Species {
             name: s.name,
             entry: s.entry.as_deref().map(tidy),
@@ -1282,6 +1326,7 @@ fn compiled_dex(dir: &Path) -> Option<GameDex> {
             types,
             learnset: s.learnset.iter().map(|(l, m)| (*l, move_name(m))).collect(),
             places: Vec::new(),
+            forms,
         });
     }
     Some(d)

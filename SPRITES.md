@@ -18,7 +18,7 @@ after that. Pokémon are matched by National Dex number and shininess (fakemon b
 | FireRed and GBA hacks built on it (Unbound…) | the ROM's sprite tables |
 | Diamond / Pearl / Platinum / HeartGold / SoulSilver and hacks | the ROM's sprite archive |
 | Black / White / Black 2 / White 2 and hacks | the ROM's sprite archive, hacks' added species too (Boundless Black 2: #650–1025), even under a game code of their own |
-| Pokémon Essentials fan games | the game's `Graphics` folder, numbered as its `PBS/pokemon.txt` numbers them (animated strips show their first frame) |
+| Pokémon Essentials fan games | the game's `Graphics` folder, numbered as its `PBS/pokemon.txt` numbers them (animated strips show their first frame; Rejuvenation's 2×2 sheets their front); a form's picture (`SPECIES_1.png`, `025_1.png`, Rejuvenation's `1.png`) for its own Dex's forms |
 | 3DS games, other GBA hacks | none: borrowed from another of your games (official first) |
 
 The main Dex borrows only from official games and hacks / fan games that agree with

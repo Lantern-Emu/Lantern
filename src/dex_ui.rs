@@ -13,7 +13,7 @@
 //! chip turns that off). The chips
 //! above the grid filter it (View / V jumps to them). The grid shows a page at a time;
 //! the triggers (PageUp / PageDown) turn it. The details beside the grid open out with X:
-//! the usual and shiny sprite (Y turns them), megas and regional forms, one coloured tab
+//! the usual and shiny sprite (Y turns them), forms (see forms_of), one coloured tab
 //! per game for its Dex entry and moves (LB / RB), and a collapsible move list.
 //! Opened out it's a page of its own: clicks on it don't close it (only the Less button,
 //! X or B), the wheel and the D-pad scroll it, and A or a click on a move opens its info
@@ -176,6 +176,41 @@ enum Focus {
     Detail(u8),
 }
 
+/// A form in the details: its label, pictures and, read from the game, its facts.
+#[derive(Clone)]
+struct FormCard {
+    label: String,
+    usual: Option<PathBuf>,
+    shiny: Option<PathBuf>,
+    facts: Option<dexdata::Form>,
+}
+
+/// A game's name for a form, made short like PokéSprite's labels: "Alolan Form" →
+/// "Alolan", "Mega Charizard X" → "Mega X"; unnamed ones "Form n".
+fn form_label(name: &str, species: &str, index: u16) -> String {
+    let sp = crate::bank::dex::ident(species);
+    let words: Vec<&str> = name.split_whitespace().filter(|w| crate::bank::dex::ident(w) != sp).collect();
+    let mut words = words.as_slice();
+    if words.last().is_some_and(|w| w.eq_ignore_ascii_case("form")) {
+        words = &words[..words.len() - 1];
+    }
+    if words.is_empty() { format!("Form {index}") } else { words.join(" ") }
+}
+
+/// Can a game whose highest species is `top` have this mega or regional form? Megas
+/// came with Gen 6, Alolan forms with 7, Galarian and Hisuian with 8, Paldean with 9.
+fn form_fits(label: &str, top: u16) -> bool {
+    let gen = match label.split_whitespace().next().unwrap_or("") {
+        "Mega" => 6,
+        "Alolan" => 7,
+        "Galarian" | "Hisuian" => 8,
+        "Paldean" => 9,
+        _ => return true,
+    };
+    let reached = crate::official::GENERATIONS.iter().position(|g| top <= g.0).map(|i| i + 1).unwrap_or(crate::official::GENERATIONS.len());
+    reached >= gen
+}
+
 /// One save's Pokémon, as the Dex needs them.
 #[derive(PartialEq)]
 struct Save {
@@ -243,6 +278,9 @@ pub struct DexView {
     focus_span: Option<(f32, f32)>,
     panel_x: f32,
     tex: HashMap<(PathBuf, bool, u32), Option<(crate::gfx::Tex, f32, f32)>>,
+    /// Forms of a species in a Dex, by (Dex, species key): asked for every frame, and a
+    /// game's own form pictures are decoded on first ask.
+    form_cache: std::cell::RefCell<HashMap<(Option<String>, u32), Vec<FormCard>>>,
     /// Triggers held (left, right), to turn one page per pull.
     trig: [bool; 2],
     pub toast: Option<String>,
@@ -298,6 +336,7 @@ impl DexView {
             focus_span: None,
             panel_x: 0.0,
             tex: HashMap::new(),
+            form_cache: Default::default(),
             trig: [false; 2],
             toast: None,
             xbox: true,
@@ -803,9 +842,51 @@ impl DexView {
         crate::settings::save(&st);
     }
 
-    /// Megas and regional forms (PokéSprite's pictures) of species `k`.
-    fn forms_of(&self, k: u32) -> Vec<(String, std::path::PathBuf, Option<std::path::PathBuf>)> {
-        if k < FAKEMON && self.which.is_none() { crate::sprites::variants(k as u16) } else { Vec::new() }
+    /// Species `k`'s forms in the Dex shown. The main Dex: every mega and regional form
+    /// PokéSprite has. A game's own Dex: the forms the game's data lists, with their
+    /// facts (Essentials games), else PokéSprite's that its generation can have.
+    fn forms_of(&self, k: u32) -> Vec<FormCard> {
+        let key = (self.which.clone(), k);
+        if let Some(v) = self.form_cache.borrow().get(&key) {
+            return v.clone();
+        }
+        let v = self.forms_now(k);
+        self.form_cache.borrow_mut().insert(key, v.clone());
+        v
+    }
+
+    fn forms_now(&self, k: u32) -> Vec<FormCard> {
+        let official = || -> Vec<FormCard> {
+            if k >= FAKEMON {
+                return Vec::new();
+            }
+            crate::sprites::variants(k as u16).into_iter().map(|(label, usual, shiny)| FormCard { label, usual: Some(usual), shiny, facts: None }).collect()
+        };
+        let Some(t) = &self.which else { return official() };
+        let Some(g) = self.game(t) else { return Vec::new() };
+        if !g.species.values().any(|s| !s.forms.is_empty()) {
+            let top = g.species.keys().copied().filter(|&n| n < FAKEMON).max().unwrap_or(0) as u16;
+            return official().into_iter().filter(|c| form_fits(&c.label, top)).collect();
+        }
+        let Some(s) = g.species.get(&k) else { return Vec::new() };
+        let theirs = official();
+        s.forms
+            .iter()
+            .map(|f| {
+                let label = form_label(&f.name, &s.name, f.index);
+                let want = crate::sprites::Want { national: (k < FAKEMON).then_some(k as u16), species: s.name.clone(), shiny: false, form: f.index.min(255) as u8, female: false, gen: 0 };
+                let usual = crate::sprites::game_form_picture(&self.lib, t, &want);
+                let shiny = crate::sprites::game_form_picture(&self.lib, t, &crate::sprites::Want { shiny: true, ..want });
+                // Else PokéSprite's picture of the same form ("Alolan", "Mega X").
+                let same = theirs.iter().find(|c| c.label.eq_ignore_ascii_case(&label));
+                FormCard {
+                    usual: usual.or_else(|| same.and_then(|c| c.usual.clone())),
+                    shiny: shiny.or_else(|| same.and_then(|c| c.shiny.clone())),
+                    label,
+                    facts: Some(f.clone()),
+                }
+            })
+            .collect()
     }
 
     /// Species `k`'s evolution line. Official facts, so not for a hack's or fan game's own Dex.
@@ -1104,6 +1185,7 @@ impl DexView {
             let g = dexdata::games();
             if g.len() != self.games.len() || g.iter().zip(&self.games).any(|(a, b)| !Arc::ptr_eq(a, b)) {
                 self.games = g;
+                self.form_cache.borrow_mut().clear();
                 self.rebuild();
             }
         }
@@ -1433,12 +1515,12 @@ impl DexView {
         by += 38.0;
         yy = (yy + size).max(by) + 14.0;
 
-        // Megas and regional forms (PokéSprite's pictures), in colour when the species is.
+        // Megas, regional and the game's own forms, in colour when the species is.
         let col_w = if full { (w - 40.0) / 2.0 } else { w };
         let forms = self.forms_of(k);
         if !forms.is_empty() {
             let open = self.forms_open;
-            let head = format!("MEGA AND REGIONAL FORMS ({})", forms.len());
+            let head = if self.which.is_some() { format!("FORMS ({})", forms.len()) } else { format!("MEGA AND REGIONAL FORMS ({})", forms.len()) };
             if let Some(s) = fold_head(gfx, &head, open, self.focus == Focus::Detail(4), Hit::Item(FORMS, 0), x, yy, col_w) {
                 span = Some(s);
             }
@@ -1449,22 +1531,60 @@ impl DexView {
             let fw = 112.0;
             let per = ((w / fw).floor() as usize).max(1);
             let shown = if full { forms.len() } else { forms.len().min(per) };
-            for (i, (label, usual, shiny)) in forms.iter().take(shown).enumerate() {
+            // Opened out, forms with facts from the game get a row each: picture, name,
+            // types, stats and (when it has its own) the entry.
+            let rows = full && forms.iter().any(|f| f.facts.is_some());
+            let per = if rows { 1 } else { per };
+            let base_entry = self.which.as_deref().and_then(|t| self.game(t)).and_then(|g| g.species.get(&k)).and_then(|s| s.entry.clone());
+            for (i, c) in forms.iter().take(shown).enumerate() {
                 let fx = x + (i % per) as f32 * fw;
-                let fy = yy + (i / per) as f32 * (fs + 30.0);
-                let (path, grey) = match (self.shiny, shiny) {
-                    (true, Some(p)) => (p.clone(), self.grey && !have_shiny),
-                    _ => (usual.clone(), self.grey && !have),
+                let fy = yy;
+                let pic = match (self.shiny, &c.shiny) {
+                    (true, Some(p)) => Some((p.clone(), self.grey && !have_shiny)),
+                    _ => c.usual.clone().map(|p| (p, self.grey && !have)),
                 };
-                let key = (path.clone(), grey, fs as u32);
-                let tex = if self.tex.contains_key(&key) || crate::bank_ui::decode_allowed() { self.tex.entry(key).or_insert_with(|| sprite_texture(gfx, &path, fs, grey)).as_mut() } else { None };
-                if let Some((t, tw, th)) = tex {
-                    draw_sprite_at(gfx, t, *tw, *th, fx + (fw - 8.0 - fs) / 2.0, fy, fs, 255);
+                if let Some((path, grey)) = pic {
+                    let key = (path.clone(), grey, fs as u32);
+                    let tex = if self.tex.contains_key(&key) || crate::bank_ui::decode_allowed() { self.tex.entry(key).or_insert_with(|| sprite_texture(gfx, &path, fs, grey)).as_mut() } else { None };
+                    if let Some((t, tw, th)) = tex {
+                        draw_sprite_at(gfx, t, *tw, *th, fx + (fw - 8.0 - fs) / 2.0, fy, fs, 255);
+                    }
                 }
-                let l = crate::wrap(gfx, label, 13.0, fw - 8.0);
-                gfx.text(l.first().map(|s| s.as_str()).unwrap_or(""), 13.0, true, fx + (fw - 8.0) / 2.0, fy + fs + 4.0, rgba(255, 255, 255, if have { 210 } else { 110 }), Align::Center);
+                let ink = rgba(255, 255, 255, if have { 210 } else { 110 });
+                if !rows {
+                    let l = crate::wrap(gfx, &c.label, 13.0, fw - 8.0);
+                    gfx.text(l.first().map(|s| s.as_str()).unwrap_or(""), 13.0, true, fx + (fw - 8.0) / 2.0, fy + fs + 4.0, ink, Align::Center);
+                    if (i + 1) % per == 0 || i + 1 == shown {
+                        yy += fs + 30.0;
+                    }
+                    continue;
+                }
+                let tx = x + fw + 4.0;
+                let tw = w - fw - 4.0;
+                gfx.text(&c.label, 16.0, true, tx, fy, ink, Align::Left);
+                let mut ly = fy + 22.0;
+                if let Some(f) = &c.facts {
+                    let mut facts = Vec::new();
+                    if let Some((a, b)) = f.types {
+                        facts.push(if a == b { TYPES[a as usize % 18].to_string() } else { format!("{} / {}", TYPES[a as usize % 18], TYPES[b as usize % 18]) });
+                    }
+                    if let Some(st) = f.stats {
+                        let each: Vec<String> = st.iter().zip(STAT_NAMES).map(|(v, n)| format!("{n} {v}")).collect();
+                        facts.push(format!("{} total: {}", st.iter().map(|&v| v as u32).sum::<u32>(), each.join(", ")));
+                    }
+                    if !facts.is_empty() {
+                        gfx.text(&facts.join(" · "), 14.0, false, tx, ly, dim, Align::Left);
+                        ly += 20.0;
+                    }
+                    if let Some(e) = f.entry.as_ref().filter(|e| Some(*e) != base_entry.as_ref()) {
+                        for l in crate::wrap(gfx, e, 14.0, tw).iter().take(3) {
+                            gfx.text(l, 14.0, false, tx, ly, ink, Align::Left);
+                            ly += 18.0;
+                        }
+                    }
+                }
+                yy = (fy + fs + 12.0).max(ly + 8.0);
             }
-            yy += shown.div_ceil(per) as f32 * (fs + 30.0);
             if forms.len() > shown {
                 gfx.text(&format!("+{} more (X)", forms.len() - shown), 14.0, true, x, yy - 4.0, dim, Align::Left);
                 yy += 18.0;
@@ -1999,5 +2119,26 @@ mod found_tests {
         let groups = group_found(&[f("FireRed"), f("LeafGreen"), f("Emerald"), f("HeartGold"), f("SoulSilver"), f("Unbound")]);
         let names: Vec<Vec<&str>> = groups.iter().map(|g| g.iter().map(|(n, _)| n.as_str()).collect()).collect();
         assert_eq!(names, vec![vec!["FireRed", "LeafGreen"], vec!["Emerald"], vec!["HeartGold", "SoulSilver"], vec!["Unbound"]]);
+    }
+}
+
+#[cfg(test)]
+mod form_tests {
+    use super::{form_fits, form_label};
+
+    #[test]
+    fn labels_and_generations() {
+        assert_eq!(form_label("Alolan Form", "Vulpix", 1), "Alolan");
+        assert_eq!(form_label("Mega Charizard X", "Charizard", 1), "Mega X");
+        assert_eq!(form_label("Mega Venusaur", "Venusaur", 1), "Mega");
+        assert_eq!(form_label("Aevian Form", "Shroomish", 2), "Aevian");
+        assert_eq!(form_label("Form", "Unown", 3), "Form 3");
+        assert_eq!(form_label("", "Unown", 4), "Form 4");
+        assert!(!form_fits("Alolan", 386));
+        assert!(form_fits("Mega X", 721));
+        assert!(!form_fits("Galarian", 807));
+        assert!(form_fits("Galarian Zen", 898));
+        assert!(form_fits("Hisuian", 905));
+        assert!(!form_fits("Paldean", 905));
     }
 }

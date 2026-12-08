@@ -58,7 +58,7 @@ move them between games from FireRed to Ultra Sun.
 - Checks compatibility first and backs up every save it touches; works out unknown saves (`lantern --analyze-save`).
 - Search, filter (type, IVs, EVs, level, nature, shiny), rename into the save; list or tiles; sprites, forms, held items.
 - Evolve by trade: Haunter, Kadabra, Onix with a Metal Coat… evolve in their own save, no second console needed.
-- A Dex of all 1025 species, coloured in as you catch them (or all in colour), with evolution lines (click or press A on a stage to go to it), stats, matchups, entries and moves read from your games, plus one made by itself for every hack or fan game you add; hacks that change official species, types or stats stay out of the main one.
+- A Dex of all 1025 species, coloured in as you catch them (or all in colour), with evolution lines (click or press A on a stage to go to it), stats, matchups, entries and moves read from your games, megas and regional forms, plus one made by itself for every hack or fan game you add, with the forms that game has; hacks that change official species, types or stats stay out of the main one.
 - Move info for every move in the Dex and on your Pokémon: type, category, power, accuracy, PP, priority, effect and the game's own description, as in that generation (or the hack's ROM).
 
 **🎁 Event gifts**

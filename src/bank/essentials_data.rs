@@ -303,6 +303,19 @@ pub struct Species {
     pub stats: Option<[u8; 6]>,
     /// (level, move's internal name).
     pub learnset: Vec<(u8, String)>,
+    /// Alternate forms (megas, regional forms…), in the game's form order.
+    pub forms: Vec<FormData>,
+}
+
+/// One of a species' alternate forms, as the game describes it.
+#[derive(Clone, Debug, Default)]
+pub struct FormData {
+    /// The game's form number (1 is the first form after the usual one).
+    pub index: u16,
+    pub name: String,
+    pub entry: Option<String>,
+    pub types: Vec<String>,
+    pub stats: Option<[u8; 6]>,
 }
 
 fn stat(v: Option<&Value>) -> u8 {
@@ -356,14 +369,29 @@ fn read_species(game_dir: &Path, msgs: &Messages) -> Vec<Species> {
                 let Some(Value::Hash(forms)) = w.ivar("@pokemonData") else { return None };
                 let md = &forms.first()?.1;
                 let s = md.ivar("@BaseStats").and_then(Value::array).unwrap_or(&[]);
+                let six = |s: &[Value]| (s.len() == 6).then(|| [stat(s.first()), stat(s.get(1)), stat(s.get(2)), stat(s.get(3)), stat(s.get(4)), stat(s.get(5))]);
+                // Each form is whole: name ("Alolan Form"), types, stats, entry.
+                let alt = forms
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .map(|(i, (name, f))| FormData {
+                        index: i as u16,
+                        name: sym(Some(name)).or_else(|| f.ivar("@form").and_then(str_of)).unwrap_or_else(|| format!("Form {i}")),
+                        entry: f.ivar("@dexentry").and_then(str_of),
+                        types: [sym(f.ivar("@Type1")), sym(f.ivar("@Type2"))].into_iter().flatten().collect(),
+                        stats: six(f.ivar("@BaseStats").and_then(Value::array).unwrap_or(&[])),
+                    })
+                    .collect();
                 Some(Species {
                     number: md.ivar("@dexnum").and_then(Value::int).unwrap_or(0),
                     internal: sym(Some(k)).unwrap_or_default(),
                     name: md.ivar("@name").and_then(str_of).unwrap_or_default(),
                     entry: md.ivar("@dexentry").and_then(str_of),
                     types: [sym(md.ivar("@Type1")), sym(md.ivar("@Type2"))].into_iter().flatten().collect(),
-                    stats: (s.len() == 6).then(|| [stat(s.first()), stat(s.get(1)), stat(s.get(2)), stat(s.get(3)), stat(s.get(4)), stat(s.get(5))]),
+                    stats: six(s),
                     learnset: learnset(md.ivar("@Moveset")),
+                    forms: alt,
                 })
             })
             .collect();
@@ -371,26 +399,51 @@ fn read_species(game_dir: &Path, msgs: &Messages) -> Vec<Species> {
             return out;
         }
     }
-    // v19+: {:BULBASAUR => GameData::Species}; forms have keys of their own and are skipped.
+    // v19+: {:BULBASAUR => GameData::Species}; forms have keys of their own (:VULPIX_1,
+    // and each again by number) and go to their species.
     if let Some(Value::Hash(h)) = data(game_dir, "species.dat").as_ref().and_then(|v| v.first()) {
+        let types_of = |s: &Value| -> Vec<String> {
+            match s.ivar("@types").and_then(Value::array) {
+                Some(t) => t.iter().filter_map(|x| sym(Some(x))).collect(),
+                None => [sym(s.ivar("@type1")), sym(s.ivar("@type2"))].into_iter().flatten().collect(),
+            }
+        };
+        let stats_of = |s: &Value| match s.ivar("@base_stats") {
+            Some(Value::Hash(b)) => {
+                let g = |k: &str| stat(b.iter().find(|(x, _)| sym(Some(x)).as_deref() == Some(k)).map(|(_, v)| v));
+                Some([g("HP"), g("ATTACK"), g("DEFENSE"), g("SPECIAL_ATTACK"), g("SPECIAL_DEFENSE"), g("SPEED")])
+            }
+            _ => None,
+        };
+        let mut forms: HashMap<String, Vec<FormData>> = HashMap::new();
+        let mut seen = std::collections::HashSet::new();
+        for (_, s) in h.iter() {
+            let n = s.ivar("@form").and_then(Value::int).unwrap_or(0);
+            let (Some(id), Some(base)) = (sym(s.ivar("@id")), sym(s.ivar("@species"))) else { continue };
+            if n <= 0 || !seen.insert(id) {
+                continue;
+            }
+            forms.entry(base).or_default().push(FormData {
+                index: n.clamp(1, u16::MAX as i64) as u16,
+                name: s.ivar("@real_form_name").and_then(str_of).unwrap_or_else(|| format!("Form {n}")),
+                entry: s.ivar("@real_pokedex_entry").and_then(str_of),
+                types: types_of(s),
+                stats: stats_of(s),
+            });
+        }
+        for f in forms.values_mut() {
+            f.sort_by_key(|f| f.index);
+        }
         let out: Vec<Species> = h
             .iter()
             .filter(|(_, s)| s.ivar("@form").and_then(Value::int).unwrap_or(0) == 0)
             .filter_map(|(_, s)| {
-                let types = match s.ivar("@types").and_then(Value::array) {
-                    Some(t) => t.iter().filter_map(|x| sym(Some(x))).collect(),
-                    None => [sym(s.ivar("@type1")), sym(s.ivar("@type2"))].into_iter().flatten().collect(),
-                };
-                let stats = match s.ivar("@base_stats") {
-                    Some(Value::Hash(b)) => {
-                        let g = |k: &str| stat(b.iter().find(|(x, _)| sym(Some(x)).as_deref() == Some(k)).map(|(_, v)| v));
-                        Some([g("HP"), g("ATTACK"), g("DEFENSE"), g("SPECIAL_ATTACK"), g("SPECIAL_DEFENSE"), g("SPEED")])
-                    }
-                    _ => None,
-                };
+                let (types, stats) = (types_of(s), stats_of(s));
+                let internal = sym(s.ivar("@id"))?;
                 Some(Species {
                     number: s.ivar("@id_number").and_then(Value::int).unwrap_or(0),
-                    internal: sym(s.ivar("@id"))?,
+                    forms: forms.get(&internal).cloned().unwrap_or_default(),
+                    internal,
                     name: s.ivar("@real_name").and_then(str_of).unwrap_or_default(),
                     entry: s.ivar("@real_pokedex_entry").and_then(str_of),
                     types,
@@ -423,6 +476,7 @@ fn read_species(game_dir: &Path, msgs: &Messages) -> Vec<Species> {
                 types: [ty(8), ty(9)].into_iter().flatten().collect(),
                 stats: Some([r[10], r[11], r[12], r[14], r[15], r[13]]),
                 learnset: Vec::new(),
+                forms: Vec::new(),
             })
         })
         .collect()
@@ -505,3 +559,4 @@ mod tests {
         assert_eq!(e[1].1[0].method, "OldRod");
     }
 }
+
