@@ -37,7 +37,8 @@ game's own new Pokémon keep the game's sprite.
 | #906–1025, Paldean Tauros / Wooper, Bloodmoon Ursaluna, Legend Arceus | [PKHeX](https://github.com/kwsch/PKHeX)'s box icons (same 68×56 canvas) |
 
 **Which picture:** PokéSprite's icon first, then the game's own sprite, then another of
-your games' copy, and PKHeX's icon only when none of those has the Pokémon. A form
+your games' copy, and PKHeX's icon only when none of those has the Pokémon (the Bank's and
+Dex's detail panels end by saying which, and where its file is). A form
 PokéSprite lacks takes PKHeX's icon of that form before falling back to the usual form
 (games only give usual forms). A game's own sprite (a hack's or fan game's new Pokémon) is a battle sprite that fills its canvas, so it's redrawn (once, cached in `sprites/~icon-scale-v1`) to the icons' scale: as much smaller as the icons draw the official species that game has. PKHeX's artwork fills its canvas whatever the species, so each of its icons is redrawn
 (once, cached in `sprites/~pkhex-fit-v1`) to PokéSprite's scale: a form to the footprint of

@@ -102,6 +102,14 @@ pub(crate) fn decode_allowed() -> bool {
 
 /// Draws a sprite from `sprite_texture` standing on the bottom of the `size` box at
 /// (x, y), centred across it: every Pokémon on the same ground line.
+/// Two lines under a detail panel: what the sprite shown is, and its file.
+pub(crate) fn draw_sprite_source(gfx: &mut Gfx, lib: &Library, title: &str, path: &std::path::Path, x: f32, y: f32, max_w: f32) {
+    let label = crate::fit_text(gfx, &format!("Sprite: {}", crate::sprites::source_label(lib, title, path)), 14.0, false, max_w);
+    gfx.text(&label, 14.0, false, x, y, rgba(255, 255, 255, 130), Align::Left);
+    let file = crate::fit_text_end(gfx, &crate::addgame::tilde(path), 13.0, false, max_w);
+    gfx.text(&file, 13.0, false, x, y + 19.0, rgba(255, 255, 255, 90), Align::Left);
+}
+
 pub(crate) fn draw_sprite_at(gfx: &mut Gfx, t: &mut crate::gfx::Tex, w: f32, h: f32, x: f32, y: f32, size: f32, alpha: u8) {
     t.set_alpha_mod(alpha);
     let _ = gfx.canvas.copy(t, None, gfx.r(x + (size - w) / 2.0, y + size - h, w, h));
@@ -1798,9 +1806,7 @@ impl BankView {
     /// The Pokémon's sprite in the detail panel, once the scan has
     /// decoded it from its game (or borrowed its species' sprite from another game).
     fn draw_sprite(&mut self, gfx: &mut Gfx, x: f32, y: f32, size: f32, ri: usize, mi: usize) {
-        let (title, mon) = (&self.reports[ri].title, &self.reports[ri].mons[mi]);
-        let want = crate::sprites::Want { national: mon.national, species: mon.species.clone(), shiny: mon.shiny, form: mon.form, female: mon.female, gen: crate::sprites::gen_of(&mon.format) };
-        let Some(path) = crate::sprites::find(&self.lib, title, &want) else { return };
+        let Some(path) = self.sprite_path(ri, mi) else { return };
         let key = (path.clone(), size as u32);
         if !self.sprite_tex.contains_key(&key) && !decode_allowed() {
             return; // decoded over the next frames
@@ -1809,6 +1815,12 @@ impl BankView {
         if let Some((t, w, h)) = tex {
             draw_sprite_at(gfx, t, *w, *h, x, y, size, 255);
         }
+    }
+
+    fn sprite_path(&self, ri: usize, mi: usize) -> Option<std::path::PathBuf> {
+        let (title, mon) = (&self.reports[ri].title, &self.reports[ri].mons[mi]);
+        let want = crate::sprites::Want { national: mon.national, species: mon.species.clone(), shiny: mon.shiny, form: mon.form, female: mon.female, gen: crate::sprites::gen_of(&mon.format) };
+        crate::sprites::find(&self.lib, title, &want)
     }
 
     /// A Pokémon's icon in a list row.
@@ -1984,7 +1996,7 @@ impl BankView {
         fits.sort_by_key(|&i| self.sort_key(i));
         let unknown = self.reports.iter().filter(|o| o.title != r.title && !o.is_bank && o.kind != Kind::Unsupported && o.accepts(mon).is_none()).count();
         for &i in &fits {
-            if yy > y + 660.0 {
+            if yy > y + 630.0 {
                 break;
             }
             gfx.text("•", 20.0, true, x, yy, rgba(120, 220, 140, 255), Align::Left);
@@ -1999,7 +2011,10 @@ impl BankView {
             gfx.text(&format!("+ {unknown} fan game{} Lantern can't check", if unknown == 1 { "" } else { "s" }), 17.0, false, x, yy + 4.0, rgba(255, 255, 255, 100), Align::Left);
         }
         if let Some(p) = &mon.problem {
-            gfx.text(&format!("! {p}"), 18.0, false, x, y + 700.0, rgba(255, 140, 120, 255), Align::Left);
+            gfx.text(&format!("! {p}"), 18.0, false, x, y + 678.0, rgba(255, 140, 120, 255), Align::Left);
+        }
+        if let Some(path) = self.sprite_path(ri, mi) {
+            draw_sprite_source(gfx, &self.lib, &self.reports[ri].title, &path, x, y + 706.0, w - 48.0);
         }
         if let Some((sx, sy, size)) = sprite_at {
             self.draw_sprite(gfx, sx, sy, size, ri, mi);

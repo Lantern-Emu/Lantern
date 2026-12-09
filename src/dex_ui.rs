@@ -1268,24 +1268,33 @@ impl DexView {
 
     // ---- drawing ------------------------------------------------------------------
 
-    /// One sprite (colour or greyed out, shiny or not) fitted in a `size` square.
-    #[allow(clippy::too_many_arguments)]
-    fn sprite(&mut self, gfx: &mut Gfx, k: u32, shiny: bool, grey: bool, x: f32, y: f32, size: f32, alpha: u8) -> bool {
-        let title = match &self.which {
+    /// The game a species' sprite is looked up for: the Dex's game, else the first save
+    /// holding one.
+    fn sprite_title(&self, k: u32) -> String {
+        match &self.which {
             Some(t) => t.clone(),
             None => self.owned.get(&k).and_then(|o| o.first()).map(|e| self.saves[e.0].title.clone()).unwrap_or_default(),
-        };
+        }
+    }
+
+    fn sprite_path(&self, k: u32, shiny: bool) -> Option<std::path::PathBuf> {
+        let title = self.sprite_title(k);
         let sp = species_of(k);
         let form = form_of(k).min(255) as u8;
         let want = crate::sprites::Want { national: (sp < FAKEMON).then_some(sp as u16), species: self.name(sp), shiny, form, female: false, gen: 0 };
         // A form's picture: the game's own first (Essentials games), else PokéSprite's.
         let own_form = (form != 0).then(|| self.which.as_ref().and_then(|t| crate::sprites::game_form_picture(&self.lib, t, &want))).flatten();
-        let path = match &self.which {
+        match &self.which {
             _ if own_form.is_some() => own_form,
             Some(_) => crate::sprites::find(&self.lib, &title, &want),
             None => crate::sprites::find_official(&self.lib, &title, &want),
-        };
-        let Some(path) = path else { return false };
+        }
+    }
+
+    /// One sprite (colour or greyed out, shiny or not) fitted in a `size` square.
+    #[allow(clippy::too_many_arguments)]
+    fn sprite(&mut self, gfx: &mut Gfx, k: u32, shiny: bool, grey: bool, x: f32, y: f32, size: f32, alpha: u8) -> bool {
+        let Some(path) = self.sprite_path(k, shiny) else { return false };
         let key = (path.clone(), grey, size as u32);
         if !self.tex.contains_key(&key) && !crate::bank_ui::decode_allowed() {
             return false; // decoded over the next frames
@@ -2064,7 +2073,14 @@ impl DexView {
             ly += 22.0;
         }
         self.focus_span = span;
-        yy.max(ry).max(ly)
+        // Where the sprite in front of the ring comes from.
+        let mut end = yy.max(ry).max(ly);
+        if let Some(path) = self.sprite_path(k, self.turn > 0.5) {
+            end += 14.0;
+            crate::bank_ui::draw_sprite_source(gfx, &self.lib, &self.sprite_title(k), &path, x, end, w);
+            end += 40.0;
+        }
+        end
     }
 }
 

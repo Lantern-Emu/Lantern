@@ -192,6 +192,61 @@ pub fn find_official(lib: &Library, title: &str, w: &Want) -> Option<PathBuf> {
     remembered(lib, title, w, true)
 }
 
+/// What a sprite `find` returned is, for the detail panels: "PokéSprite box icon,
+/// shiny", "Read from FireRed", "Borrowed from Platinum"… `title` is the game the
+/// Pokémon was asked for ("" for none).
+pub fn source_label(lib: &Library, title: &str, path: &Path) -> String {
+    let sprites = data_dir().join("sprites");
+    let icon = if path.starts_with(gen8_dir()) {
+        Some("PokéSprite box icon")
+    } else if path.starts_with(pkhex_dir()) {
+        Some("PKHeX box icon")
+    } else if path.starts_with(sprites.join("~pkhex-fit-v1")) {
+        Some("PKHeX box icon, resized to PokéSprite's scale")
+    } else {
+        None
+    };
+    if let Some(icon) = icon {
+        let parts: Vec<String> = path.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        let stem = path.file_stem().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut tags = Vec::new();
+        if parts.iter().any(|p| p == "shiny") || stem.split('~').next().is_some_and(|s| s.starts_with("a_") && s.ends_with('s')) {
+            tags.push("shiny");
+        }
+        if parts.iter().any(|p| p == "female") || stem.split('~').next().is_some_and(|s| s.starts_with("a_") && s.trim_end_matches('s').ends_with('f')) {
+            tags.push("female");
+        }
+        if stem.split('~').next().is_some_and(|s| s.contains('-')) {
+            tags.push("form");
+        }
+        return if tags.is_empty() { icon.into() } else { format!("{icon} · {}", tags.join(", ")) };
+    }
+    let scaled_dir = sprites.join("~icon-scale-v1");
+    let scaled = path.starts_with(&scaled_dir);
+    let home = if scaled { scaled_dir } else { sprites };
+    let dir = path.parent().filter(|d| d.parent() == Some(home.as_path())).and_then(|d| d.file_name()).map(|d| d.to_string_lossy().into_owned());
+    let Some(d) = dir else { return "Imported picture".into() };
+    let game = lib.games.iter().find(|g| ident(&g.title) == d).map(|g| g.title.clone()).unwrap_or(d.clone());
+    let stem = path.file_stem().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut tags = String::new();
+    if stem.contains("-shiny") {
+        tags += ", shiny";
+    }
+    if stem.contains("-form") {
+        tags += ", form";
+    }
+    if scaled {
+        tags += ", resized to the icons' scale";
+    }
+    if ident(title) == d {
+        format!("Read from {game}{tags}")
+    } else if title.is_empty() {
+        format!("From {game}{tags}")
+    } else {
+        format!("Borrowed from {game}{tags} ({title} has none)")
+    }
+}
+
 fn remembered(lib: &Library, title: &str, w: &Want, official_only: bool) -> Option<PathBuf> {
     // Screens ask for every visible sprite each frame; the answer is remembered for a
     // moment so that isn't several file checks per sprite per frame. Short enough that a

@@ -119,6 +119,18 @@ fn fit_text(gfx: &mut Gfx, s: &str, px: f32, bold: bool, max_w: f32) -> String {
     format!("{}…", t.trim_end())
 }
 
+/// `s` cut from the front with an ellipsis to fit `max_w` (a path: its end matters most).
+fn fit_text_end(gfx: &mut Gfx, s: &str, px: f32, bold: bool, max_w: f32) -> String {
+    if gfx.measure(s, px, bold).0 <= max_w {
+        return s.to_string();
+    }
+    let mut t: String = s.to_string();
+    while !t.is_empty() && gfx.measure(&format!("…{t}"), px, bold).0 > max_w {
+        t.remove(0);
+    }
+    format!("…{t}")
+}
+
 fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
     Color::RGBA(r, g, b, a)
 }
