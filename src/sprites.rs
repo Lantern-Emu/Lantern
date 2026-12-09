@@ -228,10 +228,93 @@ fn find_now(lib: &Library, title: &str, w: &Want, official_only: bool) -> Option
     let base = Want { form: 0, female: false, gen: 0, ..w.clone() };
     let own = cached(title, &base);
     if own.exists() && (!official_only || crate::dexdata::agrees(lib, title)) {
-        return Some(own);
+        return Some(icon_scale(own));
     }
     w.national?;
-    fallbacks(lib, title, official_only).into_iter().map(|t| cached(&t, &base)).find(|p| p.exists()).or_else(|| pkhex_icon(w))
+    match fallbacks(lib, title, official_only).into_iter().map(|t| cached(&t, &base)).find(|p| p.exists()) {
+        Some(p) => Some(icon_scale(p)),
+        None => pkhex_icon(w),
+    }
+}
+
+/// A game's sprite at the downloaded icons' scale, when they're in use: battle sprites
+/// fill their canvas where PokéSprite's icons keep species to one scale, so a hack's own
+/// Pokémon would stand twice the size of the icons beside them. Each is redrawn (once,
+/// into the sprite cache) by how much smaller PokéSprite draws the official species that
+/// game has (`game_scale`), on the icons' canvas and ground line.
+fn icon_scale(sprite: PathBuf) -> PathBuf {
+    if !pokesprite_first() {
+        return sprite;
+    }
+    let (Some(dir), Some(name)) = (sprite.parent(), sprite.file_name()) else { return sprite };
+    let out = data_dir().join("sprites").join("~icon-scale-v1").join(dir.file_name().unwrap_or_default()).join(name);
+    let newer = |a: &Path, b: &Path| std::fs::metadata(a).and_then(|m| m.modified()).ok() >= std::fs::metadata(b).and_then(|m| m.modified()).ok();
+    if out.exists() && newer(&out, &sprite) {
+        return out;
+    }
+    let Some(art) = image::open(&sprite).ok().map(|i| first_frame(i.to_rgba8())) else { return sprite };
+    let Some(a) = content(&art) else { return sprite };
+    let (aw, ah) = ((a.2 - a.0) as f32, (a.3 - a.1) as f32);
+    let scale = game_scale(dir).min(64.0 / aw).min(54.0 / ah);
+    redraw(&art, a, scale, 34.0, 54.0, &out).unwrap_or(sprite)
+}
+
+/// PokéSprite's content height over the game's, the median over (up to 40 of) the
+/// official species a game's sprite folder has; 0.5 (a typical battle sprite) without.
+fn game_scale(dir: &Path) -> f32 {
+    static M: Mutex<Option<HashMap<PathBuf, f32>>> = Mutex::new(None);
+    if let Some(&k) = M.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(dir) {
+        return k;
+    }
+    let dex = crate::bank::dex::dex();
+    let mut ratios: Vec<f32> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let n: u16 = name.strip_suffix(".png").filter(|s| s.len() == 4)?.parse().ok()?;
+            let slug = dex.species.get(&n).map(|s| s.slug.clone()).filter(|s| !s.is_empty())?;
+            let ic = gen8_dir().join("regular").join(format!("{slug}.png"));
+            let a = content(&image::open(&ic).ok()?.to_rgba8())?;
+            let b = content(&first_frame(image::open(e.path()).ok()?.to_rgba8()))?;
+            Some((a.3 - a.1) as f32 / (b.3 - b.1).max(1) as f32)
+        })
+        .take(40)
+        .collect();
+    ratios.sort_by(|a, b| a.total_cmp(b));
+    let k = ratios.get(ratios.len() / 2).copied().unwrap_or(0.5);
+    M.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(dir.to_path_buf(), k);
+    k
+}
+
+/// The box around a picture's visible pixels: (x0, y0, x1, y1).
+fn content(img: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    for (x, y, p) in img.enumerate_pixels() {
+        if p[3] > 0 {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+        }
+    }
+    (x1 > x0).then_some((x0, y0, x1, y1))
+}
+
+/// Draws `art`'s content (box `a`) `scale` times its size on PokéSprite's 68×56 canvas,
+/// centred on `cx`, standing on `ground`. Drawn at twice the size to keep detail
+/// (sprite_texture scales by canvas height); saved to `out`.
+fn redraw(art: &RgbaImage, a: (u32, u32, u32, u32), scale: f32, cx: f32, ground: f32, out: &Path) -> Option<PathBuf> {
+    const M: u32 = 2;
+    let (aw, ah) = ((a.2 - a.0) as f32, (a.3 - a.1) as f32);
+    let crop = image::imageops::crop_imm(art, a.0, a.1, a.2 - a.0, a.3 - a.1).to_image();
+    let (nw, nh) = (((aw * scale * M as f32).round() as u32).max(1), ((ah * scale * M as f32).round() as u32).max(1));
+    let small = image::imageops::resize(&crop, nw, nh, image::imageops::FilterType::Lanczos3);
+    let mut canvas = RgbaImage::new(68 * M, 56 * M);
+    let x = (cx * M as f32 - nw as f32 / 2.0).round() as i64;
+    let y = (ground * M as f32).round() as i64 - nh as i64;
+    image::imageops::overlay(&mut canvas, &small, x, y);
+    std::fs::create_dir_all(out.parent()?).ok()?;
+    canvas.save(out).ok()?;
+    Some(out.to_path_buf())
 }
 
 // ---- Downloaded icons (PokéSprite and PKHeX; see spritefetch.rs) ------------
@@ -325,7 +408,6 @@ pub fn icon(w: &Want) -> Option<PathBuf> {
 /// (sprite_texture scales by canvas height), once, into the sprite cache.
 fn fitted(pk: &Path, like: Option<&Path>) -> Option<PathBuf> {
     const TYPICAL: f32 = 0.6; // median PokéSprite ÷ PKHeX content height, #1–905
-    const M: u32 = 2;
     let stem = pk.file_stem()?.to_string_lossy();
     let name = match like.and_then(|l| l.file_stem()) {
         Some(l) => format!("{stem}~{}.png", l.to_string_lossy()),
@@ -336,31 +418,13 @@ fn fitted(pk: &Path, like: Option<&Path>) -> Option<PathBuf> {
         return Some(out);
     }
     let art = image::open(pk).ok()?.to_rgba8();
-    let bbox = |img: &RgbaImage| -> Option<(u32, u32, u32, u32)> {
-        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
-        for (x, y, p) in img.enumerate_pixels() {
-            if p[3] > 0 {
-                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
-            }
-        }
-        (x1 > x0).then_some((x0, y0, x1, y1))
-    };
-    let a = bbox(&art)?;
+    let a = content(&art)?;
     let (aw, ah) = ((a.2 - a.0) as f32, (a.3 - a.1) as f32);
-    let (scale, cx, ground) = match like.and_then(|l| image::open(l).ok()).and_then(|i| bbox(&i.to_rgba8())) {
+    let (scale, cx, ground) = match like.and_then(|l| image::open(l).ok()).and_then(|i| content(&i.to_rgba8())) {
         Some(p) => (((p.2 - p.0) as f32 / aw).min((p.3 - p.1) as f32 / ah), (p.0 + p.2) as f32 / 2.0, p.3 as f32),
         None => (TYPICAL, 34.0, a.3 as f32),
     };
-    let crop = image::imageops::crop_imm(&art, a.0, a.1, a.2 - a.0, a.3 - a.1).to_image();
-    let (nw, nh) = (((aw * scale * M as f32).round() as u32).max(1), ((ah * scale * M as f32).round() as u32).max(1));
-    let small = image::imageops::resize(&crop, nw, nh, image::imageops::FilterType::Lanczos3);
-    let mut canvas = RgbaImage::new(68 * M, 56 * M);
-    let x = (cx * M as f32 - nw as f32 / 2.0).round() as i64;
-    let y = (ground * M as f32).round() as i64 - nh as i64;
-    image::imageops::overlay(&mut canvas, &small, x, y);
-    std::fs::create_dir_all(out.parent()?).ok()?;
-    canvas.save(&out).ok()?;
-    Some(out)
+    redraw(&art, a, scale, cx, ground, &out)
 }
 
 fn icon_from(w: &Want) -> Option<PathBuf> {
@@ -1225,7 +1289,7 @@ pub fn game_form_picture(lib: &Library, title: &str, w: &Want) -> Option<PathBuf
     let path = game_dir(title).join(format!("{}-form{}.png", base.key(), w.form));
     let none = path.with_extension("none");
     if path.exists() {
-        return Some(path);
+        return Some(icon_scale(path));
     }
     if none.exists() {
         return None;
@@ -1234,7 +1298,7 @@ pub fn game_form_picture(lib: &Library, title: &str, w: &Want) -> Option<PathBuf
     let nums = crate::bank::essentials::species_numbers(&d);
     let _ = std::fs::create_dir_all(game_dir(title));
     match essentials_sprite(&d, nums.as_ref(), &base) {
-        Some(img) => img.save(&path).ok().map(|_| path),
+        Some(img) => img.save(&path).ok().map(|_| icon_scale(path)),
         None => {
             let _ = std::fs::write(&none, b"");
             None

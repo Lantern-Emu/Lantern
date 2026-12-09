@@ -158,7 +158,7 @@ fn source_files(g: &Game) -> Vec<PathBuf> {
 
 fn stamp(files: &[PathBuf]) -> String {
     // The version bumps when the reading changes, so old caches are read again.
-    let mut s = String::from("v7");
+    let mut s = String::from("v8");
     for p in files {
         let m = std::fs::metadata(p).ok();
         let size = m.as_ref().map(|m| m.len()).unwrap_or(0);
@@ -288,7 +288,7 @@ fn read_game(g: &Game, files: &[PathBuf]) -> Option<GameDex> {
     let mut d = match g.system.as_str() {
         "gba" => gba_dex(&std::fs::read(&files[0]).ok()?),
         "nds" => nds_dex(&files[0]),
-        "3ds" => ctr_dex(&files[0]),
+        "3ds" => ctr_dex(&files[0], g.title.to_lowercase().contains("moon")),
         _ => essentials_dex(files).or_else(|| compiled_dex(&expand(&g.path).parent()?.to_path_buf())),
     }?;
     // Where each species is found, from the wild-encounter reader (GBA and Black /
@@ -418,36 +418,62 @@ fn g3_ptr(rom: &[u8], o: usize) -> Option<usize> {
 fn g3_text(rom: &[u8], o: usize) -> Option<String> {
     let mut s = String::new();
     for k in 0..600 {
-        let c = *rom.get(o + k)?;
-        let ch = match c {
+        match *rom.get(o + k)? {
             0xFF => return (s.len() > 3).then(|| tidy(&s)),
-            0x00 | 0xFA | 0xFB | 0xFE => ' ',
-            0x1B => 'é',
-            0x2D => '&',
-            0x5C => '(',
-            0x5D => ')',
-            0xA1..=0xAA => (b'0' + (c - 0xA1)) as char,
-            0xAB => '!',
-            0xAC => '?',
-            0xAD => '.',
-            0xAE => '-',
-            0xB0 => '…',
-            0xB1 => '“',
-            0xB2 => '”',
-            0xB3 => '‘',
-            0xB4 => '’',
-            0xB5 => '♂',
-            0xB6 => '♀',
-            0xB8 => ',',
-            0xBA => '/',
-            0xBB..=0xD4 => (b'A' + (c - 0xBB)) as char,
-            0xD5..=0xEE => (b'a' + (c - 0xD5)) as char,
-            0xF0 => ':',
-            _ => return None,
-        };
-        s.push(ch);
+            0xFA | 0xFB | 0xFE => s.push(' '),
+            c => s.push(g3_char(c)?),
+        }
     }
     None
+}
+
+/// A printable character of the Gen 3 (English) character set, accents included (hacks'
+/// entries use them); None for control codes and anything that isn't text.
+fn g3_char(c: u8) -> Option<char> {
+    const ACCENTED: &str = "ÀÁÂÇÈÉÊËÌ ÎÏÒÓÔŒÙÚÛÑßàá çèéêëì îïòóôœùúûñºª";
+    Some(match c {
+        0x00 => ' ',
+        0x01..=0x2B if ![0x0A, 0x18, 0x1F].contains(&c) => ACCENTED.chars().nth(c as usize - 1)?,
+        0x2D => '&',
+        0x2E => '+',
+        0x35 => '=',
+        0x36 => ';',
+        0x51 => '¿',
+        0x52 => '¡',
+        0x5A => 'Í',
+        0x5B => '%',
+        0x5C => '(',
+        0x5D => ')',
+        0x68 => 'â',
+        0x6F => 'í',
+        0xA1..=0xAA => (b'0' + (c - 0xA1)) as char,
+        0xAB => '!',
+        0xAC => '?',
+        0xAD => '.',
+        0xAE => '-',
+        0xAF => '·',
+        0xB0 => '…',
+        0xB1 => '“',
+        0xB2 => '”',
+        0xB3 => '‘',
+        0xB4 => '’',
+        0xB5 => '♂',
+        0xB6 => '♀',
+        0xB7 => '$',
+        0xB8 => ',',
+        0xB9 => '×',
+        0xBA => '/',
+        0xBB..=0xD4 => (b'A' + (c - 0xBB)) as char,
+        0xD5..=0xEE => (b'a' + (c - 0xD5)) as char,
+        0xF0 => ':',
+        0xF1 => 'Ä',
+        0xF2 => 'Ö',
+        0xF3 => 'Ü',
+        0xF4 => 'ä',
+        0xF5 => 'ö',
+        0xF6 => 'ü',
+        _ => return None,
+    })
 }
 
 fn gba_entries(rom: &[u8]) -> Option<HashMap<u16, String>> {
@@ -718,7 +744,7 @@ fn gba_dex(rom: &[u8]) -> Option<GameDex> {
 
 /// The species name table when it doesn't start with Bulbasaur (a hack's own species
 /// order): entry 0 is "??????????", then at least 100 names, 11 bytes each.
-fn g3_names_by_shape(rom: &[u8]) -> Option<(usize, usize)> {
+pub(crate) fn g3_names_by_shape(rom: &[u8]) -> Option<(usize, usize)> {
     let q = [0xACu8; 10];
     let mut at = 0;
     while let Some(i) = rom.get(at..).and_then(|h| h.windows(11).position(|w| w[..10] == q && w[10] == 0xFF)) {
@@ -771,25 +797,39 @@ fn g3_learnsets_by_shape(rom: &[u8], count: usize) -> Option<(usize, Learn)> {
     None
 }
 
-/// A dex entry table by its shape (records of 0x20 / 0x24 bytes: a category name, then
-/// the description pointer at +16), for hacks whose species aren't Bulbasaur first.
-/// Entries are matched to species by position, and only kept when enough of them name
-/// the species they'd belong to.
+/// A dex entry table by its shape, for hacks whose species aren't Bulbasaur first:
+/// records of a category name, then the description pointer (+16 in 0x20 / 0x24-byte
+/// records, +20 in longer ones such as monomyth's). The table is in the hack's Dex
+/// order; whose entry is whose comes from its species-to-Dex-number table (u16 each),
+/// found as the one that agrees with the entries that name their species. Without such a
+/// table, entries go by position, kept only when enough of them name their species.
 fn g3_entries_by_shape(rom: &[u8], names: &[String]) -> Option<HashMap<usize, String>> {
     let text = |o: usize| g3_ptr(rom, o).and_then(|p| g3_text(rom, p)).filter(|t| t.len() > 30);
     let mut t = 0;
-    while t + 0x24 * 32 <= rom.len() {
-        for s in [0x20usize, 0x24] {
-            if !(1..=30).all(|i| text(t + i * s + 16).is_some() && g3_name(rom, t + i * s, 12).is_some_and(|c| c.chars().any(|c| c.is_alphabetic()))) {
+    while t + 0x30 * 32 <= rom.len() {
+        for (s, q) in [(0x20usize, 16usize), (0x24, 16), (0x28, 20), (0x2C, 20), (0x30, 20)] {
+            if !(1..=30).all(|i| text(t + i * s + q).is_some() && g3_name(rom, t + i * s, 12).is_some_and(|c| c.chars().any(|c| c.is_alphabetic()))) {
                 continue;
             }
-            let mut out = HashMap::new();
-            for i in 1..names.len() {
-                let Some(e) = text(t + i * s + 16) else { break };
-                out.insert(i, e);
+            // Every entry by its Dex number, up to where records stop reading as entries;
+            // placeholders ("- SPECIES SCAN FAILED -", every word capitalised) are none.
+            let mut by_num: Vec<Option<String>> = Vec::new();
+            let mut gap = 0;
+            for e in 0..3000 {
+                let o = t + e * s;
+                if o + s > rom.len() || gap > 16 {
+                    break;
+                }
+                let x = text(o + q).filter(|x| x.split_whitespace().any(|w| w.starts_with(|c: char| c.is_lowercase())));
+                gap = if x.is_some() { 0 } else { gap + 1 };
+                by_num.push(x);
             }
-            // Do the entries talk about the species they'd belong to?
-            let named = out.iter().filter(|(i, e)| names.get(**i).is_some_and(|n| n.len() > 2 && e.to_lowercase().contains(&n.to_lowercase()))).count();
+            by_num.truncate(by_num.len() - gap);
+            if let Some(map) = g3_dex_numbers(rom, names, &by_num) {
+                return Some(map.into_iter().filter_map(|(i, e)| Some((i, by_num.get(e)?.clone()?))).collect());
+            }
+            let out: HashMap<usize, String> = (1..names.len()).filter_map(|i| Some((i, by_num.get(i)?.clone()?))).collect();
+            let named = out.iter().filter(|(i, e)| names_species(e, names) == Some(**i)).count();
             if named * 6 >= out.len() {
                 return Some(out);
             }
@@ -797,6 +837,36 @@ fn g3_entries_by_shape(rom: &[u8], names: &[String]) -> Option<HashMap<usize, St
         t += 4;
     }
     None
+}
+
+/// The one species an entry names (its index in `names`), if it names exactly one.
+fn names_species(entry: &str, names: &[String]) -> Option<usize> {
+    let words: std::collections::HashSet<String> = entry
+        .split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '’' || c == '-'))
+        .map(|w| w.trim_end_matches("'s").trim_end_matches("’s").to_lowercase())
+        .collect();
+    let mut hits = names.iter().enumerate().filter(|(_, n)| n.len() > 2 && words.contains(&n.to_lowercase())).map(|(i, _)| i);
+    let first = hits.next()?;
+    hits.all(|i| names[i].eq_ignore_ascii_case(&names[first])).then_some(first)
+}
+
+/// A hack's species-to-Dex-number table: species index (from 1) -> Dex number, as the
+/// u16 table that agrees with at least four in five of the entries naming their species.
+fn g3_dex_numbers(rom: &[u8], names: &[String], by_num: &[Option<String>]) -> Option<HashMap<usize, usize>> {
+    let samples: Vec<(usize, usize)> = by_num.iter().enumerate().filter_map(|(e, x)| Some((names_species(x.as_ref()?, names)?, e))).collect();
+    if samples.len() < 20 {
+        return None;
+    }
+    // The sample with the largest number turns up least often in the ROM.
+    let &(i0, e0) = samples.iter().max_by_key(|s| s.1)?;
+    let pat = (e0 as u16).to_le_bytes();
+    let agrees = |base: usize| samples.iter().filter(|&&(i, e)| u16le(rom, base + 2 * (i - 1)) == Some(e as u16)).count();
+    let base = (0..rom.len().saturating_sub(1))
+        .step_by(2)
+        .filter(|&j| rom[j..j + 2] == pat && j >= 2 * (i0 - 1))
+        .map(|j| j - 2 * (i0 - 1))
+        .find(|&b| agrees(b) * 5 >= samples.len() * 4)?;
+    Some((1..names.len()).filter_map(|i| Some((i, u16le(rom, base + 2 * (i - 1))? as usize))).collect())
 }
 
 fn gba_classic(rom: &[u8]) -> Option<GameDex> {
@@ -1095,7 +1165,8 @@ fn nds_dex(path: &Path) -> Option<GameDex> {
 
 /// Reads a Gen 6 / 7 game (unencrypted .3ds / .cci / .cxi) from its archives: personal
 /// data, level-up moves, move data and the English text.
-fn ctr_dex(path: &Path) -> Option<GameDex> {
+/// `moon`: the game is Moon or Ultra Moon, whose entries are the second of each pair.
+fn ctr_dex(path: &Path, moon: bool) -> Option<GameDex> {
     use crate::patchset::{ctr_text, garc_files, mini_files};
     let mut img = crate::patchset::Image::open(path).ok()?;
     // (personal, level-up moves, move data, English text archives)
@@ -1116,7 +1187,10 @@ fn ctr_dex(path: &Path) -> Option<GameDex> {
     // X / Y keep a move per member; ORAS on pack them all in one.
     let moves: Option<Vec<&[u8]>> = moves_garc.and_then(|m| if m.len() == 1 { mini_files(m[0]) } else { Some(m) });
 
-    let (mut names, mut move_names, mut entries): (Vec<String>, Vec<String>, Vec<String>) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut names, mut move_names): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    // Entries by National Dex number: X / Y have Bulbasaur's ("seed"); Sun / Moon only
+    // their regional Dex's, Pikachu among them. Each pair of versions shares the files.
+    let mut entries: Vec<Vec<String>> = Vec::new();
     for t in texts {
         let Some(raw) = read(t) else { continue };
         let Some(files) = garc_files(&raw) else { continue };
@@ -1127,8 +1201,8 @@ fn ctr_dex(path: &Path) -> Option<GameDex> {
                 names = ss;
             } else if line(1) == "pound" && line(2) == "karate chop" && ss.len() > move_names.len() {
                 move_names = ss;
-            } else if ss.len() > 700 && line(1).len() > 40 && line(1).contains("seed") && entries.is_empty() {
-                entries = ss;
+            } else if ss.len() > 700 && (line(1).len() > 40 && line(1).contains("seed") || line(25).len() > 40 && line(25).contains("pikachu")) {
+                entries.push(ss);
             }
         }
         if !names.is_empty() {
@@ -1140,6 +1214,7 @@ fn ctr_dex(path: &Path) -> Option<GameDex> {
     }
     let dexm = crate::bank::dex::dex();
     let move_name = |id: u16| move_names.get(id as usize).filter(|s| !s.trim().is_empty()).cloned().unwrap_or_else(|| dexm.move_name(id));
+    let entries = entries.get(moon as usize).or(entries.first()).cloned().unwrap_or_default();
     let keys = keys_for(&names);
     let mut d = GameDex::default();
     for (i, k) in keys.iter().enumerate() {
@@ -1370,37 +1445,81 @@ pub fn found_in(n: u16) -> &'static [(&'static str, Vec<String>)] {
 
 // ---- evolution lines (official games) ---------------------------------------------
 
-/// Species `n`'s whole evolution line from its first stage (data/evolutions.tsv), a
-/// stage at a time: each member with how it evolves from the stage before (None for
-/// the first). Empty when it doesn't evolve and nothing evolves into it.
-pub fn evolution_line(n: u16) -> Vec<Vec<(u16, Option<&'static str>)>> {
-    static M: OnceLock<HashMap<u16, (u16, &'static str)>> = OnceLock::new();
-    let m = M.get_or_init(|| {
-        include_str!("../data/evolutions.tsv")
-            .lines()
-            .filter(|l| !l.starts_with('#'))
-            .filter_map(|l| {
-                let mut f = l.split('\t');
-                Some((f.next()?.parse().ok()?, (f.next()?.parse().ok()?, f.next()?)))
-            })
-            .collect()
-    });
-    let mut base = n;
-    while let Some(&(from, _)) = m.get(&base) {
-        base = from;
+/// One member of an evolution line: the species, its regional form ("Alolan"…) when
+/// it's that, and how it evolves from the stage before (None for the first).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Evo {
+    pub species: u16,
+    pub region: Option<&'static str>,
+    pub how: Option<&'static str>,
+}
+
+/// (evolves, from, how) with each side's region; `only`: the usual forms don't.
+struct Link {
+    to: (u16, Option<&'static str>),
+    from: (u16, Option<&'static str>),
+    how: &'static str,
+    only: bool,
+}
+
+/// Every evolution: data/evolutions.tsv (usual forms) and data/regional_evolutions.tsv.
+fn links() -> &'static [Link] {
+    static L: OnceLock<Vec<Link>> = OnceLock::new();
+    L.get_or_init(|| {
+        let rows = |t: &'static str| t.lines().filter(|l| !l.starts_with('#')).map(|l| l.split('\t').collect::<Vec<&'static str>>());
+        let mut v: Vec<Link> = rows(include_str!("../data/evolutions.tsv"))
+            .filter_map(|f| Some(Link { to: (f.first()?.parse().ok()?, None), from: (f.get(1)?.parse().ok()?, None), how: f.get(2)?, only: false }))
+            .collect();
+        for f in rows(include_str!("../data/regional_evolutions.tsv")) {
+            let (Some(&region), Some(to), Some(from), Some(&how)) = (f.first(), f.get(1), f.get(2), f.get(3)) else { continue };
+            let side = |x: &str| -> Option<(u16, Option<&'static str>)> {
+                Some(match x.strip_suffix('*') {
+                    Some(n) => (n.parse().ok()?, Some(region)),
+                    None => (x.parse().ok()?, None),
+                })
+            };
+            let (Some(to), Some(from)) = (side(to), side(from)) else { continue };
+            let only = f.get(4).is_some_and(|x| x.trim() == "only");
+            if only {
+                v.retain(|l| !(l.to.0 == to.0 && l.from.0 == from.0 && l.to.1.is_none() && l.from.1.is_none()));
+            }
+            v.push(Link { to, from, how, only });
+        }
+        v
+    })
+}
+
+/// Species `n`'s whole evolution line (as its regional form `region`, or the usual one)
+/// from its first stage, a stage at a time. The usual line takes in regional forms that
+/// usual ones evolve into (Pikachu → Raichu or Alolan Raichu); a regional form's line
+/// runs through its region's forms (Alolan Vulpix → Alolan Ninetales, Galarian Meowth →
+/// Perrserker). Empty when it doesn't evolve and nothing evolves into it.
+pub fn evolution_line(n: u16, region: Option<&str>) -> Vec<Vec<Evo>> {
+    let usual = |s: (u16, Option<&str>)| s.1.is_none();
+    // A species only a regional form evolves into (Obstagoon) is in that region's line.
+    let region = region.or_else(|| links().iter().find(|l| l.to == (n, None) && l.only).and_then(|l| l.from.1));
+    let links: Vec<&Link> = links()
+        .iter()
+        .filter(|l| match region {
+            None => usual(l.from),
+            Some(r) => usual(l.from) && usual(l.to) || l.from.1 == Some(r) || l.to.1 == Some(r),
+        })
+        .collect();
+    let at = |form: Option<&str>| links.iter().find_map(|l| [l.to, l.from].into_iter().find(|&s| s.0 == n && s.1 == form));
+    let Some(mut first) = at(region).or_else(|| at(None)) else { return Vec::new() };
+    while let Some(l) = links.iter().find(|l| l.to == first) {
+        first = l.from;
     }
-    let mut stages = vec![vec![(base, None)]];
+    let mut stages = vec![vec![Evo { species: first.0, region: first.1, how: None }]];
     loop {
-        let last: Vec<u16> = stages.last().unwrap().iter().map(|e| e.0).collect();
-        let mut next: Vec<(u16, Option<&str>)> = m.iter().filter(|(_, (from, _))| last.contains(from)).map(|(&k, &(_, how))| (k, Some(how))).collect();
+        let last: Vec<(u16, Option<&str>)> = stages.last().unwrap().iter().map(|e| (e.species, e.region)).collect();
+        let mut next: Vec<Evo> = links.iter().filter(|l| last.contains(&l.from)).map(|l| Evo { species: l.to.0, region: l.to.1, how: Some(l.how) }).collect();
         if next.is_empty() {
             break;
         }
-        next.sort_by_key(|e| e.0);
+        next.sort_by_key(|e| (e.species, e.region.is_some()));
+        next.dedup_by_key(|e| (e.species, e.region));
         stages.push(next);
-    }
-    if stages.len() == 1 {
-        stages.clear();
     }
     stages
 }
@@ -1461,6 +1580,25 @@ mod tests {
         // Gengar (Ghost / Poison): Normal and Fighting immune, Psychic ×2.
         let m = super::matchups(7, 3);
         assert_eq!((m[0], m[1], m[13]), (0.0, 0.0, 2.0));
+    }
+
+    #[test]
+    fn evolution_lines_with_forms() {
+        use super::evolution_line;
+        let names = |l: Vec<Vec<super::Evo>>| -> Vec<Vec<String>> {
+            l.into_iter().map(|s| s.into_iter().map(|e| format!("{}{}", e.region.map(|r| format!("{r} ")).unwrap_or_default(), e.species)).collect()).collect()
+        };
+        assert_eq!(names(evolution_line(38, Some("Alolan"))), [vec!["Alolan 37"], vec!["Alolan 38"]]);
+        assert_eq!(names(evolution_line(38, None)), [vec!["37"], vec!["38"]]);
+        assert_eq!(names(evolution_line(26, Some("Alolan"))), [vec!["172"], vec!["25"], vec!["26", "Alolan 26"]]);
+        assert_eq!(names(evolution_line(52, None)), [vec!["52"], vec!["53"]]);
+        assert_eq!(names(evolution_line(52, Some("Galarian"))), [vec!["Galarian 52"], vec!["863"]]);
+        assert_eq!(names(evolution_line(862, None)), [vec!["Galarian 263"], vec!["Galarian 264"], vec!["862"]]);
+        assert_eq!(names(evolution_line(122, Some("Galarian"))), [vec!["439"], vec!["122", "Galarian 122"], vec!["866"]]);
+        assert_eq!(names(evolution_line(215, Some("Hisuian"))), [vec!["Hisuian 215"], vec!["903"]]);
+        assert_eq!(names(evolution_line(215, None)), [vec!["215"], vec!["461"]]);
+        assert!(evolution_line(618, Some("Galarian")).is_empty());
+        assert!(evolution_line(128, None).is_empty());
     }
 
     #[test]

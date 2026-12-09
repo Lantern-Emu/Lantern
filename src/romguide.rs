@@ -817,8 +817,13 @@ fn find_wild(rom: &[u8]) -> Option<Vec<(u8, u8, [Option<usize>; 4])>> {
     best
 }
 
-/// gSpeciesNames: "BULBASAUR" (or "Bulbasaur") with "IVYSAUR" one entry later.
+/// gSpeciesNames: "BULBASAUR" (or "Bulbasaur") with "IVYSAUR" one entry later; in a
+/// hack with its own species order, the table that starts "??????????".
 pub fn find_species_names(rom: &[u8]) -> Option<(usize, usize)> {
+    bulbasaur_names(rom).or_else(|| crate::dexdata::g3_names_by_shape(rom))
+}
+
+fn bulbasaur_names(rom: &[u8]) -> Option<(usize, usize)> {
     let enc = |t: &str| -> Vec<u8> {
         t.bytes().map(|c| if c.is_ascii_uppercase() { 0xBB + (c - b'A') } else { 0xD5 + (c - b'a') }).chain([0xFF]).collect()
     };
