@@ -979,23 +979,47 @@ impl DexView {
             .collect()
     }
 
-    /// Species `k`'s evolution line. Official facts, so not for a hack's or fan game's own Dex.
-    fn line_of(&self, k: u32) -> Vec<Vec<(u16, Option<&'static str>)>> {
-        let k = species_of(k);
-        if k < FAKEMON && self.which.as_deref().is_none_or(|t| self.is_official(t)) { dexdata::evolution_line(k as u16) } else { Vec::new() }
+    /// Entry `k`'s evolution line as entries (a regional form's runs through its
+    /// region's forms), each with how it evolves. Official facts, so not for a hack's or
+    /// fan game's own Dex; forms this Dex doesn't have are left out.
+    fn line_of(&self, k: u32) -> Vec<Vec<(u32, Option<&'static str>)>> {
+        let sp = species_of(k);
+        if sp >= FAKEMON || !self.which.as_deref().is_none_or(|t| self.is_official(t)) {
+            return Vec::new();
+        }
+        let region = self.form_card(k).and_then(|c| c.label.split_whitespace().next().filter(|w| matches!(*w, "Alolan" | "Galarian" | "Hisuian" | "Paldean")).map(str::to_string));
+        let mut line = Vec::new();
+        for stage in dexdata::evolution_line(sp as u16, region.as_deref()) {
+            let keys: Vec<(u32, Option<&'static str>)> = stage
+                .into_iter()
+                .filter_map(|e| {
+                    let Some(r) = e.region else { return Some((e.species as u32, e.how)) };
+                    let c = self.forms_of(e.species as u32).into_iter().find(|c| c.label.split_whitespace().next() == Some(r))?;
+                    Some((with_form(e.species as u32, c.index), e.how))
+                })
+                .collect();
+            if keys.is_empty() {
+                break;
+            }
+            line.push(keys);
+        }
+        if line.len() < 2 {
+            line.clear();
+        }
+        line
     }
 
-    /// Where the species shown sits in its evolution line.
+    /// Where the entry shown sits in its evolution line.
     fn my_stage(&self) -> usize {
         let Some(k) = self.cur() else { return 0 };
-        self.line_of(k).iter().flatten().position(|s| s.0 as u32 == species_of(k)).unwrap_or(0)
+        self.line_of(k).iter().flatten().position(|s| s.0 == k).unwrap_or(0)
     }
 
     /// Shows the entry of the evolution line's stage `i` (clearing the search and filters
     /// when they hide it).
     fn go_to_stage(&mut self, i: usize) {
         let Some(k) = self.cur() else { return };
-        let Some(sp) = self.line_of(k).iter().flatten().nth(i).map(|s| s.0 as u32) else { return };
+        let Some(sp) = self.line_of(k).iter().flatten().nth(i).map(|s| s.0) else { return };
         if sp == k {
             return;
         }
@@ -1641,11 +1665,14 @@ impl DexView {
                         gfx.text("›", 26.0, true, tx + gap / 2.0 - 4.0, yy + fs / 2.0 - 16.0, dim, Align::Center);
                         tx += gap;
                     }
-                    let owned = self.owned.contains_key(&(sp as u32));
-                    self.sprite(gfx, sp as u32, self.shiny, self.grey && !owned, tx + (tw - 8.0 - fs) / 2.0, yy, fs, 255);
-                    let me = sp as u32 == k;
+                    let owned = self.owned.contains_key(&sp);
+                    self.sprite(gfx, sp, self.shiny, self.grey && !owned, tx + (tw - 8.0 - fs) / 2.0, yy, fs, 255);
+                    let me = sp == k;
                     let mut ty = yy + fs + 4.0;
-                    gfx.text(&dex.name(sp), 14.0, true, tx + (tw - 8.0) / 2.0, ty, if me { accent } else { WHITE }, Align::Center);
+                    let label = self.name(sp);
+                    // Long form names ("Galarian Mr. Mime") shrink to their cell.
+                    let px = (14.0 * (tw - 10.0) / gfx.measure(&label, 14.0, true).0.max(1.0)).clamp(10.0, 14.0);
+                    gfx.text(&label, px, true, tx + (tw - 8.0) / 2.0, ty, if me { accent } else { WHITE }, Align::Center);
                     ty += 18.0;
                     if let Some(how) = how {
                         let mut l = crate::wrap(gfx, how, 12.0, tw - 8.0);

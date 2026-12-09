@@ -1,0 +1,41 @@
+# Regional forms' evolutions, written by hand (PokeAPI's evolution data has no forms).
+# region	evolves	from	how	only
+# A number with * is that species' regional form. only: the usual forms don't evolve this way.
+Alolan	26*	25	Use a Thunder Stone in Alola	
+Alolan	20*	19*	Lv 20 (night)	
+Alolan	28*	27*	Use an Ice Stone	
+Alolan	38*	37*	Use an Ice Stone	
+Alolan	51*	50*	Lv 26	
+Alolan	53*	52*	High friendship	
+Alolan	75*	74*	Lv 25	
+Alolan	76*	75*	Trade	
+Alolan	89*	88*	Lv 38	
+Alolan	103*	102	Use a Leaf Stone in Alola	
+Alolan	105*	104	Lv 28 in Alola (night)	
+Galarian	78*	77*	Lv 40	
+Galarian	80*	79*	Use a Galarica Cuff	
+Galarian	199*	79*	Use a Galarica Wreath	
+Galarian	110*	109	Lv 35 in Galar	
+Galarian	122*	439	Level up knowing Mimic in Galar	
+Galarian	866	122*	Lv 42	only
+Galarian	264*	263*	Lv 20	
+Galarian	862	264*	Lv 35 (night)	only
+Galarian	555*	554*	Use an Ice Stone	
+Galarian	863	52*	Lv 28	only
+Galarian	864	222*	Lv 38	only
+Galarian	865	83*	Land three critical hits in one battle	only
+Galarian	867	562*	Lose 49+ HP, then pass under the stone arch	only
+Hisuian	59*	58*	Use a Fire Stone	
+Hisuian	101*	100*	Use a Leaf Stone	
+Hisuian	157*	156	Lv 36 in Hisui	
+Hisuian	503*	502	Lv 36 in Hisui	
+Hisuian	724*	723	Lv 36 in Hisui	
+Hisuian	549*	548	Use a Sun Stone in Hisui	
+Hisuian	571*	570*	Lv 30	
+Hisuian	628*	627	Lv 54 in Hisui	
+Hisuian	705*	704	Lv 40 in Hisui	
+Hisuian	706*	705*	Lv 50 (raining)	
+Hisuian	713*	712	Lv 37 in Hisui	
+Hisuian	903	215*	Use a Razor Claw (day)	only
+Hisuian	904	211*	Use Barb Barrage in strong style 20 times	only
+Paldean	980	194*	Lv 20	only
