@@ -678,6 +678,15 @@ pub fn official_versions(species: u16) -> Vec<((u8, u8), [u8; 6])> {
         .collect()
 }
 
+/// An alternate form's own (types, base stats in the table's order) from the Ultra Sun /
+/// Ultra Moon table; None for forms it doesn't have (Galarian and later).
+pub fn form_facts(species: u16, form: u8) -> Option<((u8, u8), [u8; 6])> {
+    if form == 0 || form >= form_count(7, species) {
+        return None;
+    }
+    entry(7, species, form).map(|e| ((e[6], e[7]), [e[0], e[1], e[2], e[3], e[4], e[5]]))
+}
+
 /// Types of one form: alternate forms have their own entries in the species table
 /// (Alolan Raichu is Electric / Psychic). Falls back to the species' usual types.
 pub fn types_form(species: u16, form: u8) -> Option<(u8, u8)> {

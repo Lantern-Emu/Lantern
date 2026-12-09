@@ -437,76 +437,36 @@ pub fn gen8_icon(national: Option<u16>, name: &str, form: u8, shiny: bool) -> Op
     icon(&Want { national, species: name.to_string(), shiny, form, female: false, gen: 0 })
 }
 
-/// A species' megas and regional forms that PokéSprite has pictures of: (label, usual
-/// picture, shiny picture), e.g. ("Mega X", …), ("Alolan", …), ("Galarian Zen", …).
-pub fn variants(national: u16) -> Vec<(String, PathBuf, Option<PathBuf>)> {
-    // Asked for every frame the Dex shows a species: kept for a moment.
-    type Kept = Option<(u16, std::time::Instant, Vec<(String, PathBuf, Option<PathBuf>)>)>;
-    static KEPT: Mutex<Kept> = Mutex::new(None);
-    if let Some((n, at, v)) = KEPT.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        if *n == national && at.elapsed().as_millis() < 1500 {
-            return v.clone();
-        }
-    }
-    let v = variants_now(national);
-    *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some((national, std::time::Instant::now(), v.clone()));
-    v
-}
-
-fn variants_now(national: u16) -> Vec<(String, PathBuf, Option<PathBuf>)> {
+/// A species' megas and regional forms, as PKHeX numbers its forms: (form, label), e.g.
+/// (1, "Mega X"), (1, "Alolan"), (3, "Galarian Zen"). From the built-in form table, so
+/// they're known whether or not PokéSprite's pictures are there.
+pub fn official_forms(national: u16) -> Vec<(u8, String)> {
     let Some(slug) = crate::bank::dex::dex().species.get(&national).map(|s| s.slug.clone()) else { return Vec::new() };
     if slug.is_empty() {
         return Vec::new();
     }
-    let dir = gen8_dir().join("regular");
-    let shiny_dir = gen8_dir().join("shiny");
-    let mut v: Vec<(usize, String, PathBuf, Option<PathBuf>)> = variant_files()
+    let mut v: Vec<(u8, String)> = form_table()
         .iter()
-        .filter_map(|f| {
-            let suffix = f.strip_prefix(&slug)?.strip_prefix('-')?;
-            let parts: Vec<&str> = suffix.split('-').collect();
-            let (rank, first) = match parts[0] {
-                "mega" => (0, "Mega"),
-                "alola" => (1, "Alolan"),
-                "galar" => (2, "Galarian"),
-                "hisui" => (3, "Hisuian"),
-                "paldea" => (4, "Paldean"),
+        .filter(|((n, g, form), _)| *n == national && *g == 0 && *form > 0)
+        .filter_map(|(&(_, _, form), file)| {
+            let parts: Vec<&str> = file.strip_prefix(&slug)?.strip_prefix('-')?.split('-').collect();
+            let first = match parts[0] {
+                "mega" => "Mega",
+                "alola" => "Alolan",
+                "galar" => "Galarian",
+                "hisui" => "Hisuian",
+                "paldea" => "Paldean",
                 _ => return None,
             };
             // Not separate forms: Hisui's noble (alpha) pictures, Pikachu's caps.
             if parts[1..].iter().any(|p| ["noble", "cap"].contains(p)) {
                 return None;
             }
-            let rest: Vec<String> = parts[1..].iter().map(|p| if p.len() == 1 { p.to_uppercase() } else { p[..1].to_uppercase() + &p[1..] }).collect();
-            let label = std::iter::once(first.to_string()).chain(rest).collect::<Vec<_>>().join(" ");
-            let shiny = shiny_dir.join(format!("{f}.png"));
-            Some((rank, label, dir.join(format!("{f}.png")), shiny.exists().then_some(shiny)))
+            let rest = parts[1..].iter().map(|p| if p.len() == 1 { p.to_uppercase() } else { p[..1].to_uppercase() + &p[1..] });
+            Some((form, std::iter::once(first.to_string()).chain(rest).collect::<Vec<_>>().join(" ")))
         })
         .collect();
-    v.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    v.into_iter().map(|(_, l, p, s)| (l, p, s)).collect()
-}
-
-/// File stems in PokéSprite's gen 8 folder that are megas or regional forms; listed again
-/// when the folder changes (a new import).
-fn variant_files() -> Vec<String> {
-    static CACHE: Mutex<Option<(Option<std::time::SystemTime>, Vec<String>)>> = Mutex::new(None);
-    let dir = gen8_dir().join("regular");
-    let mtime = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
-    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((t, v)) = c.as_ref() {
-        if *t == mtime {
-            return v.clone();
-        }
-    }
-    let v: Vec<String> = std::fs::read_dir(&dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".png").map(String::from))
-        .filter(|n| ["-mega", "-alola", "-galar", "-hisui", "-paldea"].iter().any(|k| n.contains(k)))
-        .collect();
-    *c = Some((mtime, v.clone()));
+    v.sort();
     v
 }
 
@@ -1428,5 +1388,18 @@ mod form_tests {
         assert!(female_from_pid(Some(113), 0xFF)); // always female
         assert_eq!(unown3(0), 0);
         assert_eq!(unown3(0x0300_0000), 0xC0 % 28);
+    }
+}
+
+#[cfg(test)]
+mod form_list_tests {
+    use super::official_forms;
+
+    #[test]
+    fn megas_and_regional_forms_only() {
+        assert_eq!(official_forms(26), vec![(1, "Alolan".to_string())]);
+        assert_eq!(official_forms(6), vec![(1, "Mega X".to_string()), (2, "Mega Y".to_string())]);
+        assert!(official_forms(25).is_empty());
+        assert!(official_forms(1).is_empty());
     }
 }
