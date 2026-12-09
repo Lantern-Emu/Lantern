@@ -13,8 +13,10 @@
 //! chip turns that off). The chips
 //! above the grid filter it (View / V jumps to them). The grid shows a page at a time;
 //! the triggers (PageUp / PageDown) turn it. The details beside the grid open out with X:
-//! the usual and shiny sprite (Y turns them), forms (see forms_of), one coloured tab
-//! per game for its Dex entry and moves (LB / RB), and a collapsible move list.
+//! the usual and shiny sprite (Y turns them), one coloured tab per game for its Dex
+//! entry and moves (LB / RB), and a collapsible move list. Megas and regional forms have
+//! entries of their own after their species, lettered (#0026a), in the Dexes of games
+//! that have them (see forms_of).
 //! Opened out it's a page of its own: clicks on it don't close it (only the Less button,
 //! X or B), the wheel and the D-pad scroll it, and A or a click on a move opens its info
 //! card (move_card.rs).
@@ -44,8 +46,7 @@ pub const MOVES: u8 = 19;
 pub const FOUND: u8 = 20;
 /// A move in the level-up list (opens its info card).
 pub const MOVE_ROW: u8 = 22;
-/// The forms and evolution headers (they fold their sections).
-pub const FORMS: u8 = 25;
+/// The evolution header (it folds its section).
 pub const EVOS: u8 = 26;
 /// A stage of the evolution line (goes to its entry).
 pub const EVO_STAGE: u8 = 27;
@@ -60,8 +61,22 @@ fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
 use crate::official::{GROWTH, STAT_SHORT as STAT_NAMES};
 const GENDERS: [&str; 5] = ["Any", "Male and female", "Male only", "Female only", "Genderless"];
 
-fn generation(n: u32) -> Option<u8> {
-    crate::official::generation_of(u16::try_from(n).ok()?)
+fn generation(k: u32) -> Option<u8> {
+    crate::official::generation_of(u16::try_from(species_of(k)).ok()?)
+}
+
+/// A Dex entry's key: the species' key (dexdata's), with a form's number above it for a
+/// form's own entry.
+fn species_of(k: u32) -> u32 {
+    k & 0xFFFF
+}
+
+fn form_of(k: u32) -> u16 {
+    (k >> 16) as u16
+}
+
+fn with_form(species: u32, form: u16) -> u32 {
+    species | (form as u32) << 16
 }
 
 /// A game's colour for its tab: the colour its name stands for, else one picked from
@@ -176,12 +191,11 @@ enum Focus {
     Detail(u8),
 }
 
-/// A form in the details: its label, pictures and, read from the game, its facts.
+/// A form with an entry of its own: its number, label and, read from the game, its facts.
 #[derive(Clone)]
 struct FormCard {
+    index: u16,
     label: String,
-    usual: Option<PathBuf>,
-    shiny: Option<PathBuf>,
     facts: Option<dexdata::Form>,
 }
 
@@ -197,16 +211,21 @@ fn form_label(name: &str, species: &str, index: u16) -> String {
     if words.is_empty() { format!("Form {index}") } else { words.join(" ") }
 }
 
-/// Can a game whose highest species is `top` have this mega or regional form? Megas
-/// came with Gen 6, Alolan forms with 7, Galarian and Hisuian with 8, Paldean with 9.
+/// The generation a mega or regional form came with (Megas Gen 6, Alolan 7, Galarian and
+/// Hisuian 8, Paldean 9); None for other forms.
+fn form_gen(label: &str) -> Option<usize> {
+    match label.split_whitespace().next().unwrap_or("") {
+        "Mega" => Some(6),
+        "Alolan" => Some(7),
+        "Galarian" | "Hisuian" => Some(8),
+        "Paldean" => Some(9),
+        _ => None,
+    }
+}
+
+/// Can a game whose highest species is `top` have this form?
 fn form_fits(label: &str, top: u16) -> bool {
-    let gen = match label.split_whitespace().next().unwrap_or("") {
-        "Mega" => 6,
-        "Alolan" => 7,
-        "Galarian" | "Hisuian" => 8,
-        "Paldean" => 9,
-        _ => return true,
-    };
+    let Some(gen) = form_gen(label) else { return true };
     let reached = crate::official::GENERATIONS.iter().position(|g| top <= g.0).map(|i| i + 1).unwrap_or(crate::official::GENERATIONS.len());
     reached >= gen
 }
@@ -216,8 +235,8 @@ fn form_fits(label: &str, top: u16) -> bool {
 struct Save {
     title: String,
     is_bank: bool,
-    /// (National Dex number, species name, shiny), eggs left out.
-    mons: Vec<(Option<u16>, String, bool)>,
+    /// (National Dex number, species name, form, shiny), eggs left out.
+    mons: Vec<(Option<u16>, String, u16, bool)>,
 }
 
 pub struct DexView {
@@ -239,8 +258,12 @@ pub struct DexView {
     refreshed: Instant,
     /// For each species key: (save, how many, how many shiny).
     owned: HashMap<u32, Vec<(usize, usize, usize)>>,
-    /// Species keys shown (after search and filters), in dex order.
+    /// Entry keys shown (after search and filters), in dex order, and how many the Dex has.
     shown: Vec<u32>,
+    total: usize,
+    /// What the main Dex's counted games can have: per game, the highest species and,
+    /// for a hack or fan game, its species. None: anything (Lantern Bank is counted).
+    reach: Option<Vec<(u16, Option<std::collections::HashSet<u32>>)>>,
     sel: usize,
     cols: usize,
     rows_visible: usize,
@@ -255,7 +278,6 @@ pub struct DexView {
     expanded: bool,
     tab: usize,
     moves_open: bool,
-    forms_open: bool,
     evos_open: bool,
     /// The evolution line's stage picked (in line order, branches included).
     stage: usize,
@@ -278,8 +300,7 @@ pub struct DexView {
     focus_span: Option<(f32, f32)>,
     panel_x: f32,
     tex: HashMap<(PathBuf, bool, u32), Option<(crate::gfx::Tex, f32, f32)>>,
-    /// Forms of a species in a Dex, by (Dex, species key): asked for every frame, and a
-    /// game's own form pictures are decoded on first ask.
+    /// Forms of a species in a Dex, by (Dex, species key): asked for every entry.
     form_cache: std::cell::RefCell<HashMap<(Option<String>, u32), Vec<FormCard>>>,
     /// Triggers held (left, right), to turn one page per pull.
     trig: [bool; 2],
@@ -307,6 +328,8 @@ impl DexView {
             refreshed: Instant::now(),
             owned: HashMap::new(),
             shown: Vec::new(),
+            total: 0,
+            reach: None,
             sel: 0,
             cols: 8,
             rows_visible: 7,
@@ -320,7 +343,6 @@ impl DexView {
             expanded: false,
             tab: 0,
             moves_open: false,
-            forms_open: crate::settings::get().dex_forms_open,
             evos_open: crate::settings::get().dex_evos_open,
             stage: 0,
             moves_scroll: 0,
@@ -425,19 +447,23 @@ impl DexView {
         }
     }
 
-    /// The species key a save's Pokémon counts as in this Dex.
-    fn key_of(&self, national: Option<u16>, name: &str) -> Option<u32> {
-        match &self.which {
-            None => national.filter(|n| (1..=DEX_MAX).contains(n)).map(|n| n as u32),
+    /// The entry a save's Pokémon counts as in this Dex: its form's, when that has one.
+    fn key_of(&self, national: Option<u16>, name: &str, form: u16) -> Option<u32> {
+        let k = match &self.which {
+            None => national.filter(|n| (1..=DEX_MAX).contains(n)).map(|n| n as u32)?,
             Some(t) => {
                 let g = self.game(t)?;
-                if let Some(n) = national.filter(|n| g.species.contains_key(&(*n as u32))) {
-                    return Some(n as u32);
+                match national.filter(|n| g.species.contains_key(&(*n as u32))) {
+                    Some(n) => n as u32,
+                    None => {
+                        let id = crate::bank::dex::ident(name);
+                        g.species.iter().find(|(_, s)| crate::bank::dex::ident(&s.name) == id).map(|(&k, _)| k)?
+                    }
                 }
-                let id = crate::bank::dex::ident(name);
-                g.species.iter().find(|(_, s)| crate::bank::dex::ident(&s.name) == id).map(|(&k, _)| k)
             }
-        }
+        };
+        let own = form != 0 && self.forms_of(k).iter().any(|f| f.index == form);
+        Some(if own { with_form(k, form) } else { k })
     }
 
     /// Works out what's caught and the species list again (another dex, new data).
@@ -448,8 +474,8 @@ impl DexView {
             if !self.save_counts(s) {
                 continue;
             }
-            for (n, name, shiny) in &s.mons {
-                let Some(k) = self.key_of(*n, name) else { continue };
+            for (n, name, form, shiny) in &s.mons {
+                let Some(k) = self.key_of(*n, name, *form) else { continue };
                 let list = owned.entry(k).or_default();
                 match list.iter_mut().find(|e| e.0 == si) {
                     Some(e) => {
@@ -461,6 +487,7 @@ impl DexView {
             }
         }
         self.owned = owned;
+        self.reach = self.reach_now();
         if let Some(t) = &self.which {
             let wants: Vec<(String, crate::sprites::Want)> = self
                 .game(t)
@@ -476,50 +503,138 @@ impl DexView {
         self.refilter();
     }
 
-    /// Every species of this Dex, in order.
-    fn all_keys(&self) -> Vec<u32> {
-        match &self.which {
-            None => (1..=DEX_MAX as u32).collect(),
-            Some(t) => self.game(t).map(|g| g.species.keys().copied().collect()).unwrap_or_default(),
+    /// What the counted games can have (see `reach`). An official game: every species to
+    /// the end of its generation; a hack or fan game: the species its data lists.
+    fn reach_now(&self) -> Option<Vec<(u16, Option<std::collections::HashSet<u32>>)>> {
+        if self.which.is_some() || self.counted("Lantern Bank") {
+            return None;
         }
-    }
-
-    fn name(&self, k: u32) -> String {
-        if let Some(t) = &self.which {
-            if let Some(s) = self.game(t).and_then(|g| g.species.get(&k)) {
-                return s.name.clone();
+        let mut v = Vec::new();
+        for g in self.lib.games.iter().filter(|g| self.counted(&g.title)) {
+            if self.is_official(&g.title) {
+                let gen = crate::routes::base_version(g).and_then(crate::official::game).map(|o| o.gen).unwrap_or_else(|| self.game_gen(&g.title));
+                let top = crate::official::GENERATIONS.get((gen as usize).wrapping_sub(1)).map_or(DEX_MAX, |t| t.0);
+                v.push((top, None));
+            } else if let Some(d) = self.game(&g.title) {
+                let own: std::collections::HashSet<u32> = d.species.keys().copied().filter(|&k| k < FAKEMON).collect();
+                v.push((own.iter().max().copied().unwrap_or(0) as u16, Some(own)));
             }
         }
-        if k < FAKEMON {
-            crate::bank::dex::dex().name(k as u16)
-        } else {
-            "?".into()
+        Some(v)
+    }
+
+    /// Can a counted game have this species, or this form of it?
+    fn reachable(&self, k: u32, form: Option<&str>) -> bool {
+        let Some(reach) = &self.reach else { return true };
+        reach.iter().any(|(top, own)| {
+            let has = match own {
+                Some(set) => set.contains(&k),
+                None => k <= *top as u32,
+            };
+            has && form.is_none_or(|l| form_fits(l, *top))
+        })
+    }
+
+    /// Every entry of this Dex, in order: each species, then its forms. The main Dex
+    /// leaves out what none of its counted games can have.
+    fn all_keys(&self) -> Vec<u32> {
+        let species: Vec<u32> = match &self.which {
+            None => (1..=DEX_MAX as u32).filter(|&k| self.reachable(k, None)).collect(),
+            Some(t) => self.game(t).map(|g| g.species.keys().copied().collect()).unwrap_or_default(),
+        };
+        species
+            .into_iter()
+            .flat_map(|k| {
+                let forms = self.forms_of(k).into_iter().filter(|f| self.which.is_some() || self.reachable(k, Some(&f.label)));
+                std::iter::once(k).chain(forms.map(|f| with_form(k, f.index)).collect::<Vec<_>>())
+            })
+            .collect()
+    }
+
+    /// The form of entry `k`, None for a species' own.
+    fn form_card(&self, k: u32) -> Option<FormCard> {
+        let f = form_of(k);
+        (f != 0).then(|| self.forms_of(species_of(k)).into_iter().find(|c| c.index == f)).flatten()
+    }
+
+    /// "#0026", a form's lettered after its species' ("#0026a"); None for a game's own species.
+    fn number(&self, k: u32) -> Option<String> {
+        let sp = species_of(k);
+        if sp >= FAKEMON {
+            return None;
+        }
+        let f = form_of(k);
+        let at = self.forms_of(sp).iter().position(|c| c.index == f);
+        Some(match at.filter(|_| f != 0) {
+            Some(i) => format!("{sp:04}{}", (b'a' + (i as u8).min(25)) as char),
+            None => format!("{sp:04}"),
+        })
+    }
+
+    /// The species' name; a form's with its label ("Alolan Raichu", "Mega Charizard X").
+    fn name(&self, k: u32) -> String {
+        let sp = species_of(k);
+        let base = self
+            .which
+            .as_ref()
+            .and_then(|t| self.game(t)?.species.get(&sp).map(|s| s.name.clone()))
+            .unwrap_or_else(|| if sp < FAKEMON { crate::bank::dex::dex().name(sp as u16) } else { "?".into() });
+        match self.form_card(k) {
+            None => base,
+            Some(c) if c.label.starts_with("Form ") => format!("{base} {}", c.label),
+            Some(c) => {
+                let (first, rest) = c.label.split_once(' ').unwrap_or((&c.label, ""));
+                format!("{first} {base} {rest}").trim_end().to_string()
+            }
         }
     }
 
     /// This species' data in each source game that has it.
     fn in_games(&self, k: u32) -> Vec<(&Arc<GameDex>, &Species)> {
-        self.sources().into_iter().filter_map(|g| g.species.get(&k).map(|s| (g, s))).collect()
+        let sp = species_of(k);
+        self.sources().into_iter().filter_map(|g| g.species.get(&sp).map(|s| (g, s))).collect()
+    }
+
+    /// A form's types and stats: read from the game, else the official ones.
+    fn form_facts(&self, k: u32) -> Option<((u8, u8), [u8; 6])> {
+        let c = self.form_card(k)?;
+        let game = c.facts.and_then(|f| Some((f.types?, f.stats?)));
+        let sp = species_of(k);
+        game.or_else(|| {
+            let (t, s) = crate::bank::convert::form_facts(u16::try_from(sp).ok().filter(|_| sp < FAKEMON)?, c.index.try_into().ok()?)?;
+            Some((t, [s[0], s[1], s[2], s[4], s[5], s[3]]))
+        })
     }
 
     fn types(&self, k: u32) -> Option<(u8, u8)> {
+        if form_of(k) != 0 {
+            return self.form_facts(k).map(|f| f.0);
+        }
         let own = self.in_games(k).into_iter().find_map(|(_, s)| s.types);
         let builtin = (k < FAKEMON).then(|| crate::bank::convert::types(k as u16)).flatten();
         if self.which.is_some() { own.or(builtin) } else { builtin.or(own) }
     }
 
     fn stats(&self, k: u32) -> Option<[u8; 6]> {
+        if form_of(k) != 0 {
+            return self.form_facts(k).map(|f| f.1);
+        }
         let own = self.in_games(k).into_iter().find_map(|(_, s)| s.stats);
         let builtin = (k < FAKEMON).then(|| dexdata::base_stats(k as u16)).flatten();
         if self.which.is_some() { own.or(builtin) } else { builtin.or(own) }
     }
 
-    /// The game tabs for a species: (game, entry, learnset), games with either.
+    /// The game tabs for an entry: (game, entry, learnset), games with either. A form's
+    /// have only its own entry, where the game has one (its moves aren't known).
     fn tabs(&self, k: u32) -> Vec<(&str, Option<&str>, &[(u8, String)])> {
+        let f = form_of(k);
         self.in_games(k)
             .into_iter()
-            .filter(|(_, s)| s.entry.is_some() || !s.learnset.is_empty())
-            .map(|(g, s)| (g.title.as_str(), s.entry.as_deref(), s.learnset.as_slice()))
+            .map(|(g, s)| match f {
+                0 => (g.title.as_str(), s.entry.as_deref(), s.learnset.as_slice()),
+                f => (g.title.as_str(), s.forms.iter().find(|x| x.index == f).and_then(|x| x.entry.as_deref()), &[][..]),
+            })
+            .filter(|t| t.1.is_some() || !t.2.is_empty())
             .collect()
     }
 
@@ -578,11 +693,12 @@ impl DexView {
         let dex = crate::bank::dex::dex();
         let q = crate::bank::dex::ident(&self.query);
         let keys = self.all_keys();
+        self.total = keys.len();
         self.shown = keys
             .into_iter()
             .filter(|&k| {
                 let own = self.owned.get(&k).map(|v| v.as_slice()).unwrap_or(&[]);
-                if !q.is_empty() && !crate::bank::dex::ident(&self.name(k)).contains(&q) && k.to_string() != q {
+                if !q.is_empty() && !crate::bank::dex::ident(&self.name(k)).contains(&q) && species_of(k).to_string() != q && self.number(k).is_none_or(|n| n.trim_start_matches('0') != q) {
                     return false;
                 }
                 if let Some(t) = self.picked(Chip::Type).checked_sub(1) {
@@ -591,7 +707,8 @@ impl DexView {
                     }
                 }
                 if self.picked(Chip::Gender) > 0 {
-                    let Some(r) = (k < FAKEMON).then(|| dex.species.get(&(k as u16)).map(|s| s.gender_rate)).flatten() else { return false };
+                    let sp = species_of(k);
+                    let Some(r) = (sp < FAKEMON).then(|| dex.species.get(&(sp as u16)).map(|s| s.gender_rate)).flatten() else { return false };
                     let ok = match self.picked(Chip::Gender) {
                         1 => (1..=7).contains(&r),
                         2 => r == 0,
@@ -782,21 +899,12 @@ impl DexView {
                     (In::Up, 2) if self.moves_scroll == 0 => self.focus = Focus::Detail(1),
                     (In::Up, 2) => self.moves_scroll -= 1,
                     (In::Up, 1) => self.focus = Focus::Detail(0),
-                    // The forms and evolution headers sit above the tabs.
-                    (In::Up, 0) | (In::Up, 5) | (In::Down, 4) => {
-                        let (forms, line) = self.cur().map(|k| (!self.forms_of(k).is_empty(), !self.line_of(k).is_empty())).unwrap_or_default();
-                        let to = match (row, i) {
-                            (0, _) if line && self.evos_open => {
-                                self.stage = self.my_stage();
-                                6
-                            }
-                            (0, _) if line => 5,
-                            (0, _) | (5, _) if forms => 4,
-                            (4, _) if line => 5,
-                            (4, _) => 0,
-                            _ => row,
-                        };
-                        self.focus = Focus::Detail(to);
+                    // The evolution header sits above the tabs.
+                    (In::Up, 0) => {
+                        if self.cur().is_some_and(|k| !self.line_of(k).is_empty()) {
+                            self.stage = self.my_stage();
+                            self.focus = Focus::Detail(if self.evos_open { 6 } else { 5 });
+                        }
                     }
                     (In::Down, 5) if self.evos_open => {
                         self.stage = self.my_stage();
@@ -804,8 +912,7 @@ impl DexView {
                     }
                     (In::Down, 5) => self.focus = Focus::Detail(0),
                     (In::Accept, 1) => self.moves_open = !self.moves_open,
-                    (In::Accept, 4) => self.fold(FORMS),
-                    (In::Accept, 5) => self.fold(EVOS),
+                    (In::Accept, 5) => self.fold_evos(),
                     (In::Accept, 2) if moves > 0 => self.card = true,
                     (In::Accept, _) => return self.show_in_bank(),
                     _ => {}
@@ -829,22 +936,18 @@ impl DexView {
         Act::None
     }
 
-    /// Opens or folds the forms (FORMS) or evolution (EVOS) section, kept in settings.
-    fn fold(&mut self, which: u8) {
+    /// Opens or folds the evolution section, kept in settings.
+    fn fold_evos(&mut self) {
         let mut st = crate::settings::get();
-        if which == FORMS {
-            self.forms_open = !self.forms_open;
-            st.dex_forms_open = self.forms_open;
-        } else {
-            self.evos_open = !self.evos_open;
-            st.dex_evos_open = self.evos_open;
-        }
+        self.evos_open = !self.evos_open;
+        st.dex_evos_open = self.evos_open;
         crate::settings::save(&st);
     }
 
-    /// Species `k`'s forms in the Dex shown. The main Dex: every mega and regional form
-    /// PokéSprite has. A game's own Dex: the forms the game's data lists, with their
-    /// facts (Essentials games), else PokéSprite's that its generation can have.
+    /// Species `k`'s megas and regional forms in the Dex shown, each with an entry. The
+    /// main Dex: every one. A game's own Dex: the game's forms (by its data) that are
+    /// megas or regional or have their own types or stats, else the official ones its
+    /// generation can have, so a Gen 3 hack has none.
     fn forms_of(&self, k: u32) -> Vec<FormCard> {
         let key = (self.which.clone(), k);
         if let Some(v) = self.form_cache.borrow().get(&key) {
@@ -857,47 +960,35 @@ impl DexView {
 
     fn forms_now(&self, k: u32) -> Vec<FormCard> {
         let official = || -> Vec<FormCard> {
-            if k >= FAKEMON {
+            if k >= FAKEMON || form_of(k) != 0 {
                 return Vec::new();
             }
-            crate::sprites::variants(k as u16).into_iter().map(|(label, usual, shiny)| FormCard { label, usual: Some(usual), shiny, facts: None }).collect()
+            crate::sprites::official_forms(k as u16).into_iter().map(|(index, label)| FormCard { index: index as u16, label, facts: None }).collect()
         };
         let Some(t) = &self.which else { return official() };
         let Some(g) = self.game(t) else { return Vec::new() };
+        let Some(s) = g.species.get(&k) else { return Vec::new() };
         if !g.species.values().any(|s| !s.forms.is_empty()) {
             let top = g.species.keys().copied().filter(|&n| n < FAKEMON).max().unwrap_or(0) as u16;
             return official().into_iter().filter(|c| form_fits(&c.label, top)).collect();
         }
-        let Some(s) = g.species.get(&k) else { return Vec::new() };
-        let theirs = official();
         s.forms
             .iter()
-            .map(|f| {
-                let label = form_label(&f.name, &s.name, f.index);
-                let want = crate::sprites::Want { national: (k < FAKEMON).then_some(k as u16), species: s.name.clone(), shiny: false, form: f.index.min(255) as u8, female: false, gen: 0 };
-                let usual = crate::sprites::game_form_picture(&self.lib, t, &want);
-                let shiny = crate::sprites::game_form_picture(&self.lib, t, &crate::sprites::Want { shiny: true, ..want });
-                // Else PokéSprite's picture of the same form ("Alolan", "Mega X").
-                let same = theirs.iter().find(|c| c.label.eq_ignore_ascii_case(&label));
-                FormCard {
-                    usual: usual.or_else(|| same.and_then(|c| c.usual.clone())),
-                    shiny: shiny.or_else(|| same.and_then(|c| c.shiny.clone())),
-                    label,
-                    facts: Some(f.clone()),
-                }
-            })
+            .map(|f| FormCard { index: f.index, label: form_label(&f.name, &s.name, f.index), facts: Some(f.clone()) })
+            .filter(|c| c.index != 0 && (form_gen(&c.label).is_some() || c.facts.as_ref().is_some_and(|f| f.types != s.types || f.stats != s.stats)))
             .collect()
     }
 
     /// Species `k`'s evolution line. Official facts, so not for a hack's or fan game's own Dex.
     fn line_of(&self, k: u32) -> Vec<Vec<(u16, Option<&'static str>)>> {
+        let k = species_of(k);
         if k < FAKEMON && self.which.as_deref().is_none_or(|t| self.is_official(t)) { dexdata::evolution_line(k as u16) } else { Vec::new() }
     }
 
     /// Where the species shown sits in its evolution line.
     fn my_stage(&self) -> usize {
         let Some(k) = self.cur() else { return 0 };
-        self.line_of(k).iter().flatten().position(|s| s.0 as u32 == k).unwrap_or(0)
+        self.line_of(k).iter().flatten().position(|s| s.0 as u32 == species_of(k)).unwrap_or(0)
     }
 
     /// Shows the entry of the evolution line's stage `i` (clearing the search and filters
@@ -1092,10 +1183,10 @@ impl DexView {
                 }
                 false
             }
-            FORMS | EVOS => {
-                self.fold(list);
+            EVOS => {
+                self.fold_evos();
                 if self.expanded {
-                    self.focus = Focus::Detail(if list == FORMS { 4 } else { 5 });
+                    self.focus = Focus::Detail(5);
                 }
                 false
             }
@@ -1160,8 +1251,13 @@ impl DexView {
             Some(t) => t.clone(),
             None => self.owned.get(&k).and_then(|o| o.first()).map(|e| self.saves[e.0].title.clone()).unwrap_or_default(),
         };
-        let want = crate::sprites::Want { national: (k < FAKEMON).then_some(k as u16), species: self.name(k), shiny, form: 0, female: false, gen: 0 };
+        let sp = species_of(k);
+        let form = form_of(k).min(255) as u8;
+        let want = crate::sprites::Want { national: (sp < FAKEMON).then_some(sp as u16), species: self.name(sp), shiny, form, female: false, gen: 0 };
+        // A form's picture: the game's own first (Essentials games), else PokéSprite's.
+        let own_form = (form != 0).then(|| self.which.as_ref().and_then(|t| crate::sprites::game_form_picture(&self.lib, t, &want))).flatten();
         let path = match &self.which {
+            _ if own_form.is_some() => own_form,
             Some(_) => crate::sprites::find(&self.lib, &title, &want),
             None => crate::sprites::find_official(&self.lib, &title, &want),
         };
@@ -1198,7 +1294,7 @@ impl DexView {
         let th = theme();
         let m = 100.0;
         let caught = self.owned.len();
-        let total = self.all_keys().len();
+        let total = self.total;
         let title = match &self.which {
             Some(t) => format!("BANK · {} DEX", t.to_uppercase()),
             None => {
@@ -1297,7 +1393,7 @@ impl DexView {
                 // With the shiny filter on, shinies everywhere; else the selected one turns.
                 let shiny = self.shiny_only || (self.shiny && i == self.sel);
                 let nc = if sel { rgba(12, 14, 20, 200) } else { rgba(255, 255, 255, if have { 170 } else { 70 }) };
-                let label = if k < FAKEMON { format!("{k:04}") } else { self.name(k).chars().take(10).collect() };
+                let label = self.number(k).unwrap_or_else(|| self.name(k).chars().take(10).collect());
                 gfx.text(&label, 12.0, true, x + 7.0, y + 4.0, nc, Align::Left);
                 let s = (tile - 20.0).max(32.0);
                 if !self.sprite(gfx, k, shiny, self.grey && !have, x + (cw - 8.0 - s) / 2.0, y + (ch - 8.0 - s) / 2.0 + 4.0, s, 255) {
@@ -1403,7 +1499,6 @@ impl DexView {
             let a = match self.focus {
                 Focus::Detail(1) => Some(if self.moves_open { "Hide moves" } else { "Show moves" }),
                 Focus::Detail(2) => Some("Move info"),
-                Focus::Detail(4) => Some(if self.forms_open { "Hide forms" } else { "Show forms" }),
                 Focus::Detail(5) => Some(if self.evos_open { "Hide evolution" } else { "Show evolution" }),
                 Focus::Detail(6) if self.stage != self.my_stage() => Some("Go to it"),
                 _ if caught => Some("Show in Bank"),
@@ -1444,7 +1539,7 @@ impl DexView {
         let mut span = None;
 
         // Name line.
-        let num = if k < FAKEMON { format!("#{k:04}") } else { "new".into() };
+        let num = self.number(k).map(|n| format!("#{n}")).unwrap_or_else(|| "new".into());
         gfx.text(&num, 16.0, true, x, yy + 10.0, accent, Align::Left);
         let nw = gfx.text(&self.name(k), 30.0, true, x + 64.0, yy, WHITE, Align::Left);
         let mut name_end = x + 64.0 + nw;
@@ -1500,7 +1595,7 @@ impl DexView {
         if let Some(g) = generation(k) {
             facts(gfx, "GEN", &g.to_string(), &mut by);
         }
-        if let Some(s) = (k < FAKEMON).then(|| dex.species.get(&(k as u16))).flatten() {
+        if let Some(s) = (species_of(k) < FAKEMON).then(|| dex.species.get(&(species_of(k) as u16))).flatten() {
             let g = match s.gender_rate {
                 r if r < 0 => "Genderless".to_string(),
                 0 => "Male only".to_string(),
@@ -1515,83 +1610,7 @@ impl DexView {
         by += 38.0;
         yy = (yy + size).max(by) + 14.0;
 
-        // Megas, regional and the game's own forms, in colour when the species is.
         let col_w = if full { (w - 40.0) / 2.0 } else { w };
-        let forms = self.forms_of(k);
-        if !forms.is_empty() {
-            let open = self.forms_open;
-            let head = if self.which.is_some() { format!("FORMS ({})", forms.len()) } else { format!("MEGA AND REGIONAL FORMS ({})", forms.len()) };
-            if let Some(s) = fold_head(gfx, &head, open, self.focus == Focus::Detail(4), Hit::Item(FORMS, 0), x, yy, col_w) {
-                span = Some(s);
-            }
-            yy += 26.0;
-        }
-        if !forms.is_empty() && self.forms_open {
-            let fs = 64.0;
-            let fw = 112.0;
-            let per = ((w / fw).floor() as usize).max(1);
-            let shown = if full { forms.len() } else { forms.len().min(per) };
-            // Opened out, forms with facts from the game get a row each: picture, name,
-            // types, stats and (when it has its own) the entry.
-            let rows = full && forms.iter().any(|f| f.facts.is_some());
-            let per = if rows { 1 } else { per };
-            let base_entry = self.which.as_deref().and_then(|t| self.game(t)).and_then(|g| g.species.get(&k)).and_then(|s| s.entry.clone());
-            for (i, c) in forms.iter().take(shown).enumerate() {
-                let fx = x + (i % per) as f32 * fw;
-                let fy = yy;
-                let pic = match (self.shiny, &c.shiny) {
-                    (true, Some(p)) => Some((p.clone(), self.grey && !have_shiny)),
-                    _ => c.usual.clone().map(|p| (p, self.grey && !have)),
-                };
-                if let Some((path, grey)) = pic {
-                    let key = (path.clone(), grey, fs as u32);
-                    let tex = if self.tex.contains_key(&key) || crate::bank_ui::decode_allowed() { self.tex.entry(key).or_insert_with(|| sprite_texture(gfx, &path, fs, grey)).as_mut() } else { None };
-                    if let Some((t, tw, th)) = tex {
-                        draw_sprite_at(gfx, t, *tw, *th, fx + (fw - 8.0 - fs) / 2.0, fy, fs, 255);
-                    }
-                }
-                let ink = rgba(255, 255, 255, if have { 210 } else { 110 });
-                if !rows {
-                    let l = crate::wrap(gfx, &c.label, 13.0, fw - 8.0);
-                    gfx.text(l.first().map(|s| s.as_str()).unwrap_or(""), 13.0, true, fx + (fw - 8.0) / 2.0, fy + fs + 4.0, ink, Align::Center);
-                    if (i + 1) % per == 0 || i + 1 == shown {
-                        yy += fs + 30.0;
-                    }
-                    continue;
-                }
-                let tx = x + fw + 4.0;
-                let tw = w - fw - 4.0;
-                gfx.text(&c.label, 16.0, true, tx, fy, ink, Align::Left);
-                let mut ly = fy + 22.0;
-                if let Some(f) = &c.facts {
-                    let mut facts = Vec::new();
-                    if let Some((a, b)) = f.types {
-                        facts.push(if a == b { TYPES[a as usize % 18].to_string() } else { format!("{} / {}", TYPES[a as usize % 18], TYPES[b as usize % 18]) });
-                    }
-                    if let Some(st) = f.stats {
-                        let each: Vec<String> = st.iter().zip(STAT_NAMES).map(|(v, n)| format!("{n} {v}")).collect();
-                        facts.push(format!("{} total: {}", st.iter().map(|&v| v as u32).sum::<u32>(), each.join(", ")));
-                    }
-                    if !facts.is_empty() {
-                        gfx.text(&facts.join(" · "), 14.0, false, tx, ly, dim, Align::Left);
-                        ly += 20.0;
-                    }
-                    if let Some(e) = f.entry.as_ref().filter(|e| Some(*e) != base_entry.as_ref()) {
-                        for l in crate::wrap(gfx, e, 14.0, tw).iter().take(3) {
-                            gfx.text(l, 14.0, false, tx, ly, ink, Align::Left);
-                            ly += 18.0;
-                        }
-                    }
-                }
-                yy = (fy + fs + 12.0).max(ly + 8.0);
-            }
-            if forms.len() > shown {
-                gfx.text(&format!("+{} more (X)", forms.len() - shown), 14.0, true, x, yy - 4.0, dim, Align::Left);
-                yy += 18.0;
-            }
-            yy += 6.0;
-        }
-
         // The evolution line, a stage at a time, each with how it evolves.
         let line = self.line_of(k);
         if !line.is_empty() {
@@ -1857,11 +1876,12 @@ impl DexView {
         // Where it's found: the official games (main Dex) and each source game's own
         // places (hacks, fan games).
         let mut found: Vec<(String, Vec<String>)> = Vec::new();
+        // A form's places aren't known apart from its species'.
         if self.which.is_none() && k < FAKEMON {
             found.extend(dexdata::found_in(k as u16).iter().map(|(g, p)| (g.to_string(), p.clone())));
         }
         for (g, s) in self.in_games(k) {
-            if !s.places.is_empty() && (g.kind != "official" || self.which.is_some()) {
+            if form_of(k) == 0 && !s.places.is_empty() && (g.kind != "official" || self.which.is_some()) {
                 found.push((g.title.replace("Pokémon ", ""), s.places.clone()));
             }
         }
@@ -2086,7 +2106,7 @@ fn saves_of(reports: &[GameReport]) -> Vec<Save> {
         .map(|r| Save {
             title: if r.is_bank { "Lantern Bank".into() } else { r.title.clone() },
             is_bank: r.is_bank,
-            mons: r.mons.iter().filter(|m| !m.egg).map(|m| (m.national, m.species.clone(), m.shiny)).collect(),
+            mons: r.mons.iter().filter(|m| !m.egg).map(|m| (m.national, m.species.clone(), m.form as u16, m.shiny)).collect(),
         })
         .collect()
 }

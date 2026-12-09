@@ -1,6 +1,6 @@
 # Lantern — features and how complete they are
 
-Last updated: 2026-12-08
+Last updated: 2026-12-09
 
 ✅ done and tested · 🟡 built, not yet tested in real use · 🟠 partly done · ❌ not started · ⏸ parked
 
@@ -112,8 +112,9 @@ Last updated: 2026-12-08
 | Feature | Status | Notes |
 |---|---|---|
 | All 1025 species, coloured in when one is in a save | ✅ | Number, types, generation, gender, growth, which saves hold it. A on a caught one shows them in the Bank |
-| Chips: Search, Dex, Games, Type, Generation, Gender, Caught, ✦ Shiny, Grey uncaught, Clear | ✅ | View / V jumps to them; Grey uncaught is on by default, kept in settings. Megas and regional forms with PokéSprite pictures |
-| Forms in every Dex | ✅ | Main Dex: every mega and regional form PokéSprite has. A game's own Dex: the forms its data lists (Essentials: PBS forms files, species.dat, mons.dat), with the game's pictures, types, stats and, opened out, the form's own entry; other games: PokéSprite's forms their generation can have (Unbound: Alolan Vulpix; a Gen 3 hack: none). Read from Rejuvenation (564 forms: Charizard's Mega X / Y and Giga), Unbreakable Ties (365), Chaos Origins (564); labels and generations unit-tested; checked by screenshot |
+| Chips: Search, Dex, Games, Type, Generation, Gender, Caught, ✦ Shiny, Grey uncaught, Clear | ✅ | View / V jumps to them; Grey uncaught is on by default, kept in settings |
+| Main Dex limited to its counted games | ✅ | Lists only species and forms the ticked games can have: an official game up to the end of its generation (by ROM header, else its system), a hack or fan game the species its data lists; Lantern Bank ticked in lifts the limit. Letters stay the same whatever is shown. Checked by screenshot: FireRed alone gives 386 entries, no megas or Alolan forms |
+| Forms as their own entries | ✅ | Megas and regional forms get an entry after their species, lettered (#0006a Mega Charizard X, #0006b Mega Y), with their own types and stats (official ones to Gen 7; Galarian and later show none yet), caught when a save has that form. Main Dex: every one in the built-in form table (102 forms, 1127 entries). A game's own Dex: the forms its data lists (Essentials: PBS forms files, species.dat, mons.dat) that are megas, regional or have their own types or stats, with the game's pictures and entry; other games: the official forms their generation can have (Unbound: Alolan Vulpix; a Gen 3 hack: none). Form list and generations unit-tested; main Dex checked by screenshot (Alolan Raichu, Charizard) |
 | Details (X): base stats, type matchups, entries from your games, your saves, where Gen 3–7 games have it | ✅ | ◀▶ previous / next; LB / RB game tabs; collapsible level-up moves (A on one: its info card), forms and evolution (their folds kept in settings; checked by screenshot, Charizard). LT / RT turn pages |
 | Evolution line in the details | ✅ | Every stage with a picture and how it evolves (level, stone, trade and held item, friendship, time, place…), Gen 3–7 ways first; branches wrap (Eevee's 8). `data/evolutions.tsv` from PokeAPI (tools/gen_evolutions.py). Not for a hack's own Dex. A stage (◀ ▶ then A, or a click) goes to its entry, clearing search and filters that hide it. Checked by screenshot (Charmeleon, Eevee, Tyrogue; panel and opened out; Charmeleon → Charizard by keys) |
 | Found In: a tab per game, sister games paired | ✅ | FireRed / LeafGreen, HeartGold / SoulSilver… share a tab (one list if they agree, else one per game); third versions, hacks and fan games get their own. One row of tabs that slides to keep the picked one in view; it sits joined on a box listing its places in two columns (the page scrolls if long). Details: Down to it, ◀▶ games; or click. Tested on Ditto (11 tabs) and Gloom |
